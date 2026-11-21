@@ -1,0 +1,243 @@
+import { randomUUID } from "node:crypto";
+import * as restate from "@restatedev/restate-sdk";
+import type { Pool, PoolClient } from "pg";
+import {
+  PlatformError,
+  agentConfigurationSchema,
+  connectedToolAuthorityIds,
+  executionGrantSchema,
+  sourceAuthorityIds,
+} from "../../contracts/contracts";
+import { restateServiceName } from "../../contracts/restate-names";
+import { contextGrantCeiling } from "../../execution/models/settings";
+import { transaction } from "../../infrastructure/database";
+import { operationsForConfiguration } from "../../platform/access";
+import { PlatformStore } from "../agents/store";
+import type { ReadState } from "../inbox/read-state";
+import type { NotificationService } from "../notifications/notifications";
+import { localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
+import { storedScheduleSchema, type StoredSchedule } from "./schedules";
+
+export const SCHEDULE_WORKFLOW = "AgentsScheduleV1";
+export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number }
+
+const missing = () => new PlatformError("SCHEDULE_NOT_FOUND", 404, "Schedule not found");
+
+export class ScheduleRuntime {
+  constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService) {}
+
+  async snapshot(id: string, revision: number): Promise<ScheduleSnapshot | null> {
+    const row = (await this.pool.query(`SELECT s.state,r.configuration,r.created_at AS activated_at
+      FROM agents_platform.schedules s JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
+      WHERE s.id=$1 AND s.revision=$2`, [id, revision])).rows[0];
+    if (!row || row.state !== "active") return null;
+    const configuration = storedScheduleSchema.parse(row.configuration);
+    if (Date.parse(configuration.expiresAt) <= Date.now()) return null;
+    return { ...configuration, activatedAt: new Date(row.activated_at).getTime() };
+  }
+
+  async occur(id: string, revision: number, scheduledAt: Date) {
+    return transaction(this.pool, async (db) => {
+      const organization = (await db.query("SELECT organization_id FROM agents_platform.schedules WHERE id=$1", [id])).rows[0];
+      if (!organization) throw missing();
+      await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [organization.organization_id]);
+      const row = (await db.query(`SELECT s.*,r.configuration,r.agent_id,r.version_id FROM agents_platform.schedules s
+        JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
+        WHERE s.id=$1 FOR UPDATE OF s`, [id])).rows[0];
+      if (!row) throw missing();
+      const configuration = storedScheduleSchema.parse(row.configuration);
+      const key = occurrenceKey(revision, scheduledAt.getTime());
+      const prior = (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [id, key])).rows[0];
+      if (prior) return prior;
+      if (row.state !== "active" || row.revision !== revision) return null;
+      if (Date.parse(configuration.expiresAt) <= Date.now()) return null;
+
+      const ownerAccountId = row.owner_kind === "member" ? String(row.owner_account_id) : configuration.authority.creatorAccountId;
+      const ownerAllowed = row.owner_kind === "member"
+        ? Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL FOR SHARE", [row.organization_id, ownerAccountId])).rowCount)
+        : Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL AND role='owner' FOR SHARE", [row.organization_id, ownerAccountId])).rowCount);
+      if (!ownerAllowed) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration });
+
+      const version = (await db.query(`SELECT v.configuration FROM agents_platform.agent_versions v
+        JOIN agents_platform.agents a ON a.id=v.agent_id AND a.organization_id=v.organization_id AND a.deleted_at IS NULL
+        WHERE v.organization_id=$1 AND v.id=$2 FOR SHARE OF v,a`, [row.organization_id, row.version_id])).rows[0];
+      if (!version) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
+      const agentConfiguration = agentConfigurationSchema.parse(version.configuration);
+      if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration });
+
+      const overlap = await db.query(`SELECT 1 FROM agents_platform.schedule_occurrences o
+        LEFT JOIN agents_platform.tasks t ON t.id=o.task_id
+        WHERE o.schedule_id=$1 AND (o.status IN ('pending','running') OR t.state IN
+          ('accepted','running','waiting_children','waiting_authority','waiting_review','reconciling','cancel_requested')) LIMIT 1`, [id]);
+      if (overlap.rowCount) return this.record(db, { id, revision, key, scheduledAt, status: "skipped_overlap", errorCode: "SCHEDULE_OVERLAP", configuration });
+
+      const zone = configuration.rule.kind === "daily" || configuration.rule.kind === "weekly" ? configuration.rule.timeZone : "UTC";
+      const window = localDayWindow(zone, scheduledAt.getTime());
+      const daily = (await db.query(`SELECT count(*)::int AS count FROM agents_platform.schedule_occurrences
+        WHERE schedule_id=$1 AND created_at >= $2 AND created_at < $3 AND status IN ('pending','running','completed')`,
+        [id, new Date(window.startMs), new Date(window.endMs)])).rows[0].count;
+      if (daily >= (configuration.maxOccurrencesPerDay ?? 1)) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_limit", errorCode: "SCHEDULE_DAILY_LIMIT", configuration });
+
+      if (configuration.task.kind === "unread_digest") {
+        const accountId = ownerAccountId;
+        const digest = await this.readState.digest({ accountId, organizationId: row.organization_id }, {
+          channels: configuration.task.channels,
+          maxItems: configuration.task.maxItems,
+          includePreviews: configuration.task.includePreviews,
+        });
+        if (digest.totalUnread === 0) return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, result: { noChange: true } });
+        const notification = await this.notifications.createInTransaction(db, {
+          organizationId: row.organization_id,
+          audienceKind: row.owner_kind === "member" ? "member" : "workspace",
+          recipientAccountId: row.owner_kind === "member" ? row.owner_account_id : null,
+          kind: "schedule_digest",
+          sourceKind: "schedule_occurrence",
+          sourceId: id,
+          title: digest.totalUnread === 1 ? "1 unread conversation" : `${digest.totalUnread} unread conversations`,
+          body: digest.truncated ? `Showing ${digest.conversations.length} of ${digest.totalUnread}. Open the inbox to review.` : "Open the inbox to review.",
+          data: digest,
+          channels: configuration.delivery.channels,
+          acknowledgementWindowHours: configuration.delivery.acknowledgementWindowHours,
+          idempotencyKey: `schedule:${id}:${revision}:${scheduledAt.getTime()}`,
+        });
+        return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } });
+      }
+
+      if (configuration.task.kind === "agent_prompt") {
+        const authority = {
+          product: "agents" as const,
+          organizationId: row.organization_id,
+          resourceId: id,
+          callerClientId: "agents-schedule",
+          principal: { kind: "schedule" as const, id, ownerAccountId },
+        };
+        await db.query("SAVEPOINT schedule_admission");
+        try {
+          const grant = executionGrantSchema.parse({
+            id: randomUUID(), ...authority, versionId: row.version_id,
+            operations: operationsForConfiguration(agentConfiguration),
+            sourceRevisionIds: sourceAuthorityIds(agentConfiguration),
+            connectedToolBindingIds: connectedToolAuthorityIds(agentConfiguration),
+            maxInputBytes: agentConfiguration.model.maxInputBytes,
+            maxOutputTokens: Math.max(agentConfiguration.model.maxOutputTokens, 8192),
+            maxContextTokens: contextGrantCeiling(agentConfiguration),
+            expiresAt: new Date(Math.min(Date.parse(configuration.expiresAt), Date.now() + 86_400_000)).toISOString(),
+            revokedAt: null,
+          });
+          await db.query(`INSERT INTO agents_platform.execution_grants
+            (id,product,organization_id,resource_id,caller_client_id,principal,version_id,operations,max_input_bytes,max_output_tokens,max_context_tokens,root_token_limit,expires_at,source_revision_ids,connected_tool_binding_ids)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            [grant.id, grant.product, grant.organizationId, grant.resourceId, grant.callerClientId, grant.principal, grant.versionId,
+              JSON.stringify(grant.operations), grant.maxInputBytes, grant.maxOutputTokens, grant.maxContextTokens, grant.rootTokenLimit,
+              grant.expiresAt, grant.sourceRevisionIds, grant.connectedToolBindingIds]);
+          const accepted = await new PlatformStore(this.pool).admitTaskInTransaction(db, {
+            authority,
+            grantId: grant.id,
+            versionId: row.version_id,
+            requestKey: key,
+            input: `${configuration.task.instruction}\n\nScheduled run at ${scheduledAt.toISOString()}. Return the deliverable as the final answer; do not ask a question.`,
+          });
+          await db.query("RELEASE SAVEPOINT schedule_admission");
+          return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
+        } catch (error) {
+          await db.query("ROLLBACK TO SAVEPOINT schedule_admission");
+          if (error instanceof PlatformError) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: error.code, configuration });
+          throw error;
+        }
+      }
+
+      return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_TASK_UNAVAILABLE", configuration });
+    });
+  }
+
+  private async record(db: PoolClient, input: {
+    id: string;
+    revision: number;
+    key: string;
+    scheduledAt: Date;
+    status: string;
+    errorCode?: string;
+    configuration: StoredSchedule;
+    taskId?: string;
+    notificationId?: string;
+    result?: unknown;
+  }) {
+    const next = nextOccurrence(input.configuration.rule, input.scheduledAt.getTime());
+    const once = input.configuration.rule.kind === "once";
+    const state = once && ["completed", "blocked_authority", "blocked_limit"].includes(input.status) ? "completed" : undefined;
+    const inserted = (await db.query(`INSERT INTO agents_platform.schedule_occurrences
+      (id,schedule_id,revision,occurrence_key,scheduled_at,status,task_id,notification_id,result,error_code,started_at,completed_at)
+      VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now())
+      ON CONFLICT(schedule_id,occurrence_key) DO NOTHING RETURNING *`,
+      [input.id, input.revision, input.key, input.scheduledAt, input.status, input.taskId ?? null, input.notificationId ?? null, input.result ?? null, input.errorCode ?? null])).rows[0];
+    if (!inserted) return (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [input.id, input.key])).rows[0];
+    if (state) {
+      await db.query("UPDATE agents_platform.schedules SET state=$2,last_occurrence_at=$3,next_occurrence_at=NULL,updated_at=now() WHERE id=$1", [input.id, state, input.scheduledAt]);
+    } else {
+      await db.query("UPDATE agents_platform.schedules SET last_occurrence_at=$2,next_occurrence_at=$3,updated_at=now() WHERE id=$1",
+        [input.id, input.scheduledAt, next === null ? null : new Date(next)]);
+    }
+    return inserted;
+  }
+}
+
+export function createScheduleWorkflow(runtime: ScheduleRuntime) {
+  return restate.workflow({
+    name: restateServiceName(SCHEDULE_WORKFLOW),
+    handlers: {
+      run: async (ctx: restate.WorkflowContext, input: { id: string; revision: number }) => {
+        for (let tick = 0; tick < 44_000; tick++) {
+          const snapshot = await ctx.run(`snapshot:${tick}`, () => runtime.snapshot(input.id, input.revision));
+          if (!snapshot) return;
+          const now = Date.now();
+          const at = nextOccurrence(snapshot.rule, Math.max(now, snapshot.activatedAt), snapshot.activatedAt);
+          if (at === null || at >= Date.parse(snapshot.expiresAt)) return;
+          if (at > now) await ctx.sleep(at - now);
+          const result = await ctx.run(`occurrence:${tick}`, () => runtime.occur(input.id, input.revision, new Date(at)));
+          if (!result) return;
+          if (snapshot.rule.kind === "once") return;
+        }
+      },
+    },
+  });
+}
+
+export async function dispatchScheduleTimersOnce(pool: Pool, ingressUrl: string, request: typeof fetch = fetch): Promise<void> {
+  const rows = (await pool.query(`SELECT o.* FROM agents_platform.schedule_timer_outbox o
+    WHERE dispatched_at IS NULL ORDER BY schedule_id,revision LIMIT 20`)).rows;
+  for (const row of rows) {
+    const response = await request(`${ingressUrl.replace(/\/$/, "")}/restate/send/${restateServiceName(SCHEDULE_WORKFLOW)}/${row.schedule_id}:${row.revision}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: row.schedule_id, revision: row.revision }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("SCHEDULE_DISPATCH_FAILED");
+    const output = (await response.json()) as { invocationId?: string };
+    if (!output.invocationId?.startsWith("inv_")) throw new Error("SCHEDULE_DISPATCH_FAILED");
+    await pool.query("UPDATE agents_platform.schedule_timer_outbox SET dispatched_at=now() WHERE schedule_id=$1 AND revision=$2", [row.schedule_id, row.revision]);
+  }
+}
+
+export function startScheduleDispatcher(pool: Pool, runtime: ScheduleRuntime, ingressUrl: string, onError: (code: string) => void) {
+  let stopped = false, timer: NodeJS.Timeout | undefined, wake: (() => void) | undefined;
+  const done = (async () => {
+    while (!stopped) {
+      try {
+        await dispatchScheduleTimersOnce(pool, ingressUrl);
+        await runtime.notifications.expireDue();
+      } catch {
+        onError("SCHEDULE_PUBLISHER_FAILED");
+      }
+      if (!stopped) await new Promise<void>((resolve) => { wake = resolve; timer = setTimeout(resolve, 1000); });
+    }
+  })();
+  return {
+    stop: async () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      wake?.();
+      await done;
+    },
+  };
+}

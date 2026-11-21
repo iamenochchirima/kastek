@@ -113,7 +113,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await pool.query("INSERT INTO agents_platform.memberships(organization_id,account_id,role) VALUES($1,$2,'member')", [f.org.id, member.id]);
     const memberScope = { accountId: member.id, organizationId: f.org.id };
     expect((await service.list(memberScope)).map((value) => value.id)).not.toContain(personal.id);
-    const workspace = await service.create(f.scope, randomUUID(), input(f, { scope: "workspace", name: "Team digest", task: { kind: "agent_prompt", instruction: "Prepare the team summary." } }));
+    const workspace = await service.create(f.scope, randomUUID(), input(f, { scope: "workspace", name: "Team digest", task: { kind: "workspace_digest", maxItems: 20 } }));
     expect((await service.list(memberScope)).map((value) => value.id)).toContain(workspace.id);
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
   });

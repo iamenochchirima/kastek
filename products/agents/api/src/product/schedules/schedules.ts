@@ -1,14 +1,19 @@
+import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
   PlatformError,
   agentConfigurationSchema,
   connectedToolAuthorityIds,
+  executionGrantSchema,
   requestDigest,
   sourceAuthorityIds,
 } from "../../contracts/contracts";
 import type { VersionRecord } from "../../contracts/records";
 import { requestTreeCancellation } from "../../execution/lifecycle/execution";
+import { loadScheduleModelRoutes, saveScheduleModelRoutes } from "../../execution/models/schedule-routes";
+import { resolveAcceptedModelRoutes } from "../../execution/models/resolution";
+import { contextGrantCeiling, executionModelLayers } from "../../execution/models/settings";
 import { transaction } from "../../infrastructure/database";
 import { operationsForConfiguration } from "../../platform/access";
 import {
@@ -237,6 +242,31 @@ export class ScheduleService {
     });
   }
 
+  private async pinModels(db: PoolClient, scope: ScheduleScope, id: string, revision: number, configuration: StoredSchedule, priorRevision?: number) {
+    let routes;
+    if (priorRevision !== undefined) {
+      routes = await loadScheduleModelRoutes(db, scope.organizationId, id, priorRevision, configuration.versionId);
+    } else {
+      const version = (await db.query<VersionRecord>("SELECT * FROM agents_platform.agent_versions WHERE organization_id=$1 AND id=$2", [scope.organizationId, configuration.versionId])).rows[0]!;
+      const agent = agentConfigurationSchema.parse(version.configuration);
+      const ownerAccountId = configuration.scope === "member" ? scope.accountId : configuration.authority.creatorAccountId;
+      const grant = executionGrantSchema.parse({
+        id: randomUUID(), product: "agents", organizationId: scope.organizationId, resourceId: id, callerClientId: "agents-schedule",
+        principal: { kind: "schedule", id, ownerAccountId }, versionId: configuration.versionId,
+        operations: operationsForConfiguration(agent), sourceRevisionIds: sourceAuthorityIds(agent), connectedToolBindingIds: connectedToolAuthorityIds(agent),
+        maxInputBytes: agent.model.maxInputBytes, maxOutputTokens: Math.max(agent.model.maxOutputTokens, 8192), maxContextTokens: contextGrantCeiling(agent),
+        expiresAt: configuration.expiresAt, revokedAt: null,
+      });
+      routes = await resolveAcceptedModelRoutes(db, {
+        organizationId: scope.organizationId, agentId: version.agent_id, product: "agents",
+        selection: agent.model.selection, generation: agent.model.generation,
+        layers: executionModelLayers(agent, grant).map((layer) => layer.kind === "product" ? { ...layer, reference: `schedule-revision:${id}/${revision}` } : layer),
+        requiresTools: agent.tools.length > 0 || agent.connectedToolBindingIds.length > 0 || agent.skillIds.length > 0,
+      });
+    }
+    await saveScheduleModelRoutes(db, { scheduleId: id, revision, organizationId: scope.organizationId, versionId: configuration.versionId, routes });
+  }
+
   async list(scope: ScheduleScope) {
     await this.member(this.pool, scope);
     const rows = (await this.pool.query(`SELECT s.*,r.configuration FROM agents_platform.schedules s
@@ -280,6 +310,7 @@ export class ScheduleService {
       await db.query(`INSERT INTO agents_platform.schedule_revisions
         (schedule_id,revision,agent_id,version_id,configuration,created_by_account_id) VALUES($1,1,$2,$3,$4,$5)`,
         [operationId, configuration.agentId, configuration.versionId, configuration, scope.accountId]);
+      if (configuration.task.kind === "agent_prompt") await this.pinModels(db, scope, operationId, 1, configuration);
       await db.query("INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision) VALUES($1,1)", [operationId]);
       const result = dto(row, configuration);
       await db.query("INSERT INTO agents_platform.schedule_mutations VALUES($1,$1,$2,$3)", [operationId, digest, result]);
@@ -313,6 +344,7 @@ export class ScheduleService {
       const next = state === "active" ? nextOccurrence(configuration.rule as ScheduleRule, Date.now(), Date.now()) : null;
       await db.query(`INSERT INTO agents_platform.schedule_revisions(schedule_id,revision,agent_id,version_id,configuration,created_by_account_id)
         VALUES($1,$2,$3,$4,$5,$6)`, [id, revision, configuration.agentId, configuration.versionId, configuration, scope.accountId]);
+      if (configuration.task.kind === "agent_prompt") await this.pinModels(db, scope, id, revision, configuration, kind === "edit" ? undefined : row.revision);
       await db.query(`UPDATE agents_platform.schedules SET revision=$2,state=$3,name=$4,next_occurrence_at=$5,updated_at=now() WHERE id=$1`,
         [id, revision, state, configuration.name, next === null ? null : new Date(next)]);
       await db.query("INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision) VALUES($1,$2) ON CONFLICT DO NOTHING", [id, revision]);

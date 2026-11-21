@@ -10,6 +10,7 @@ type ExecutionGrant
 
 import { transaction } from "../../infrastructure/database";
 import { assertAutomationAdmission, resolveAutomationOwner } from "../lifecycle/automation-authority";
+import { assertScheduleAdmission, resolveScheduleOwner } from "../lifecycle/schedule-authority";
 import { assertChannelCustomerAuthority } from "./channel-authority";
 import { assertProductAuthority } from "./product-authority";
 import { assertApplicationAuthority, assertApplicationHistoryAccess } from "./application-authority";
@@ -59,6 +60,7 @@ export class AuthorityStore {
       const task = (await db.query<TaskRecord>("SELECT * FROM agents_platform.tasks WHERE id=$1 AND organization_id=$2", [taskId, authority.organizationId])).rows[0] ?? absent();
       if (task.product !== authority.product || task.resource_id !== authority.resourceId || task.caller_client_id !== authority.callerClientId || canonicalJson(task.principal) !== canonicalJson(authority.principal)) denied();
       if(authority.principal.kind==="automation")await resolveAutomationOwner(db,authority.organizationId,authority.principal);
+      else if(authority.principal.kind==="schedule")await resolveScheduleOwner(db,authority.organizationId,authority.principal);
       else await this.assertPrincipal(db, authority, await this.version(db, authority.organizationId, task.version_id));
       return task;
     });
@@ -82,6 +84,7 @@ export class AuthorityStore {
       await assertChannelCustomerAuthority(db, { organizationId: authority.organizationId, principal: authority.principal,
         agentId: version.agent_id, versionId: version.id, currentDeployment: options.currentDeployment });
     } else if(authority.principal.kind==="automation") await assertAutomationAdmission(db,authority,version);
+    else if(authority.principal.kind==="schedule") await assertScheduleAdmission(db,authority,version);
     else denied();
   }
 }

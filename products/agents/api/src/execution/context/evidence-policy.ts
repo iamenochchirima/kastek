@@ -46,7 +46,7 @@ export function nodeDto(row: Record<string, any>): EvidenceNode { return { id: r
 export async function owner(db: Db, execution: Execution): Promise<string | null> {
   const principal = execution.task.principal;
   if (isCustomerPrincipal(principal) || principal.kind === "application") return null;
-  if (principal.kind === "automation") return principal.ownerAccountId;
+  if (principal.kind === "automation" || principal.kind === "schedule") return principal.ownerAccountId;
   return (await db.query("SELECT id FROM agents_platform.accounts WHERE issuer=$1 AND subject=$2", [principal.issuer, principal.subject])).rows[0]?.id ?? null;
 }
 export async function inspectionAuthority(db: Db, execution: Execution): Promise<void> {
