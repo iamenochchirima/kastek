@@ -1,0 +1,146 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { defaultBusinessConfiguration } from "../src/contracts/contracts";
+import { setupPlatformSchema } from "../src/composition/setup";
+import { PlatformStore } from "../src/product/agents/store";
+import { ReadState } from "../src/product/inbox/read-state";
+import { NotificationService } from "../src/product/notifications/notifications";
+import { ScheduleRuntime } from "../src/product/schedules/schedule-runtime";
+import { ScheduleService } from "../src/product/schedules/schedules";
+import { connectFixtureModel } from "./model-fixture";
+import { dropClosedTestDatabase } from "./support/database-cleanup";
+
+const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
+(databaseUrl ? describe : describe.skip)("schedule runtime digest", () => {
+  let admin: Pool, pool: Pool, store: PlatformStore, schedules: ScheduleService, runtime: ScheduleRuntime, readState: ReadState, notifications: NotificationService;
+  const name = `agents_schedule_runtime_${randomUUID().replaceAll("-", "")}`;
+  const previousModelPolicy = process.env.AGENTS_MODEL_POLICY_JSON;
+
+  beforeAll(async () => {
+    process.env.AGENTS_MODEL_POLICY_JSON = JSON.stringify({ ...JSON.parse(previousModelPolicy ?? "{}"), maxRootTokens: 32000, maxInputTokens: 8192, maxOutputTokens: 4096, compactAtTokens: 6144 });
+    admin = new Pool({ connectionString: databaseUrl });
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(databaseUrl!);
+    url.pathname = `/${name}`;
+    pool = new Pool({ connectionString: url.href });
+    await setupPlatformSchema(pool);
+    store = new PlatformStore(pool);
+    readState = new ReadState(pool);
+    notifications = new NotificationService(pool);
+    schedules = new ScheduleService(pool);
+    runtime = new ScheduleRuntime(pool, readState, notifications);
+  });
+
+  afterAll(async () => {
+    if (previousModelPolicy === undefined) delete process.env.AGENTS_MODEL_POLICY_JSON;
+    else process.env.AGENTS_MODEL_POLICY_JSON = previousModelPolicy;
+    await pool?.end();
+    if (admin) {
+      await dropClosedTestDatabase(admin, name);
+      await admin.end();
+    }
+  });
+
+  async function fixture() {
+    const account = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "owner@example.test", displayName: "Owner" });
+    const org = await store.createOrganization(account.id, "Runtime");
+    const agent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "Assistant", configuration: defaultBusinessConfiguration() });
+    const version = await store.createVersion({ accountId: account.id, organizationId: org.id, agentId: agent.id, expectedRevision: 1 });
+    const deployment = randomUUID();
+    await pool.query(`INSERT INTO agents_platform.website_deployments(id,organization_id,agent_id,version_id,allowed_origins,published_by)
+      VALUES($1,$2,$3,$4,$5::jsonb,$6)`, [deployment, org.id, agent.id, version.id, JSON.stringify(["https://example.com"]), account.id]);
+    const scope = { accountId: account.id, organizationId: org.id };
+    const schedule = await schedules.create(scope, randomUUID(), {
+      name: "Morning digest",
+      scope: "member",
+      agentId: agent.id,
+      versionId: version.id,
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    return { account, org, agent, version, deployment, scope, schedule };
+  }
+
+  async function visitorMessage(f: Awaited<ReturnType<typeof fixture>>, body: string, createdAt?: string) {
+    const session = randomUUID();
+    await pool.query("INSERT INTO agents_platform.website_sessions(id,deployment_id,token_hash,origin) VALUES($1,$2,$3,$4)",
+      [session, f.deployment, createHash("sha256").update(randomUUID()).digest("hex"), "https://example.com"]);
+    const conversation = randomUUID();
+    await pool.query(`INSERT INTO agents_platform.customer_conversations(id,organization_id,deployment_id,agent_id,version_id,session_id,next_sequence)
+      VALUES($1,$2,$3,$4,$5,$6,2)`, [conversation, f.org.id, f.deployment, f.agent.id, f.version.id, session]);
+    await pool.query(`INSERT INTO agents_platform.customer_messages(id,conversation_id,sequence,author_kind,body,request_key,request_digest,ownership_generation,created_at)
+      VALUES($1,$2,1,'visitor',$3,$4,$5,1,$6)`,
+      [randomUUID(), conversation, body, randomUUID(), createHash("sha256").update(randomUUID()).digest("hex"), createdAt ?? new Date().toISOString()]);
+    return conversation;
+  }
+
+  it("creates one in-app digest notification and leaves the conversation unread", async () => {
+    const f = await fixture();
+    const conversation = await visitorMessage(f, "Hello from the website");
+    const occurrence = await runtime.occur(f.schedule.id, 1, new Date());
+    expect(occurrence.status).toBe("completed");
+    expect(occurrence.notification_id).toBeTruthy();
+    const list = await notifications.list(f.scope);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ state: "delivered", kind: "schedule_digest" });
+    expect(list[0].data.conversations).toHaveLength(1);
+    expect(list[0].data.conversations[0]).toMatchObject({ id: conversation, unreadCount: 1 });
+    expect((await readState.unreadCount(f.scope)).unread).toBe(1);
+    await notifications.acknowledge(f.scope, list[0].id);
+    expect((await readState.unreadCount(f.scope)).unread).toBe(1);
+  });
+
+  it("marks read through the conversation sequence and sends nothing on a quiet run", async () => {
+    const f = await fixture();
+    const conversation = await visitorMessage(f, "First");
+    await runtime.occur(f.schedule.id, 1, new Date());
+    await readState.markRead(f.scope, conversation, 1);
+    expect((await readState.unreadCount(f.scope)).unread).toBe(0);
+    const second = await runtime.occur(f.schedule.id, 1, new Date(Date.now() + 1000));
+    expect(second.status).toBe("completed");
+    expect(second.notification_id).toBeNull();
+    expect(await notifications.list(f.scope)).toHaveLength(1);
+  });
+
+  it("excludes messages before the membership read epoch", async () => {
+    const f = await fixture();
+    await visitorMessage(f, "Old message", new Date(Date.now() - 86_400_000).toISOString());
+    expect((await readState.unreadCount(f.scope)).unread).toBe(0);
+    const occurrence = await runtime.occur(f.schedule.id, 1, new Date());
+    expect(occurrence.status).toBe("completed");
+    expect(occurrence.notification_id).toBeNull();
+  });
+
+  it("returns the existing occurrence for a repeated occurrence key", async () => {
+    const f = await fixture();
+    const at = new Date();
+    const first = await runtime.occur(f.schedule.id, 1, at);
+    const second = await runtime.occur(f.schedule.id, 1, at);
+    expect(second.id).toBe(first.id);
+  });
+
+  it("admits an agent prompt under the schedule principal", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await schedules.create(f.scope, randomUUID(), {
+      name: "Scheduled summary",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "agent_prompt", instruction: "Prepare the scheduled summary." },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    const occurrence = await runtime.occur(prompt.id, 1, new Date());
+    expect(occurrence.status).toBe("completed");
+    expect(occurrence.task_id).toBeTruthy();
+    const task = (await pool.query("SELECT principal,caller_client_id,version_id FROM agents_platform.tasks WHERE id=$1", [occurrence.task_id])).rows[0];
+    expect(task.principal).toEqual({ kind: "schedule", id: prompt.id, ownerAccountId: f.account.id });
+    expect(task.caller_client_id).toBe("agents-schedule");
+    expect(task.version_id).toBe(f.version.id);
+  });
+});
