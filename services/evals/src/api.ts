@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -73,6 +73,24 @@ import {
   deleteSandbox,
   SandboxLifecycleError,
 } from "./lifecycle.js";
+import {
+  EvalStoreError,
+  cancelRun,
+  createCase,
+  createDataset,
+  createDatasetVersion,
+  createRun,
+  deleteCase,
+  findEvalAgentTarget,
+  getDataset,
+  getDatasetVersion,
+  getRunDetail,
+  listDatasets,
+  listRuns,
+  markBaseline,
+  updateCase,
+} from "./eval-store.js";
+import { compareRuns, summarizeRun } from "./eval-summary.js";
 
 class HttpError extends Error {
   constructor(
@@ -293,6 +311,12 @@ export function buildApi(
       });
     }
     if (error instanceof ApiEnvironmentError) {
+      return reply.code(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+      });
+    }
+    if (error instanceof EvalStoreError) {
       return reply.code(error.statusCode).send({
         error: error.message,
         code: error.code,
@@ -1010,6 +1034,211 @@ export function buildApi(
       });
     }
     return detail;
+  });
+
+
+  app.get("/v1/eval-agents", async () => {
+    const sandboxes = await listSandboxes(pool, 200);
+    const agents: Array<Record<string, unknown>> = [];
+    for (const detail of sandboxes) {
+      const runtime = detail.sandbox.runtime as Record<string, unknown>;
+      const environmentName = typeof runtime.name === "string"
+        ? runtime.name
+        : `${detail.sandbox.product} ${detail.sandbox.profile}`;
+      if (runtime.kind === "api") {
+        const apiAgents = await listApiAgents(config, pool, detail.sandbox.id).catch(() => []);
+        for (const agent of apiAgents) {
+          if (!agent.agentRefId) continue;
+          agents.push({
+            environmentId: detail.sandbox.id,
+            environmentName,
+            kind: "api",
+            product: detail.sandbox.product,
+            agentRefId: agent.agentRefId,
+            name: agent.name,
+            versionId: agent.version?.id ?? null,
+            versionNumber: agent.version?.number ?? null,
+            ready: Boolean(agent.version),
+          });
+        }
+        continue;
+      }
+      const refs = await listAgentRefs(pool, detail.sandbox.id);
+      const product = await listProductAgents(config, pool, detail.sandbox.id).catch(() => []);
+      for (const ref of refs) {
+        if (ref.productVersionId.startsWith("draft-")) continue;
+        const found = product.find((agent) => agent.refId === ref.id);
+        agents.push({
+          environmentId: detail.sandbox.id,
+          environmentName,
+          kind: "sandbox",
+          product: detail.sandbox.product,
+          agentRefId: ref.id,
+          name: found?.name ?? ref.productAgentId,
+          versionId: ref.productVersionId,
+          versionNumber: null,
+          ready: true,
+        });
+      }
+    }
+    return { agents };
+  });
+
+  app.get("/v1/eval-datasets", async () => ({ datasets: await listDatasets(pool) }));
+
+  app.post("/v1/eval-datasets", async (request, reply) => {
+    const body = bodyObject(request.body);
+    const dataset = await createDataset(pool, {
+      name: requiredText(body.name, "name", 200),
+      product: body.product == null ? "agents" : requiredText(body.product, "product", 16),
+      ...(body.description == null ? {} : { description: optionalText(body.description, "description", 2_000) }),
+    });
+    return reply.code(201).send({ dataset });
+  });
+
+  app.get("/v1/eval-datasets/:id", async (request, reply) => {
+    const params = request.params as { id: string };
+    const dataset = await getDataset(pool, uuid(params.id, "id"));
+    if (!dataset) return reply.code(404).send({ error: "Dataset not found", code: "not_found" });
+    return { dataset };
+  });
+
+  app.post("/v1/eval-datasets/:id/versions", async (request, reply) => {
+    const params = request.params as { id: string };
+    const body = bodyObject(request.body);
+    const dataset = await createDatasetVersion(
+      pool,
+      uuid(params.id, "id"),
+      body.copyFromVersionId == null
+        ? undefined
+        : uuid(requiredText(body.copyFromVersionId, "copyFromVersionId", 64), "copyFromVersionId"),
+    );
+    return reply.code(201).send({ dataset });
+  });
+
+  app.post("/v1/eval-dataset-versions/:id/cases", async (request, reply) => {
+    const params = request.params as { id: string };
+    const evalCase = await createCase(pool, uuid(params.id, "id"), request.body);
+    return reply.code(201).send({ case: evalCase });
+  });
+
+  app.patch("/v1/eval-cases/:id", async (request) => {
+    const params = request.params as { id: string };
+    const evalCase = await updateCase(pool, uuid(params.id, "id"), request.body);
+    return { case: evalCase };
+  });
+
+  app.delete("/v1/eval-cases/:id", async (request, reply) => {
+    const params = request.params as { id: string };
+    await deleteCase(pool, uuid(params.id, "id"));
+    return reply.code(204).send();
+  });
+
+  app.post("/v1/eval-runs", async (request, reply) => {
+    const body = bodyObject(request.body);
+    const datasetVersionId = uuid(
+      requiredText(body.datasetVersionId, "datasetVersionId", 64),
+      "datasetVersionId",
+    );
+    if (!Array.isArray(body.agentRefIds) || !body.agentRefIds.length || body.agentRefIds.length > 20) {
+      throw new HttpError(400, "invalid_field", "agentRefIds must contain between 1 and 20 agents");
+    }
+    const agentRefIds = body.agentRefIds.map((value) =>
+      uuid(requiredText(value, "agentRefId", 64), "agentRefId"));
+    const k = body.k == null ? 1 : Number(body.k);
+    if (!Number.isInteger(k) || k < 1 || k > 10) {
+      throw new HttpError(400, "invalid_field", "k must be between 1 and 10");
+    }
+    const judgeModel = body.judgeModel == null
+      ? null
+      : requiredText(body.judgeModel, "judgeModel", 200);
+    const version = await getDatasetVersion(pool, datasetVersionId);
+    if (!version) {
+      throw new HttpError(404, "not_found", "Dataset version not found");
+    }
+    const graderTypes = [...new Set(version.cases.flatMap((evalCase) =>
+      evalCase.graders.map((grader) => grader.type)))];
+    const batchId = randomUUID();
+    const runs = [];
+    for (const agentRefId of agentRefIds) {
+      const target = await findEvalAgentTarget(pool, agentRefId);
+      if (!target) throw new HttpError(404, "not_found", "Agent reference not found");
+      const detail = await getSandbox(pool, target.sandboxId);
+      if (!detail) throw new HttpError(404, "not_found", "Agent environment not found");
+      const runtime = detail.sandbox.runtime as Record<string, unknown>;
+      const manifest = {
+        environment: {
+          id: detail.sandbox.id,
+          kind: runtime.kind === "api" ? "api" : "sandbox",
+          product: detail.sandbox.product,
+          profile: detail.sandbox.profile,
+          codeRevision: detail.version?.codeRevision ?? null,
+          schemaVersion: detail.version?.schemaVersion ?? null,
+        },
+        agent: {
+          refId: target.agentRefId,
+          productAgentId: target.productAgentId,
+          productVersionId: target.productVersionId,
+          compositionDigest: target.compositionDigest,
+          modelRoutesDigest: target.modelRoutesDigest,
+        },
+        dataset: { versionId: datasetVersionId, version: version.version.version },
+        graders: graderTypes,
+        k,
+        judgeModel,
+        runnerVersion: "1",
+      };
+      runs.push(await createRun(pool, {
+        datasetVersionId,
+        sandboxId: target.sandboxId,
+        agentRefId,
+        k,
+        manifest,
+        judgeModel,
+        batchId,
+      }));
+    }
+    return reply.code(201).send({ batchId, runs });
+  });
+
+  app.get("/v1/eval-runs", async (request) => {
+    const query = request.query as { limit?: string };
+    return { runs: await listRuns(pool, query.limit == null ? 50 : limit(query.limit)) };
+  });
+
+  app.get("/v1/eval-runs/:id", async (request, reply) => {
+    const params = request.params as { id: string };
+    const detail = await getRunDetail(pool, uuid(params.id, "id"));
+    if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { run: { ...detail, summary: summarizeRun(detail) } };
+  });
+
+  app.post("/v1/eval-runs/:id/cancel", async (request, reply) => {
+    const params = request.params as { id: string };
+    const run = await cancelRun(pool, uuid(params.id, "id"));
+    if (!run) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { run };
+  });
+
+  app.post("/v1/eval-runs/:id/baseline", async (request, reply) => {
+    const params = request.params as { id: string };
+    const run = await markBaseline(pool, uuid(params.id, "id"));
+    if (!run) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { run };
+  });
+
+  app.get("/v1/eval-runs/:id/compare", async (request, reply) => {
+    const params = request.params as { id: string };
+    const query = request.query as { baseline?: unknown };
+    if (typeof query.baseline !== "string" || !query.baseline) {
+      throw new HttpError(400, "invalid_query", "baseline is required");
+    }
+    const candidate = await getRunDetail(pool, uuid(params.id, "id"));
+    const baseline = await getRunDetail(pool, uuid(query.baseline, "baseline"));
+    if (!candidate || !baseline) {
+      return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    }
+    return { comparison: compareRuns(baseline, candidate) };
   });
 
   return app;
