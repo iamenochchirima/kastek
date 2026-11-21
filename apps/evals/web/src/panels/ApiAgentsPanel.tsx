@@ -4,7 +4,38 @@ import type { ApiAgent } from "../../../shared/types";
 import { api, errorMessage, shortId } from "../api";
 import { EmptyState, ErrorBox, Loading } from "../components";
 
-const defaultConfiguration = {
+type Mode = "form" | "json";
+type Json = Record<string, any>;
+
+interface AgentConfig {
+  program: { id: string; version: string };
+  executionKind: string;
+  instructions: string;
+  model: {
+    selection:
+      | { kind: "organization_default" }
+      | { kind: "connection"; connectionId: string; modelId: string };
+    maxCostMicros: number | null;
+    maxInputBytes: number;
+    maxOutputTokens: number;
+    maxDurationSeconds: number;
+  };
+  sourceRevisionIds: string[];
+  connectedToolBindingIds: string[];
+  productBindings: unknown[];
+  retrievalProfile:
+    | { kind: "lexical-v1" }
+    | { kind: "hybrid-v1"; embeddingRelease: string };
+  memory: { enabled: boolean };
+  context:
+    | { mode: "automatic" }
+    | { maxInputTokens: number; compactAtTokens: number };
+  tools: string[];
+  skillIds: string[];
+  capabilities: Json;
+}
+
+const defaultConfiguration: AgentConfig = {
   program: { id: "tool-directed", version: "1" },
   executionKind: "business",
   instructions: "Answer from approved knowledge only. Do not invent business facts.",
@@ -32,6 +63,49 @@ const defaultConfiguration = {
   },
 };
 
+const toolOptions = [
+  { id: "knowledge.search", label: "Knowledge search" },
+  { id: "knowledge.read", label: "Knowledge read" },
+  { id: "memory.search", label: "Memory search" },
+  { id: "memory.read", label: "Memory read" },
+  { id: "memory.propose", label: "Memory propose" },
+  { id: "artifact.create", label: "Create artifacts" },
+  { id: "agents.delegate", label: "Delegate" },
+];
+
+function freshConfig(): AgentConfig {
+  return JSON.parse(JSON.stringify(defaultConfiguration)) as AgentConfig;
+}
+
+function normalize(value: Json): AgentConfig {
+  const base = freshConfig();
+  return {
+    ...base,
+    ...value,
+    program: { ...base.program, ...(value.program ?? {}) },
+    model: { ...base.model, ...(value.model ?? {}) },
+    retrievalProfile: value.retrievalProfile ?? base.retrievalProfile,
+    memory: { ...base.memory, ...(value.memory ?? {}) },
+    context: value.context ?? base.context,
+    tools: Array.isArray(value.tools) ? value.tools.filter((item): item is string => typeof item === "string") : [],
+    sourceRevisionIds: Array.isArray(value.sourceRevisionIds)
+      ? value.sourceRevisionIds.filter((item): item is string => typeof item === "string")
+      : [],
+    connectedToolBindingIds: Array.isArray(value.connectedToolBindingIds)
+      ? value.connectedToolBindingIds
+      : [],
+    productBindings: Array.isArray(value.productBindings) ? value.productBindings : [],
+    skillIds: Array.isArray(value.skillIds) ? value.skillIds : [],
+    capabilities: value.capabilities && typeof value.capabilities === "object"
+      ? value.capabilities
+      : base.capabilities,
+  };
+}
+
+function sourceIds(text: string): string[] {
+  return [...new Set(text.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean))];
+}
+
 export function ApiAgentsPanel({
   sandboxId,
   onAgentChanged,
@@ -45,11 +119,15 @@ export function ApiAgentsPanel({
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("form");
+  const [config, setConfig] = useState<AgentConfig>(freshConfig);
+  const [configJson, setConfigJson] = useState(() =>
+    JSON.stringify(defaultConfiguration, null, 2));
+  const [sourcesText, setSourcesText] = useState("");
   const [form, setForm] = useState({
     name: "",
     purpose: "",
-    instructions: "Answer from approved knowledge only. Do not invent business facts.",
-    configuration: JSON.stringify(defaultConfiguration, null, 2),
+    instructions: defaultConfiguration.instructions,
   });
 
   useEffect(() => {
@@ -61,31 +139,95 @@ export function ApiAgentsPanel({
   }, [sandboxId, refresh]);
 
   function openCreate() {
+    const initial = freshConfig();
     setForm({
       name: "",
       purpose: "",
-      instructions: "Answer from approved knowledge only. Do not invent business facts.",
-      configuration: JSON.stringify(defaultConfiguration, null, 2),
+      instructions: initial.instructions,
     });
+    setConfig(initial);
+    setConfigJson(JSON.stringify(initial, null, 2));
+    setSourcesText("");
+    setMode("form");
     setFormError(null);
     setOpen(true);
+  }
+
+  function updateConfig(patch: Partial<AgentConfig>) {
+    setConfig((current) => ({ ...current, ...patch }));
+  }
+
+  function toggleTool(id: string) {
+    setConfig((current) => {
+      const enabled = !current.tools.includes(id);
+      return {
+        ...current,
+        tools: enabled
+          ? [...current.tools, id]
+          : current.tools.filter((tool) => tool !== id),
+        memory: {
+          enabled: current.memory.enabled || (enabled && id.startsWith("memory.")),
+        },
+      };
+    });
+  }
+
+  function switchMode(next: Mode) {
+    if (next === mode) return;
+    setFormError(null);
+    if (next === "json") {
+      const current = { ...config, instructions: form.instructions.trim(), sourceRevisionIds: sourceIds(sourcesText) };
+      setConfigJson(JSON.stringify(current, null, 2));
+      setMode("json");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(configJson || "{}") as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("configuration must be a JSON object");
+      }
+      const normalized = normalize(parsed as Json);
+      setConfig(normalized);
+      setSourcesText(normalized.sourceRevisionIds.join("\n"));
+      if (normalized.instructions.trim()) {
+        setForm((current) => ({ ...current, instructions: normalized.instructions }));
+      }
+      setMode("form");
+    } catch (value) {
+      setFormError(errorMessage(value));
+    }
   }
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
     if (creating) return;
-    if (!form.name.trim() || !form.instructions.trim()) {
-      setFormError("Name and instructions are required");
+    if (!form.name.trim()) {
+      setFormError("Name is required");
       return;
     }
-    let configuration: unknown;
+    let base: AgentConfig;
+    let instructions: string;
     try {
-      configuration = JSON.parse(form.configuration || "{}") as unknown;
-      if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) {
-        throw new Error("configuration must be a JSON object");
+      if (mode === "json") {
+        const parsed = JSON.parse(configJson || "{}") as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("configuration must be a JSON object");
+        }
+        base = normalize(parsed as Json);
+        instructions = String(base.instructions ?? "").trim();
+      } else {
+        base = {
+          ...config,
+          sourceRevisionIds: sourceIds(sourcesText),
+        };
+        instructions = form.instructions.trim();
       }
     } catch (value) {
       setFormError(errorMessage(value));
+      return;
+    }
+    if (!instructions) {
+      setFormError("Instructions are required");
       return;
     }
     setCreating(true);
@@ -96,8 +238,8 @@ export function ApiAgentsPanel({
         body: JSON.stringify({
           name: form.name.trim(),
           purpose: form.purpose.trim() || undefined,
-          instructions: form.instructions.trim(),
-          configuration,
+          instructions,
+          configuration: { ...base, instructions },
           publish: true,
         }),
       });
@@ -113,6 +255,11 @@ export function ApiAgentsPanel({
 
   if (error && !agents) return <ErrorBox message={error} />;
   if (!agents) return <Loading label="Loading API agents" />;
+
+  const extraTools = config.tools.filter((tool) => !toolOptions.some((option) => option.id === tool));
+  const modelKind = config.model.selection.kind;
+  const contextMode = "mode" in config.context ? "automatic" : "custom";
+  const retrievalKind = config.retrievalProfile.kind;
 
   return (
     <>
@@ -162,6 +309,10 @@ export function ApiAgentsPanel({
                 <div className="eyebrow">Application API</div>
                 <h2 id="api-agent-title">New API agent</h2>
               </div>
+              <div className="profile-view-toggle">
+                <button type="button" className={mode === "form" ? "active" : ""} onClick={() => switchMode("form")} disabled={creating}>Form</button>
+                <button type="button" className={mode === "json" ? "active" : ""} onClick={() => switchMode("json")} disabled={creating}>JSON</button>
+              </div>
               <button className="icon-button" onClick={() => setOpen(false)} disabled={creating} aria-label="Close"><X size={17} /></button>
             </div>
             <form onSubmit={create}>
@@ -175,20 +326,197 @@ export function ApiAgentsPanel({
                   <input className="input" value={form.purpose} onChange={(event) => setForm((current) => ({ ...current, purpose: event.target.value }))} placeholder="Answer customer questions" disabled={creating} />
                   <span className="field-hint">Optional. Shown to the agent as identity context.</span>
                 </label>
-                <label className="field">
-                  <span className="field-label">Instructions</span>
-                  <textarea className="textarea" value={form.instructions} onChange={(event) => setForm((current) => ({ ...current, instructions: event.target.value }))} rows={3} disabled={creating} />
-                </label>
-                <label className="field">
-                  <span className="field-label">Configuration</span>
-                  <textarea className="textarea mono json-editor" value={form.configuration} onChange={(event) => setForm((current) => ({ ...current, configuration: event.target.value }))} rows={14} spellCheck={false} disabled={creating} />
-                  <span className="field-hint">Tools, model, source revisions, memory and capabilities. Validated by the product before publish.</span>
-                </label>
+
+                {mode === "form" ? (
+                  <>
+                    <label className="field">
+                      <span className="field-label">Instructions</span>
+                      <textarea className="textarea" value={form.instructions} onChange={(event) => setForm((current) => ({ ...current, instructions: event.target.value }))} rows={3} disabled={creating} />
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">Model</span>
+                      <select
+                        className="select"
+                        value={modelKind}
+                        onChange={(event) => updateConfig({
+                          model: {
+                            ...config.model,
+                            selection: event.target.value === "connection"
+                              ? { kind: "connection", connectionId: "", modelId: "" }
+                              : { kind: "organization_default" },
+                          },
+                        })}
+                        disabled={creating}
+                      >
+                        <option value="organization_default">Organization default</option>
+                        <option value="connection">Connection</option>
+                      </select>
+                    </label>
+                    {config.model.selection.kind === "connection" && (
+                      <div className="config-grid">
+                        <label className="field">
+                          <span className="field-label">Connection ID</span>
+                          <input
+                            className="input mono"
+                            value={config.model.selection.connectionId}
+                            onChange={(event) => updateConfig({
+                              model: {
+                                ...config.model,
+                                selection: {
+                                  ...config.model.selection as { kind: "connection"; connectionId: string; modelId: string },
+                                  connectionId: event.target.value,
+                                },
+                              },
+                            })}
+                            disabled={creating}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Model ID</span>
+                          <input
+                            className="input mono"
+                            value={config.model.selection.modelId}
+                            onChange={(event) => updateConfig({
+                              model: {
+                                ...config.model,
+                                selection: {
+                                  ...config.model.selection as { kind: "connection"; connectionId: string; modelId: string },
+                                  modelId: event.target.value,
+                                },
+                              },
+                            })}
+                            disabled={creating}
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="field">
+                      <span className="field-label">Tools</span>
+                      <div className="profile-config-checks">
+                        {[...toolOptions, ...extraTools.map((id) => ({ id, label: id }))].map((tool) => (
+                          <label className="check-row" key={tool.id}>
+                            <input type="checkbox" checked={config.tools.includes(tool.id)} onChange={() => toggleTool(tool.id)} disabled={creating} />
+                            <span>{tool.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="check-row">
+                      <input type="checkbox" checked={config.memory.enabled} onChange={(event) => updateConfig({ memory: { enabled: event.target.checked } })} disabled={creating} />
+                      <span>Enable memory</span>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">Knowledge source revisions</span>
+                      <textarea
+                        className="textarea mono"
+                        value={sourcesText}
+                        onChange={(event) => setSourcesText(event.target.value)}
+                        placeholder="One source revision ID per line"
+                        rows={3}
+                        disabled={creating}
+                      />
+                      <span className="field-hint">Optional. Paste approved source revision IDs from the workspace.</span>
+                    </label>
+
+                    <div className="config-grid">
+                      <label className="field">
+                        <span className="field-label">Context</span>
+                        <select
+                          className="select"
+                          value={contextMode}
+                          onChange={(event) => updateConfig({
+                            context: event.target.value === "automatic" ? { mode: "automatic" } : { maxInputTokens: 16384, compactAtTokens: 12000 },
+                          })}
+                          disabled={creating}
+                        >
+                          <option value="automatic">Automatic</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Retrieval</span>
+                        <select
+                          className="select"
+                          value={retrievalKind}
+                          onChange={(event) => updateConfig({
+                            retrievalProfile: event.target.value === "hybrid-v1"
+                              ? { kind: "hybrid-v1", embeddingRelease: "" }
+                              : { kind: "lexical-v1" },
+                          })}
+                          disabled={creating}
+                        >
+                          <option value="lexical-v1">Lexical</option>
+                          <option value="hybrid-v1">Hybrid</option>
+                        </select>
+                      </label>
+                    </div>
+                    {contextMode === "custom" && (
+                      <div className="config-grid">
+                        <label className="field">
+                          <span className="field-label">Max input tokens</span>
+                          <input
+                            className="input mono"
+                            type="number"
+                            min={1}
+                            value={"maxInputTokens" in config.context ? config.context.maxInputTokens : 16384}
+                            onChange={(event) => updateConfig({
+                              context: {
+                                maxInputTokens: Number(event.target.value),
+                                compactAtTokens: "maxInputTokens" in config.context ? config.context.compactAtTokens : 12000,
+                              },
+                            })}
+                            disabled={creating}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Compact at tokens</span>
+                          <input
+                            className="input mono"
+                            type="number"
+                            min={1}
+                            value={"maxInputTokens" in config.context ? config.context.compactAtTokens : 12000}
+                            onChange={(event) => updateConfig({
+                              context: {
+                                maxInputTokens: "maxInputTokens" in config.context ? config.context.maxInputTokens : 16384,
+                                compactAtTokens: Number(event.target.value),
+                              },
+                            })}
+                            disabled={creating}
+                          />
+                        </label>
+                      </div>
+                    )}
+                    {retrievalKind === "hybrid-v1" && (
+                      <label className="field">
+                        <span className="field-label">Embedding release</span>
+                        <input
+                          className="input mono"
+                          value={config.retrievalProfile.kind === "hybrid-v1" ? config.retrievalProfile.embeddingRelease : ""}
+                          onChange={(event) => updateConfig({
+                            retrievalProfile: { kind: "hybrid-v1", embeddingRelease: event.target.value },
+                          })}
+                          disabled={creating}
+                        />
+                      </label>
+                    )}
+                    <p className="field-hint">Capabilities, product bindings and advanced limits stay in JSON.</p>
+                  </>
+                ) : (
+                  <label className="field">
+                    <span className="field-label">Configuration</span>
+                    <textarea className="textarea mono json-editor" value={configJson} onChange={(event) => setConfigJson(event.target.value)} rows={18} spellCheck={false} disabled={creating} />
+                    <span className="field-hint">Full AgentConfiguration. Validated by the product before publish.</span>
+                  </label>
+                )}
                 {formError && <ErrorBox message={formError} />}
               </div>
               <div className="modal-actions">
                 <button className="button ghost" type="button" onClick={() => setOpen(false)} disabled={creating}>Cancel</button>
-                <button className="button" type="submit" disabled={creating || !form.name.trim() || !form.instructions.trim()}>
+                <button className="button" type="submit" disabled={creating || !form.name.trim()}>
                   {creating ? "Creating…" : "Create agent"}
                 </button>
               </div>
