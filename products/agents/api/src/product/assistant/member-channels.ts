@@ -250,6 +250,20 @@ export class MemberChannels {
     }
     return {connection,message:{member_link_id:link.id,latest_inbound_at:link.latest_inbound_at,author_kind:'assistant',body:row.request.text,task_id:row.member_task_id}};
   }
+  /** Send a private notice to a linked member channel without creating a customer conversation. */
+  async notify(scope:Scope&{channel:"whatsapp"|"telegram";key:string;body:string;taskId?:string|null}) {
+    return transaction(this.pool,async db=>{
+      await member(db,scope);
+      const link=(await db.query(`SELECT l.* FROM agents_platform.member_channel_links l
+        JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
+        WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.state='active' AND c.kind=$3
+        ORDER BY l.created_at DESC,l.id LIMIT 1 FOR SHARE OF l,c`,[scope.organizationId,scope.accountId,scope.channel])).rows[0];
+      if(!link)return {delivered:false as const,reason:"link_unavailable" as const};
+      await this.enqueue(db,link,scope.taskId??null,scope.key,scope.body);
+      return {delivered:true as const,linkId:link.id as string,channel:link.kind as string};
+    });
+  }
+
   private async enqueue(db:PoolClient,link:Row,taskId:string|null,key:string,body:string,extra:Record<string,unknown>={}) {
     const current=await this.authorizedLink(db,link.id);
     for(const [segment,text] of channelSegments(body,4000).entries()) {

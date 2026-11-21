@@ -70,6 +70,37 @@ export class ReadState {
     return { unread: Number(row.count) };
   }
 
+  async workspaceDigest(organizationId: string, params: { states?: Array<"automation_active" | "handoff_pending" | "human_owned">; maxItems: number }): Promise<DigestResult> {
+    const states = params.states?.length ? params.states : ["handoff_pending", "human_owned"];
+    const rows = (await this.pool.query(`SELECT c.id,c.channel_kind,c.reference_number,identity.customer_name,
+        count(m.id)::int AS unread_count,max(m.created_at) AS last_message_at,
+        (array_agg(m.body ORDER BY m.sequence DESC))[1] AS last_body
+      FROM agents_platform.customer_conversations c
+      JOIN agents_platform.customer_messages m ON m.conversation_id=c.id
+      ${identityJoin}
+      WHERE c.organization_id=$1 AND c.state=ANY($2)
+        AND m.author_kind='visitor' AND ${trialExclusions}
+      GROUP BY c.id,c.channel_kind,c.reference_number,identity.customer_name
+      ORDER BY max(m.created_at) DESC LIMIT $3`, [organizationId, states, params.maxItems + 1])).rows;
+    const total = (await this.pool.query(`SELECT count(*)::int AS count FROM agents_platform.customer_conversations c
+      WHERE c.organization_id=$1 AND c.state=ANY($2) AND EXISTS(SELECT 1 FROM agents_platform.customer_messages m WHERE m.conversation_id=c.id AND m.author_kind='visitor')`, [organizationId, states])).rows[0];
+    const truncated = rows.length > params.maxItems;
+    return {
+      conversations: rows.slice(0, params.maxItems).map((row) => ({
+        id: row.id,
+        channel: row.channel_kind as ChannelKind,
+        displayName: row.customer_name?.trim() || `Chat #${row.reference_number ?? "new"}`,
+        unreadCount: Number(row.unread_count),
+        lastMessageAt: row.last_message_at instanceof Date ? row.last_message_at.toISOString() : row.last_message_at,
+        preview: null,
+        link: `/app/${organizationId}/inbox?conversation=${row.id}`,
+      })),
+      totalUnread: Number(total.count),
+      truncated,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
   async digest(scope: ReadScope, params: DigestParams): Promise<DigestResult> {
     await this.membership(this.pool, scope);
     const limit = params.maxItems + 1;
