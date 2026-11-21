@@ -102,8 +102,11 @@ function normalize(value: Json): AgentConfig {
   };
 }
 
-function sourceIds(text: string): string[] {
-  return [...new Set(text.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean))];
+interface ApiKnowledgeSource {
+  id: string;
+  title: string;
+  state: string;
+  revisionId: string;
 }
 
 export function ApiAgentsPanel({
@@ -123,7 +126,8 @@ export function ApiAgentsPanel({
   const [config, setConfig] = useState<AgentConfig>(freshConfig);
   const [configJson, setConfigJson] = useState(() =>
     JSON.stringify(defaultConfiguration, null, 2));
-  const [sourcesText, setSourcesText] = useState("");
+  const [sources, setSources] = useState<ApiKnowledgeSource[] | null>(null);
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
     purpose: "",
@@ -138,6 +142,14 @@ export function ApiAgentsPanel({
     return () => { cancelled = true; };
   }, [sandboxId, refresh]);
 
+  useEffect(() => {
+    let cancelled = false;
+    api<{ sources: ApiKnowledgeSource[] }>(`/api/sandboxes/${encodeURIComponent(sandboxId)}/knowledge-sources`)
+      .then((value) => { if (!cancelled) { setSources(value.sources); setSourcesError(null); } })
+      .catch((value) => { if (!cancelled) { setSources([]); setSourcesError(errorMessage(value)); } });
+    return () => { cancelled = true; };
+  }, [sandboxId]);
+
   function openCreate() {
     const initial = freshConfig();
     setForm({
@@ -147,7 +159,6 @@ export function ApiAgentsPanel({
     });
     setConfig(initial);
     setConfigJson(JSON.stringify(initial, null, 2));
-    setSourcesText("");
     setMode("form");
     setFormError(null);
     setOpen(true);
@@ -155,6 +166,15 @@ export function ApiAgentsPanel({
 
   function updateConfig(patch: Partial<AgentConfig>) {
     setConfig((current) => ({ ...current, ...patch }));
+  }
+
+  function toggleSource(revisionId: string) {
+    setConfig((current) => ({
+      ...current,
+      sourceRevisionIds: current.sourceRevisionIds.includes(revisionId)
+        ? current.sourceRevisionIds.filter((id) => id !== revisionId)
+        : [...current.sourceRevisionIds, revisionId],
+    }));
   }
 
   function toggleTool(id: string) {
@@ -176,7 +196,7 @@ export function ApiAgentsPanel({
     if (next === mode) return;
     setFormError(null);
     if (next === "json") {
-      const current = { ...config, instructions: form.instructions.trim(), sourceRevisionIds: sourceIds(sourcesText) };
+      const current = { ...config, instructions: form.instructions.trim() };
       setConfigJson(JSON.stringify(current, null, 2));
       setMode("json");
       return;
@@ -188,7 +208,6 @@ export function ApiAgentsPanel({
       }
       const normalized = normalize(parsed as Json);
       setConfig(normalized);
-      setSourcesText(normalized.sourceRevisionIds.join("\n"));
       if (normalized.instructions.trim()) {
         setForm((current) => ({ ...current, instructions: normalized.instructions }));
       }
@@ -216,10 +235,7 @@ export function ApiAgentsPanel({
         base = normalize(parsed as Json);
         instructions = String(base.instructions ?? "").trim();
       } else {
-        base = {
-          ...config,
-          sourceRevisionIds: sourceIds(sourcesText),
-        };
+        base = config;
         instructions = form.instructions.trim();
       }
     } catch (value) {
@@ -409,18 +425,31 @@ export function ApiAgentsPanel({
                       <span>Enable memory</span>
                     </label>
 
-                    <label className="field">
-                      <span className="field-label">Knowledge source revisions</span>
-                      <textarea
-                        className="textarea mono"
-                        value={sourcesText}
-                        onChange={(event) => setSourcesText(event.target.value)}
-                        placeholder="One source revision ID per line"
-                        rows={3}
-                        disabled={creating}
-                      />
-                      <span className="field-hint">Optional. Paste approved source revision IDs from the workspace.</span>
-                    </label>
+                    <div className="field">
+                      <span className="field-label">Knowledge</span>
+                      {sourcesError ? (
+                        <span className="field-hint">{sourcesError}</span>
+                      ) : sources === null ? (
+                        <span className="field-hint">Loading sources…</span>
+                      ) : sources.length === 0 ? (
+                        <span className="field-hint">No approved sources in this workspace.</span>
+                      ) : (
+                        <div className="profile-config-checks">
+                          {sources.map((source) => (
+                            <label className="check-row" key={source.id}>
+                              <input
+                                type="checkbox"
+                                checked={config.sourceRevisionIds.includes(source.revisionId)}
+                                onChange={() => toggleSource(source.revisionId)}
+                                disabled={creating || source.state !== "active"}
+                              />
+                              <span>{source.title}{source.state !== "active" ? ` (${source.state})` : ""}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                      <span className="field-hint">Approved knowledge from the environment workspace.</span>
+                    </div>
 
                     <div className="config-grid">
                       <label className="field">

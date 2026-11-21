@@ -184,6 +184,10 @@ app.get("/api/sandboxes/:id/api-agents", async (request) => {
   const { id } = request.params as { id: string };
   return service(`/v1/sandboxes/${encodeURIComponent(id)}/api-agents`);
 });
+app.get("/api/sandboxes/:id/knowledge-sources", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/sandboxes/${encodeURIComponent(id)}/knowledge-sources`);
+});
 app.post("/api/sandboxes/:id/api-agents", async (request, reply) => {
   const { id } = request.params as { id: string };
   const value = await service(`/v1/sandboxes/${encodeURIComponent(id)}/api-agents`, {
