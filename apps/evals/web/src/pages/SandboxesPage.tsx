@@ -228,11 +228,17 @@ export default function SandboxesPage() {
               )}
               <p className="muted">{item.sandbox.profile === "api" ? "API environment" : `${item.sandbox.product} · ${item.sandbox.profile}`}</p>
               <div className="kv compact">
-                <div><span>Version</span><code>{item.version ? shortId(item.version.id) : "none"}</code></div>
-                <div><span>Workspaces</span><code>{item.workspaceRefs.length}</code></div>
-                <div><span>Agents</span><code>{item.counts.agents}</code></div>
-                <div><span>Sessions</span><code>{item.counts.sessions}</code></div>
-                <div><span>Outcomes</span><code>{item.counts.outcomes}</code></div>
+                {item.sandbox.profile === "api" ? (
+                  <div><span>Agents</span><code>{item.counts.agents}</code></div>
+                ) : (
+                  <>
+                    <div><span>Version</span><code>{item.version ? shortId(item.version.id) : "none"}</code></div>
+                    <div><span>Workspaces</span><code>{item.workspaceRefs.length}</code></div>
+                    <div><span>Agents</span><code>{item.counts.agents}</code></div>
+                    <div><span>Sessions</span><code>{item.counts.sessions}</code></div>
+                    <div><span>Outcomes</span><code>{item.counts.outcomes}</code></div>
+                  </>
+                )}
               </div>
               <div className="card-foot">
                 <span className="muted small">Updated {formatDate(item.sandbox.updatedAt)}</span>
