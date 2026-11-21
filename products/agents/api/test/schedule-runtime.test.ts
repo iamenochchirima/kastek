@@ -122,6 +122,33 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(second.id).toBe(first.id);
   });
 
+  it("delivers a workspace attention digest to the workspace feed", async () => {
+    const f = await fixture();
+    const conversation = await visitorMessage(f, "I need help");
+    await pool.query("UPDATE agents_platform.customer_conversations SET state='handoff_pending' WHERE id=$1", [conversation]);
+    const workspace = await schedules.create(f.scope, randomUUID(), {
+      name: "Team attention",
+      scope: "workspace",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "workspace_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    const occurrence = await runtime.occur(workspace.id, 1, new Date());
+    expect(occurrence.status).toBe("completed");
+    expect(occurrence.notification_id).toBeTruthy();
+    const member = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "member@example.test", displayName: "Member" });
+    await pool.query("INSERT INTO agents_platform.memberships(organization_id,account_id,role) VALUES($1,$2,'member')", [f.org.id, member.id]);
+    const list = await notifications.list({ accountId: member.id, organizationId: f.org.id });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ audienceKind: "workspace", title: "1 conversation needs attention" });
+    expect(list[0].data.conversations[0]).toMatchObject({ id: conversation });
+    await notifications.acknowledge({ accountId: member.id, organizationId: f.org.id }, list[0].id);
+    expect((await notifications.list({ accountId: member.id, organizationId: f.org.id }))[0].acknowledgedByMe).toBe(true);
+  });
+
   it("admits an agent prompt under the schedule principal", async () => {
     const f = await fixture();
     await connectFixtureModel(pool, f.account.id, f.org.id);

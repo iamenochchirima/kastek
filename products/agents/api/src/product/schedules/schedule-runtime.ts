@@ -103,6 +103,29 @@ export class ScheduleRuntime {
         return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } });
       }
 
+      if (configuration.task.kind === "workspace_digest") {
+        const digest = await this.readState.workspaceDigest(row.organization_id, {
+          states: configuration.task.states,
+          maxItems: configuration.task.maxItems,
+        });
+        if (digest.totalUnread === 0) return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, result: { noChange: true } });
+        const notification = await this.notifications.createInTransaction(db, {
+          organizationId: row.organization_id,
+          audienceKind: "workspace",
+          recipientAccountId: null,
+          kind: "schedule_digest",
+          sourceKind: "schedule_occurrence",
+          sourceId: id,
+          title: digest.totalUnread === 1 ? "1 conversation needs attention" : `${digest.totalUnread} conversations need attention`,
+          body: "Open the inbox to review.",
+          data: digest,
+          channels: configuration.delivery.channels,
+          acknowledgementWindowHours: configuration.delivery.acknowledgementWindowHours,
+          idempotencyKey: `schedule:${id}:${revision}:${scheduledAt.getTime()}`,
+        });
+        return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } });
+      }
+
       if (configuration.task.kind === "agent_prompt") {
         const authority = {
           product: "agents" as const,

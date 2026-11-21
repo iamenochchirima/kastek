@@ -1,0 +1,95 @@
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { defaultBusinessConfiguration } from "../src/contracts/contracts";
+import { setupPlatformSchema } from "../src/composition/setup";
+import { PlatformStore } from "../src/product/agents/store";
+import { NotificationDelivery } from "../src/product/notifications/delivery";
+import { NotificationService } from "../src/product/notifications/notifications";
+import { dropClosedTestDatabase } from "./support/database-cleanup";
+
+const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
+(databaseUrl ? describe : describe.skip)("notification delivery", () => {
+  let admin: Pool, pool: Pool, store: PlatformStore, notifications: NotificationService;
+  const name = `agents_notification_delivery_${randomUUID().replaceAll("-", "")}`;
+
+  beforeAll(async () => {
+    admin = new Pool({ connectionString: databaseUrl });
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(databaseUrl!);
+    url.pathname = `/${name}`;
+    pool = new Pool({ connectionString: url.href });
+    await setupPlatformSchema(pool);
+    store = new PlatformStore(pool);
+    notifications = new NotificationService(pool);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    if (admin) {
+      await dropClosedTestDatabase(admin, name);
+      await admin.end();
+    }
+  });
+
+  async function fixture() {
+    const account = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "owner@example.test", displayName: "Owner" });
+    const org = await store.createOrganization(account.id, "Notifications");
+    return { account, org };
+  }
+
+  function input(f: Awaited<ReturnType<typeof fixture>>, channels: Array<"in_app" | "email" | "whatsapp" | "telegram">) {
+    return {
+      organizationId: f.org.id,
+      audienceKind: "member" as const,
+      recipientAccountId: f.account.id,
+      kind: "schedule_digest",
+      sourceKind: "test",
+      sourceId: randomUUID(),
+      title: "Unread messages",
+      body: "Open the inbox.",
+      data: {},
+      channels,
+      acknowledgementWindowHours: 72,
+      idempotencyKey: randomUUID(),
+    };
+  }
+
+  it("delivers email after the in-app notice and settles the notification", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "accepted" as const, providerId: "provider-1" })) };
+    const notification = await notifications.create(input(f, ["in_app", "email"]));
+    const delivery = new NotificationDelivery(pool, sender);
+    expect(await delivery.deliverPending()).toBe(1);
+    expect(sender.send).toHaveBeenCalledOnce();
+    const attempts = (await pool.query("SELECT channel,state,provider_message_id FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
+    expect(attempts).toEqual([
+      { channel: "email", state: "delivered", provider_message_id: "provider-1" },
+      { channel: "in_app", state: "delivered", provider_message_id: null },
+    ]);
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
+  });
+
+  it("sends a private-channel notice and settles it as delivered", async () => {
+    const f = await fixture();
+    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: "link-1", channel: "whatsapp" })) };
+    const notification = await notifications.create(input(f, ["whatsapp"]));
+    const delivery = new NotificationDelivery(pool, undefined, members);
+    expect(await delivery.deliverPending()).toBe(1);
+    expect(members.notify).toHaveBeenCalledOnce();
+    const attempt = (await pool.query("SELECT state FROM agents_platform.notification_attempts WHERE notification_id=$1 AND channel='whatsapp'", [notification.id])).rows[0];
+    expect(attempt.state).toBe("sent");
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
+  });
+
+  it("records a rejected email as failed and leaves no pending attempt", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };
+    const notification = await notifications.create(input(f, ["email"]));
+    const delivery = new NotificationDelivery(pool, sender);
+    await delivery.deliverPending();
+    const attempt = (await pool.query("SELECT state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1", [notification.id])).rows[0];
+    expect(attempt).toMatchObject({ state: "failed", error_code: "EMAIL_REJECTED" });
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("failed");
+  });
+});

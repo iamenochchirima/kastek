@@ -49,6 +49,7 @@ import { AutomationService } from "../product/automations/automations";
 import { createScheduleWorkflow,startScheduleDispatcher,ScheduleRuntime } from "../product/schedules/schedule-runtime";
 import { ReadState } from "../product/inbox/read-state";
 import { NotificationService } from "../product/notifications/notifications";
+import { NotificationDelivery } from "../product/notifications/delivery";
 import { SupportWaitingService } from "../product/inbox/support-waiting";
 import { captureConnectedUncertainBatch,processConnectedUncertainBatch } from "../product/inbox/connected-uncertain-recovery";
 import { publishConnectedUncertaintyBatch } from "../product/inbox/connected-uncertainty-notice";
@@ -140,6 +141,8 @@ async function main(): Promise<void> {
   const cancellationMaintenance=createMaintenanceLoop(()=>inbox.drainCancellations(),fail("CANCELLATION_DRAIN_UNAVAILABLE"));
   const timeoutMaintenance=createMaintenanceLoop(()=>publishCustomerTimeoutBatch(pool,20,code=>console.error(JSON.stringify({...diagnosticIdentity,event:"customer_timeout_notice_failed",code}))),fail("TIMEOUT_NOTICE_UNAVAILABLE"));
   const deliveryMaintenance=createMaintenanceLoop(()=>channelServices.delivery.drain(),fail("DELIVERY_DRAIN_UNAVAILABLE"));
+  const notificationDelivery=new NotificationDelivery(pool,followupSender,channelServices.delivery.members);
+  const notificationMaintenance=createMaintenanceLoop(()=>notificationDelivery.deliverPending(),fail("NOTIFICATION_DELIVERY_UNAVAILABLE"));
   let uncertainPending: Promise<unknown> | undefined;
   const uncertainTimer=setInterval(()=>{
     if(process.env.AGENTS_CONNECTED_UNCERTAIN_RECOVERY!=='false' && !uncertainPending)uncertainPending=(async()=>{
@@ -265,7 +268,7 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     abort.abort();
-    cancellationMaintenance.stop();timeoutMaintenance.stop();deliveryMaintenance.stop();clearInterval(uncertainTimer);clearInterval(preparationTimer); await Promise.all([cancellationMaintenance.pending(),timeoutMaintenance.pending(),deliveryMaintenance.pending(),uncertainPending]);
+    cancellationMaintenance.stop();timeoutMaintenance.stop();deliveryMaintenance.stop();notificationMaintenance.stop();clearInterval(uncertainTimer);clearInterval(preparationTimer); await Promise.all([cancellationMaintenance.pending(),timeoutMaintenance.pending(),deliveryMaintenance.pending(),notificationMaintenance.pending(),uncertainPending]);
     await Promise.all([dispatcher?.stop(),automationDispatcher?.stop(),scheduleDispatcher?.stop(),supportDispatcher?.stop(),receiptDispatcher?.stop(),followupDispatcher?.stop(),ingestionDispatcher?.stop(),documentCleanup,sourceCleanup,memoryCleanup]);
     await new Promise<void>(resolve => {
       const deadline = setTimeout(() => { for (const session of sessions) session.destroy(); }, 10_000);
