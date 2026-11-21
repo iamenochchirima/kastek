@@ -118,7 +118,6 @@ export default function SandboxAgentChatPage() {
   }, [id, sessionId]);
 
   const loadActivity = useCallback(async (taskId?: string) => {
-    if (isApi) return;
     try {
       const suffix = taskId ? `?taskId=${encodeURIComponent(taskId)}` : "";
       const result = await api<ProductActivity>(
@@ -132,7 +131,7 @@ export default function SandboxAgentChatPage() {
   }, [id, agentRefId, isApi]);
 
   useEffect(() => {
-    if (isApi || !sessionId) {
+    if (!sessionId) {
       setActivity(null);
       setActivityError(null);
       return;
@@ -359,7 +358,7 @@ export default function SandboxAgentChatPage() {
           </button>
         </form>
       </section>
-      {!isApi && <ActivityPanel activity={activity} error={activityError} live={sending} />}
+      <ActivityPanel activity={activity} error={activityError} live={sending} />
       {!isApi && modelOpen && catalogue && (
         <ModelPickerDialog
           catalogue={catalogue}

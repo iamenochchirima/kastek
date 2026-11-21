@@ -4,6 +4,7 @@ import { readTaskTiming } from "../execution/lifecycle/timing";
 import { readTaskRuntime, operationPresentation, productOperationMetadataSql } from "../product/integrations/growth-runtime-reporting";
 import { AGENCY_AGENT_COMMAND_PATH, AGENCY_AGENT_MODEL_PATH } from "@kasitek-labs/contracts";
 import { readPublicAgentUpdates } from "../product/integrations/public-agent-activity";
+import { readApplicationRunActivity } from "../platform/runs/application-activity";
 import { assertMcpJobAuthority, assertMcpTaskAuthority } from "../infrastructure/mcp-job-authority";
 import { projectRecipientText, taskRecipientTextScope, projectWorkProgress } from "../execution/context/recipient-text";
 import { readWorkProgress, queueOrchestrationInstruction, authorizeOrchestration } from "../execution/delegation/progress";
@@ -308,6 +309,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     start: input => admitApplicationRun({ pool, store, assertServices, grantOperations }, input),
     read: async task => ({ taskId: task.id, conversationId: task.conversation_id, state: task.state,
       errorCode: task.error_code, ...await readableOutput(task.id, task.output), ...await readPublicAgentUpdates(pool, task.id) }),
+    activity: (task, query) => readApplicationRunActivity(pool, task, query),
     steer: (task, input) => queueOrchestrationInstruction(pool, task.id, input),
     cancel: async task => { if (!terminalTaskStates.has(task.state)) await requestTreeCancellation(pool, task.id); return { taskId: task.id, accepted: true }; },
   } });

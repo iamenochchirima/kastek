@@ -9,6 +9,7 @@ import {
   normalizeApplicationUrl,
   type ApplicationAgentDetail,
   type ApplicationAgentSummary,
+  type ApplicationActivity,
   type ApplicationRunSnapshot,
 } from "./application-client.js";
 import {
@@ -22,6 +23,7 @@ import {
   getSandbox,
   listAgentRefs,
   listInteractiveMessages,
+  listInteractiveSessions,
   listSandboxes,
   type AgentRef,
   type InteractiveSession,
@@ -734,4 +736,45 @@ export async function apiAgentMessages(
     taskId: message.taskId,
     sources: [],
   }));
+}
+
+export interface ApiAgentActivity {
+  task: ApplicationActivity["task"] | null;
+  operations: ApplicationActivity["operations"];
+  events: ApplicationActivity["events"];
+  operationsNextCursor: null;
+  eventsNextCursor: null;
+}
+
+/** Execution trace for the agent's latest API run. */
+export async function apiAgentActivity(
+  config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+  agentRefId: string,
+  taskId?: string,
+): Promise<ApiAgentActivity> {
+  const { client } = await clientFor(config, pool, sandboxId);
+  const ref = await getAgentRef(pool, sandboxId, agentRefId);
+  if (!ref) fail(404, "agent_not_found", "Agent reference not found");
+  let target = taskId;
+  if (!target) {
+    const sessions = await listInteractiveSessions(pool, sandboxId, 100);
+    target = sessions.find((session) => session.agentRefId === ref.id)?.latestTaskId;
+  }
+  if (!target) {
+    return { task: null, operations: [], events: [], operationsNextCursor: null, eventsNextCursor: null };
+  }
+  try {
+    const activity = await client.getActivity(target);
+    return {
+      task: activity.task,
+      operations: activity.operations,
+      events: activity.events,
+      operationsNextCursor: null,
+      eventsNextCursor: null,
+    };
+  } catch (error) {
+    applicationFailure(error);
+  }
 }

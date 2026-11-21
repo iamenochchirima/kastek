@@ -228,6 +228,32 @@ export class ApplicationClient {
     };
   }
 
+  async getActivity(taskId: string): Promise<ApplicationActivity> {
+    const value = await this.request(
+      "GET",
+      `/v1/runs/${encodeURIComponent(taskId)}/activity?operationsLimit=100&eventsLimit=100`,
+    );
+    const task = value.task as Json | undefined;
+    if (!task?.id) {
+      throw new ApplicationApiError(502, "invalid_response", "The application API returned an invalid activity record");
+    }
+    return {
+      task: {
+        id: String(task.id),
+        state: String(task.state ?? "unknown"),
+        errorCode: task.errorCode == null ? null : String(task.errorCode),
+        elapsedMs: Number(task.elapsedMs ?? 0),
+        modelCalls: Number(task.modelCalls ?? 0),
+        toolCalls: Number(task.toolCalls ?? 0),
+        tokensUsed: Number(task.tokensUsed ?? 0),
+        startedAt: String(task.startedAt ?? ""),
+        completedAt: String(task.completedAt ?? ""),
+      },
+      operations: Array.isArray(value.operations) ? value.operations as ApplicationActivity["operations"] : [],
+      events: Array.isArray(value.events) ? value.events as ApplicationActivity["events"] : [],
+    };
+  }
+
   async getRun(taskId: string): Promise<ApplicationRunSnapshot> {
     const value = await this.request(
       "GET",
@@ -253,4 +279,36 @@ export function normalizeApplicationUrl(value: string): string {
     throw new ApplicationApiError(400, "invalid_base_url", "Do not put credentials in the URL");
   }
   return url.toString().replace(/\/+$/, "");
+}
+
+export interface ApplicationActivity {
+  task: {
+    id: string;
+    state: string;
+    errorCode: string | null;
+    elapsedMs: number;
+    modelCalls: number;
+    toolCalls: number;
+    tokensUsed: number;
+    startedAt: string;
+    completedAt: string;
+  };
+  operations: Array<{
+    operationId: string;
+    kind: string;
+    name: string;
+    label: string;
+    state: string;
+    errorCode: string | null;
+    accountedTokens: number;
+    durationMs: number;
+    startedAt: string | null;
+    completedAt: string | null;
+  }>;
+  events: Array<{
+    sequence: string;
+    kind: string;
+    payload: Record<string, unknown>;
+    createdAt: string;
+  }>;
 }

@@ -18,6 +18,7 @@ export function registerApplicationRoutes(app: FastifyInstance, options: {
   runs?: {
     start(input: { organizationId: string; applicationId: string; credentialId: string; agentId: string; message: string; requestId: string; conversationId?: string; delegated?: { subject: string; assertionDigest: string; issuedAt: string; expiresAt: string } }): Promise<{ task: TaskRecord; replayed: boolean }>;
     read(task: TaskRecord): Promise<unknown>;
+    activity(task: TaskRecord, query: { operationsLimit?: number; eventsLimit?: number }): Promise<unknown>;
     steer(task: TaskRecord, input: { instruction: string; requestKey: string }): Promise<unknown>;
     cancel(task: TaskRecord): Promise<unknown>;
   };
@@ -133,6 +134,14 @@ export function registerApplicationRoutes(app: FastifyInstance, options: {
   app.get("/v1/runs/:taskId", async (request, reply) => {
     const snapshot = await runs.read(await accessRun(request, "runs:read")) as ApplicationRunSnapshot;
     return reply.header("cache-control", "private, no-store").send(snapshot);
+  });
+  app.get("/v1/runs/:taskId/activity", async (request, reply) => {
+    const task = await accessRun(request, "runs:read");
+    const query = z.strictObject({
+      operationsLimit: z.coerce.number().int().min(1).max(100).optional(),
+      eventsLimit: z.coerce.number().int().min(1).max(100).optional(),
+    }).strict().parse(request.query);
+    return reply.header("cache-control", "private, no-store").send(await runs.activity(task, query));
   });
   app.get("/v1/runs/:taskId/events", async (request, reply) => {
     // Each event is a current, authorized snapshot. Reconnection starts with a new snapshot;
