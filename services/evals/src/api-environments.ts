@@ -9,14 +9,24 @@ import {
   normalizeApplicationUrl,
   type ApplicationAgentDetail,
   type ApplicationAgentSummary,
+  type ApplicationRunSnapshot,
 } from "./application-client.js";
 import {
+  appendInteractiveMessage,
+  appendInteractiveTurn,
   createAgentRef,
   createApiEnvironment,
+  createInteractiveSession,
+  getAgentRef,
+  getInteractiveSession,
   getSandbox,
   listAgentRefs,
+  listInteractiveMessages,
   listSandboxes,
   type AgentRef,
+  type InteractiveSession,
+  type InteractiveSessionState,
+  type InteractiveTurn,
   type SandboxDetail,
   type WorkspaceRef,
 } from "./store.js";
@@ -272,7 +282,7 @@ export async function createTestApiEnvironment(
       {
         name: `${name} application`,
         agentIds: [agentId],
-        scopes: ["agents:read", "agents:manage", "agents:publish"],
+        scopes: ["agents:read", "agents:manage", "agents:publish", "runs:start", "runs:read"],
       },
     );
     const app = application.application as Json | undefined;
@@ -561,4 +571,167 @@ export async function createApiAgent(  config: EvalsConfig,
     },
     agentRef,
   };
+}
+
+const terminalRunStates = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "incomplete",
+  "refused",
+  "uncertain",
+  "waiting_review",
+  "waiting_authority",
+]);
+
+function runState(value: string): InteractiveSessionState {
+  if (value === "completed") return "completed";
+  if (value === "cancelled") return "cancelled";
+  if (["failed", "incomplete", "uncertain", "refused"].includes(value)) return "failed";
+  if (["waiting_review", "waiting_authority"].includes(value)) return "waiting_review";
+  return "active";
+}
+
+async function waitForRun(
+  client: ApplicationClient,
+  taskId: string,
+  timeoutMs = 180_000,
+): Promise<ApplicationRunSnapshot> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    let snapshot: ApplicationRunSnapshot;
+    try {
+      snapshot = await client.getRun(taskId);
+    } catch (error) {
+      applicationFailure(error);
+    }
+    if (terminalRunStates.has(snapshot.state)) return snapshot;
+    if (Date.now() >= deadline) {
+      fail(504, "run_timeout", "The run did not settle in time");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+export interface ApiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+  taskId: string | null;
+  sources: Array<Record<string, unknown>>;
+}
+
+export interface ApiChatResult {
+  session: InteractiveSession;
+  turn: InteractiveTurn;
+  messages: ApiChatMessage[];
+  productTaskState: string;
+}
+
+/** Run an API agent through the application API and record the turn in Evals. */
+export async function chatWithApiAgent(
+  config: EvalsConfig,
+  pool: Pool,
+  input: {
+    sandboxId: string;
+    agentRefId: string;
+    sessionId?: string;
+    message: string;
+  },
+): Promise<ApiChatResult> {
+  const { client } = await clientFor(config, pool, input.sandboxId);
+  const ref = await getAgentRef(pool, input.sandboxId, input.agentRefId);
+  if (!ref) fail(404, "agent_not_found", "Agent reference not found");
+  const existing = input.sessionId
+    ? await getInteractiveSession(pool, input.sandboxId, input.sessionId)
+    : null;
+  if (input.sessionId && !existing) fail(404, "session_not_found", "Session not found");
+  if (existing && existing.session.agentRefId !== ref.id) {
+    fail(409, "session_conflict", "Session belongs to another agent");
+  }
+
+  let started: ApplicationRunSnapshot;
+  try {
+    started = await client.startRun({
+      agentId: ref.productAgentId,
+      message: input.message,
+      requestId: randomUUID(),
+      ...(existing ? { conversationId: existing.session.productConversationId } : {}),
+    });
+  } catch (error) {
+    applicationFailure(error);
+  }
+  if (!started.taskId) {
+    fail(502, "run_not_started", "The application API did not return a run");
+  }
+
+  const settled = await waitForRun(client, started.taskId);
+  const output = settled.output ?? "";
+  const state = runState(settled.state);
+  const turnInput = {
+    productTaskId: settled.taskId,
+    inputDigest: digest(input.message),
+    ...(output ? { outputDigest: digest(output) } : {}),
+    state,
+  };
+  const recorded = existing
+    ? await appendInteractiveTurn(pool, input.sandboxId, existing.session.id, turnInput)
+    : await createInteractiveSession(pool, input.sandboxId, {
+        workspaceRefId: ref.workspaceRefId,
+        agentRefId: ref.id,
+        productConversationId: settled.conversationId || started.conversationId,
+        ...turnInput,
+      });
+
+  await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "user", input.message);
+  if (output) {
+    await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "assistant", output);
+  }
+
+  return {
+    session: recorded.session,
+    turn: recorded.turn,
+    messages: [
+      {
+        id: `${recorded.turn.id}:user`,
+        role: "user",
+        text: input.message,
+        createdAt: recorded.turn.createdAt,
+        taskId: settled.taskId,
+        sources: [],
+      },
+      ...(output ? [{
+        id: `${recorded.turn.id}:assistant`,
+        role: "assistant" as const,
+        text: output,
+        createdAt: recorded.turn.updatedAt,
+        taskId: settled.taskId,
+        sources: [],
+      }] : []),
+    ],
+    productTaskState: settled.state,
+  };
+}
+
+/** Messages recorded by API runs. Product transcript text is not re-read. */
+export async function apiAgentMessages(
+  pool: Pool,
+  sandboxId: string,
+  sessionId: string,
+): Promise<ApiChatMessage[]> {
+  const detail = await getSandbox(pool, sandboxId);
+  if (!detail) fail(404, "not_found", "Environment not found");
+  environmentRuntime(detail);
+  const existing = await getInteractiveSession(pool, sandboxId, sessionId);
+  if (!existing) fail(404, "session_not_found", "Session not found");
+  const messages = await listInteractiveMessages(pool, sessionId);
+  return messages.map((message) => ({
+    id: message.id,
+    role: message.role,
+    text: message.text,
+    createdAt: message.createdAt,
+    taskId: message.taskId,
+    sources: [],
+  }));
 }

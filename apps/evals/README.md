@@ -115,6 +115,11 @@ creation uses the application API:
 4. `POST /v1/agents/:id/versions` to publish.
 5. Record an Evals agent ref for the published version.
 
+**Open** runs the agent through `POST /v1/runs` and records the turn in Evals.
+The application credential therefore also needs `runs:start` and `runs:read`.
+The test-org flow requests both. Deployed agents keep their own transcript; Evals
+stores the messages it records for API runs.
+
 Deleting an API environment removes the stored credential and retires the
 record; it does not change the deployment or its agents.
 

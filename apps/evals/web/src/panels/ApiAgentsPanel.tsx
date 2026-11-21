@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Bot, Plus, X } from "lucide-react";
 import type { ApiAgent } from "../../../shared/types";
 import { api, errorMessage, shortId } from "../api";
@@ -297,7 +298,7 @@ export function ApiAgentsPanel({
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Agent</th><th>Version</th><th>Draft</th><th>Ref</th></tr>
+                <tr><th>Agent</th><th>Version</th><th>Draft</th><th>Ref</th><th></th></tr>
               </thead>
               <tbody>
                 {agents.map((agent) => (
@@ -309,6 +310,13 @@ export function ApiAgentsPanel({
                     <td className="mono">{agent.version ? `v${agent.version.number}` : "—"}</td>
                     <td className="mono">{agent.draftRevision || "—"}</td>
                     <td className="mono muted">{agent.agentRefId ? shortId(agent.agentRefId) : "—"}</td>
+                    <td>
+                      {agent.agentRefId ? (
+                        <Link className="button ghost" to={`/sandboxes/${sandboxId}/chat/${agent.agentRefId}`}>Open</Link>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

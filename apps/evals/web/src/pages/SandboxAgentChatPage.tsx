@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, MessageSquare, Plus, RefreshCw, Send } from "lucide-react";
-import type { AgentModelCatalogue, AgentRef, ProductActivity, ProductAgent, ProductChatMessage, ProductChatResult } from "../../../shared/types";
+import type { AgentModelCatalogue, AgentRef, ApiAgent, ProductActivity, ProductAgent, ProductChatMessage, ProductChatResult, SandboxDetail } from "../../../shared/types";
 import { ActivityPanel } from "../ActivityPanel";
 import { api, errorMessage } from "../api";
 import { EmptyState, ErrorBox, Loading, ModelPickerDialog, PageHeader, providerName, StatusBadge } from "../components";
@@ -11,6 +11,7 @@ export default function SandboxAgentChatPage() {
   const [search, setSearch] = useSearchParams();
   const sessionId = search.get("session") ?? undefined;
   const [agent, setAgent] = useState<ProductAgent | null>(null);
+  const [isApi, setIsApi] = useState(false);
   const [messages, setMessages] = useState<ProductChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
@@ -31,28 +32,61 @@ export default function SandboxAgentChatPage() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api<{ agents: ProductAgent[] }>(`/api/sandboxes/${encodeURIComponent(id)}/product-agents`)
-      .then(async (value) => {
-        if (cancelled) return;
-        const found = value.agents.find((item) => item.refId === agentRefId);
-        if (found) {
-          setAgent(found);
-          return;
-        }
-        const historical = await api<{ agentRef: AgentRef }>(
-          `/api/sandboxes/${encodeURIComponent(id)}/agents/${encodeURIComponent(agentRefId)}`,
+    (async () => {
+      const detail = await api<SandboxDetail>(`/api/sandboxes/${encodeURIComponent(id)}`);
+      const apiEnvironment = (detail.sandbox.runtime as Record<string, unknown>).kind === "api";
+      if (cancelled) return;
+      setIsApi(apiEnvironment);
+      if (apiEnvironment) {
+        const value = await api<{ agents: ApiAgent[] }>(
+          `/api/sandboxes/${encodeURIComponent(id)}/api-agents`,
         );
-        const current = value.agents.find((item) =>
-          item.productAgentId === historical.agentRef.productAgentId);
-        if (!current) throw new Error("Agent not found in this sandbox");
-        setAgent({ ...current, refId: agentRefId });
-      })
+        const found = value.agents.find((item) => item.agentRefId === agentRefId);
+        if (!found?.agentRefId) throw new Error("Agent not found in this environment");
+        setAgent({
+          refId: found.agentRefId,
+          product: "agents",
+          productAgentId: found.id,
+          productVersionId: found.version?.id ?? "",
+          workspaceRefId: "",
+          name: found.name,
+          description: null,
+          avatar: null,
+          ready: Boolean(found.version),
+          revision: found.version ? `v${found.version.number}` : null,
+          model: null,
+          specialists: [],
+          source: "agents-agent",
+        });
+        return;
+      }
+      const value = await api<{ agents: ProductAgent[] }>(
+        `/api/sandboxes/${encodeURIComponent(id)}/product-agents`,
+      );
+      const found = value.agents.find((item) => item.refId === agentRefId);
+      if (found) {
+        setAgent(found);
+        return;
+      }
+      const historical = await api<{ agentRef: AgentRef }>(
+        `/api/sandboxes/${encodeURIComponent(id)}/agents/${encodeURIComponent(agentRefId)}`,
+      );
+      const current = value.agents.find((item) =>
+        item.productAgentId === historical.agentRef.productAgentId);
+      if (!current) throw new Error("Agent not found in this sandbox");
+      setAgent({ ...current, refId: agentRefId });
+    })()
       .catch((value) => { if (!cancelled) setError(errorMessage(value)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [id, agentRefId]);
 
   useEffect(() => {
+    if (isApi) {
+      setCatalogue(null);
+      setModelError(null);
+      return;
+    }
     if (!agent) {
       setCatalogue(null);
       setModelError(null);
@@ -66,7 +100,7 @@ export default function SandboxAgentChatPage() {
       .then((value) => { if (!cancelled) setCatalogue(value); })
       .catch((value) => { if (!cancelled) setModelError(errorMessage(value)); });
     return () => { cancelled = true; };
-  }, [id, agentRefId, agent?.productAgentId]);
+  }, [id, agentRefId, agent?.productAgentId, isApi]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -84,6 +118,7 @@ export default function SandboxAgentChatPage() {
   }, [id, sessionId]);
 
   const loadActivity = useCallback(async (taskId?: string) => {
+    if (isApi) return;
     try {
       const suffix = taskId ? `?taskId=${encodeURIComponent(taskId)}` : "";
       const result = await api<ProductActivity>(
@@ -94,10 +129,10 @@ export default function SandboxAgentChatPage() {
     } catch (value) {
       setActivityError(errorMessage(value));
     }
-  }, [id, agentRefId]);
+  }, [id, agentRefId, isApi]);
 
   useEffect(() => {
-    if (!sessionId) {
+    if (isApi || !sessionId) {
       setActivity(null);
       setActivityError(null);
       return;
@@ -224,11 +259,13 @@ export default function SandboxAgentChatPage() {
         <section className="panel">
           <ErrorBox message={error} />
           {restartError && <ErrorBox message={restartError} />}
-          <div className="button-row">
-            <button className="button" onClick={restartRuntime} disabled={restarting}>
-              <RefreshCw size={15} /> {restarting ? "Restarting…" : "Restart runtime"}
-            </button>
-          </div>
+          {!isApi && (
+            <div className="button-row">
+              <button className="button" onClick={restartRuntime} disabled={restarting}>
+                <RefreshCw size={15} /> {restarting ? "Restarting…" : "Restart runtime"}
+              </button>
+            </div>
+          )}
         </section>
       </>
     );
@@ -248,12 +285,12 @@ export default function SandboxAgentChatPage() {
   return (
     <>
       <PageHeader
-        eyebrow={agent.product === "growth" ? "Growth agent" : "Agents agent"}
+        eyebrow={isApi ? "API agent" : agent.product === "growth" ? "Growth agent" : "Agents agent"}
         title={agent.name}
-        description={modelLabel}
+        description={isApi ? "Application API" : modelLabel}
         actions={
           <>
-            <Link className="button ghost" to={`/sandboxes/${id}`}><ArrowLeft size={15} /> Sandbox</Link>
+            <Link className="button ghost" to={`/sandboxes/${id}`}><ArrowLeft size={15} /> {isApi ? "Environment" : "Sandbox"}</Link>
             <Link className="button ghost" to={`/sandboxes/${id}/chat/${agentRefId}`}><Plus size={15} /> New chat</Link>
           </>
         }
@@ -268,7 +305,7 @@ export default function SandboxAgentChatPage() {
             </p>
           </div>
           <div className="chat-head-side">
-            {catalogue && (
+            {!isApi && catalogue && (
               <button
                 type="button"
                 className="button ghost model-trigger"
@@ -322,8 +359,8 @@ export default function SandboxAgentChatPage() {
           </button>
         </form>
       </section>
-      <ActivityPanel activity={activity} error={activityError} live={sending} />
-      {modelOpen && catalogue && (
+      {!isApi && <ActivityPanel activity={activity} error={activityError} live={sending} />}
+      {!isApi && modelOpen && catalogue && (
         <ModelPickerDialog
           catalogue={catalogue}
           selected={

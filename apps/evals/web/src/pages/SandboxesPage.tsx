@@ -433,7 +433,7 @@ export default function SandboxesPage() {
                         autoComplete="off"
                         disabled={apiBusy}
                       />
-                      <span className="field-hint">Needs agents:read, agents:manage and agents:publish.</span>
+                      <span className="field-hint">Needs agents:read, agents:manage, agents:publish, runs:start and runs:read.</span>
                     </label>
                   </>
                 )}
