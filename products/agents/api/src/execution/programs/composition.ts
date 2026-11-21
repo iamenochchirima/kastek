@@ -73,7 +73,8 @@ export function compileComposition(reference: ProgramReference, configuration: A
     ...(configuration.memory.enabled&&configuration.tools.includes("memory.search")&&!configuration.tools.includes("memory.read")?["memory.read"]:[]),
     ...(configuration.skillIds.length ? ["skills.activate", "skills.read",...(configuration.capabilities.sandbox.enabled&&configuration.tools.includes("sandbox.analyze")?["skills.run"]:[])] : []),
     ...(configuration.capabilities.businessActions.enabled?["booking.availability",...(configuration.capabilities.businessActions.permittedOperations.includes("calendar.book")?["booking.reserve"]:[])]:[]),
-    ...(configuration.capabilities.workflows.enabled ? ["report.deliver"] : [])];
+    ...(configuration.capabilities.workflows.enabled ? ["report.deliver"] : []),
+    ...(configuration.capabilities.schedules?.enabled ? ["schedule.list", "schedule.get", "schedule.create", "schedule.pause", "schedule.resume", "schedule.revoke", "schedule.preview"] : [])];
   if (new Set(dependencies.tools.map(tool => tool.name)).size !== dependencies.tools.length ||
       expectedTools.length !== dependencies.tools.length ||
       expectedTools.some(name => !dependencies.tools.some(tool => tool.name === name)) ||
