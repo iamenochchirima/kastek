@@ -112,6 +112,8 @@ import { EvaluationTrials, prepareTrialSchema } from "../product/evaluation/eval
 import { customerOfferings } from "../product/offerings/offerings";
 import { registerAutomationRoutes } from "../product/automations/automation-routes";
 import { AutomationService } from "../product/automations/automations";
+import { registerScheduleRoutes } from "../product/schedules/schedule-routes";
+import { ScheduleService } from "../product/schedules/schedules";
 import { operationsForConfiguration } from "../platform/access";
 import { registerActionRoutes } from "../product/connections/actions-routes";
 import { PlatformIdentity } from "../product/identity/auth";
@@ -206,6 +208,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     pool, documentRuntime, connected, objects, actionServices, sandbox, assertDependencies: assertConnectedBindingDependencies,
   });
   const automations=new AutomationService(pool,assertServices);
+  const schedules=new ScheduleService(pool);
   const followupConfig = customerFollowupConfig({...process.env, AGENTS_PUBLIC_URL:config.AGENTS_PUBLIC_URL});
   const inbox = composeInbox(pool, { publicOrigin: new URL(config.AGENTS_PUBLIC_URL).origin, followupAccessEnabled:true,followupEnabled: Boolean(followupConfig),supportStatusEnabled:true, assertServices, cursorKeys: cursorKeysFromEnvironment({ NODE_ENV:config.NODE_ENV, AGENTS_OIDC_CLIENT_SECRET:config.AGENTS_OIDC_CLIENT_SECRET, AGENTS_CURSOR_KEYS_JSON:config.AGENTS_CURSOR_KEYS_JSON, AGENTS_CURSOR_ACTIVE_KEY_ID:config.AGENTS_CURSOR_ACTIVE_KEY_ID, AGENTS_CURSOR_MAX_AGE_SECONDS:String(config.AGENTS_CURSOR_MAX_AGE_SECONDS) }) });
   const channelServices=composeChannels(pool,inbox,config.AGENTS_PUBLIC_URL);
@@ -385,6 +388,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     return {...scope,agentId};
   }});
   registerAutomationRoutes(app,automations,resolveScope);
+  registerScheduleRoutes(app,schedules,resolveScope);
   if(actionServices)registerActionRoutes(app,{...actionServices,catalogs:connected?.catalogs,
     discoverCatalog:connected?(scope,input)=>connected.discover(scope,input):undefined,
     resolveScope,resolveTask:async request=>({...await resolveScope(request),taskId:uuid.parse(parameters(request).taskId)})});
