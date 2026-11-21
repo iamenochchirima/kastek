@@ -48,6 +48,7 @@ import {
   createApiAgent,
   createTestApiEnvironment,
   listApiAgents,
+  listApiKnowledgeSources,
 } from "./api-environments.js";
 import { AgentTemplateError, listAgentTemplates } from "./agent-templates.js";
 import {
@@ -620,6 +621,13 @@ export function buildApi(
     const params = request.params as { id: string };
     return {
       agents: await listApiAgents(config, pool, uuid(params.id, "id")),
+    };
+  });
+
+  app.get("/v1/sandboxes/:id/knowledge-sources", async (request) => {
+    const params = request.params as { id: string };
+    return {
+      sources: await listApiKnowledgeSources(config, pool, uuid(params.id, "id")),
     };
   });
 

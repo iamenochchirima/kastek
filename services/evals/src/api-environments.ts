@@ -37,6 +37,13 @@ export interface ApiAgentCreated {
   agentRef: AgentRef;
 }
 
+export interface ApiKnowledgeSource {
+  id: string;
+  title: string;
+  state: string;
+  revisionId: string;
+}
+
 export class ApiEnvironmentError extends Error {
   constructor(
     public readonly statusCode: number,
@@ -421,8 +428,45 @@ export async function listApiAgents(
   return result;
 }
 
-export async function createApiAgent(
+/** Approved knowledge sources in the environment workspace, for the agent form. */
+export async function listApiKnowledgeSources(
   config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+): Promise<ApiKnowledgeSource[]> {
+  const detail = await getSandbox(pool, sandboxId);
+  if (!detail) fail(404, "not_found", "Environment not found");
+  const environment = environmentRuntime(detail);
+  const { session } = await ownerSessionFor(config, pool, environment.baseUrl);
+  try {
+    const value = await ownerRequest(
+      session,
+      "agents_session",
+      "GET",
+      `/api/organizations/${encodeURIComponent(environment.organizationId)}/knowledge/sources`,
+    );
+    const sources = Array.isArray(value.sources) ? value.sources as Json[] : [];
+    return sources.flatMap((source) => {
+      const id = typeof source.id === "string" ? source.id : null;
+      const title = typeof source.title === "string" ? source.title : "Untitled";
+      const state = typeof source.state === "string" ? source.state : "unknown";
+      const revisions = Array.isArray(source.revisions) ? source.revisions as Json[] : [];
+      const approved = revisions.find((revision) => revision.state === "approved") ?? revisions[0];
+      if (!id || typeof approved?.id !== "string") return [];
+      return [{ id, title, state, revisionId: approved.id }];
+    });
+  } catch (error) {
+    if (error instanceof ProductAgentError) {
+      if (error.statusCode === 401) {
+        fail(409, "owner_session_expired", "The owner session expired; refresh the sandbox session and retry");
+      }
+      fail(502, "knowledge_unavailable", error.message);
+    }
+    throw error;
+  }
+}
+
+export async function createApiAgent(  config: EvalsConfig,
   pool: Pool,
   sandboxId: string,
   raw: unknown,
