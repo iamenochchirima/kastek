@@ -298,28 +298,25 @@ export default function SandboxDetailPage() {
         ))}
       </div>
 
-      {tab === "overview" && (
+      {tab === "overview" && (isApi ? (
+        <section className="meta-grid">
+          <div className="meta-card"><span>Base URL</span><strong className="mono">{typeof runtime.baseUrl === "string" ? runtime.baseUrl : "—"}</strong></div>
+          <div className="meta-card"><span>Organization</span><strong className="mono">{typeof runtime.organizationId === "string" ? runtime.organizationId : "—"}</strong></div>
+          <div className="meta-card"><span>Application</span><strong className="mono">{typeof runtime.applicationId === "string" ? runtime.applicationId : "—"}</strong></div>
+        </section>
+      ) : (
         <>
           <section className="meta-grid">
-            <div className="meta-card"><span>{isApi ? "Environment" : "Sandbox"}</span><strong className="mono">{detail.sandbox.id}</strong></div>
+            <div className="meta-card"><span>Sandbox</span><strong className="mono">{detail.sandbox.id}</strong></div>
             <div className="meta-card"><span>Version</span><strong className="mono">{detail.version?.id ?? "—"}</strong></div>
             <div className="meta-card"><span>Code revision</span><strong className="mono">{detail.version?.codeRevision ?? "—"}</strong></div>
             <div className="meta-card"><span>Schema</span><strong className="mono">{detail.version?.schemaVersion ?? "—"}</strong></div>
             <div className="meta-card"><span>Runtime</span><strong className="mono">{detail.version?.runtimeVersion ?? "—"}</strong></div>
-            <div className="meta-card"><span>Runtime</span><strong>{detail.sandbox.profile}</strong></div>
+            <div className="meta-card"><span>Profile</span><strong>{detail.sandbox.profile}</strong></div>
             <div className="meta-card"><span>Created</span><strong>{formatDate(detail.sandbox.createdAt)}</strong></div>
-            <div className="meta-card"><span>{isApi ? "Connected" : "Provisioned"}</span><strong>{formatDate(detail.sandbox.provisionedAt)}</strong></div>
+            <div className="meta-card"><span>Provisioned</span><strong>{formatDate(detail.sandbox.provisionedAt)}</strong></div>
             {typeof detail.sandbox.runtime.productApiUrl === "string" && (
               <div className="meta-card"><span>Product API</span><strong className="mono">{detail.sandbox.runtime.productApiUrl}</strong></div>
-            )}
-            {isApi && typeof runtime.baseUrl === "string" && (
-              <div className="meta-card"><span>Base URL</span><strong className="mono">{runtime.baseUrl}</strong></div>
-            )}
-            {isApi && typeof runtime.organizationId === "string" && (
-              <div className="meta-card"><span>Organization</span><strong className="mono">{runtime.organizationId}</strong></div>
-            )}
-            {isApi && typeof runtime.applicationId === "string" && (
-              <div className="meta-card"><span>Application</span><strong className="mono">{runtime.applicationId}</strong></div>
             )}
             {detail.pair && (
               <div className="meta-card">
@@ -377,7 +374,7 @@ export default function SandboxDetailPage() {
             )}
           </section>
         </>
-      )}
+      ))}
 
       {tab === "agents" && (
         <section className="panel">
