@@ -307,14 +307,17 @@ export default function SandboxDetailPage() {
       ) : (
         <>
           <section className="meta-grid">
-            <div className="meta-card"><span>Sandbox</span><strong className="mono">{detail.sandbox.id}</strong></div>
-            <div className="meta-card"><span>Version</span><strong className="mono">{detail.version?.id ?? "—"}</strong></div>
             <div className="meta-card"><span>Code revision</span><strong className="mono">{detail.version?.codeRevision ?? "—"}</strong></div>
             <div className="meta-card"><span>Schema</span><strong className="mono">{detail.version?.schemaVersion ?? "—"}</strong></div>
             <div className="meta-card"><span>Runtime</span><strong className="mono">{detail.version?.runtimeVersion ?? "—"}</strong></div>
             <div className="meta-card"><span>Profile</span><strong>{detail.sandbox.profile}</strong></div>
             <div className="meta-card"><span>Created</span><strong>{formatDate(detail.sandbox.createdAt)}</strong></div>
-            <div className="meta-card"><span>Provisioned</span><strong>{formatDate(detail.sandbox.provisionedAt)}</strong></div>
+            {detail.workspaceRefs.length > 0 && (
+              <div className="meta-card">
+                <span>{detail.workspaceRefs.length === 1 ? "Workspace" : "Workspaces"}</span>
+                <strong>{detail.workspaceRefs.map((workspace) => workspace.label ?? shortId(workspace.productWorkspaceId)).join(", ")}</strong>
+              </div>
+            )}
             {typeof detail.sandbox.runtime.productApiUrl === "string" && (
               <div className="meta-card"><span>Product API</span><strong className="mono">{detail.sandbox.runtime.productApiUrl}</strong></div>
             )}
@@ -350,29 +353,6 @@ export default function SandboxDetailPage() {
               </div>
             </section>
           )}
-
-          <section className="panel">
-            <div className="panel-head">
-              <div><h2>Workspaces</h2><p className="muted">Product tenants attached to this sandbox.</p></div>
-            </div>
-            {detail.workspaceRefs.length === 0 ? <EmptyState title="No workspaces" /> : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead><tr><th>Reference</th><th>Product workspace</th><th>Label</th><th>Created</th></tr></thead>
-                  <tbody>
-                    {detail.workspaceRefs.map((workspace) => (
-                      <tr key={workspace.id}>
-                        <td className="mono">{shortId(workspace.id)}</td>
-                        <td className="mono">{workspace.productWorkspaceId}</td>
-                        <td>{workspace.label ?? "—"}</td>
-                        <td className="muted">{formatDate(workspace.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
         </>
       ))}
 
