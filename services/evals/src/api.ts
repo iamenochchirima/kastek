@@ -44,6 +44,7 @@ import { SandboxSyncError, syncSandbox } from "./sandbox-sync.js";
 import { MountedSyncError, syncMountedSandbox } from "./mounted-sync.js";
 import {
   ApiEnvironmentError,
+  apiAgentActivity,
   apiAgentMessages,
   chatWithApiAgent,
   connectApiEnvironment,
@@ -888,15 +889,16 @@ export function buildApi(
   app.get("/v1/sandboxes/:id/agents/:agentRefId/activity", async (request) => {
     const params = request.params as { id: string; agentRefId: string };
     const query = request.query as { taskId?: unknown };
-    return productAgentActivity(
-      config,
-      pool,
-      uuid(params.id, "id"),
-      uuid(params.agentRefId, "agentRefId"),
-      typeof query.taskId === "string" && query.taskId
-        ? uuid(query.taskId, "taskId")
-        : undefined,
-    );
+    const sandboxId = uuid(params.id, "id");
+    const agentRefId = uuid(params.agentRefId, "agentRefId");
+    const taskId = typeof query.taskId === "string" && query.taskId
+      ? uuid(query.taskId, "taskId")
+      : undefined;
+    const detail = await getSandbox(pool, sandboxId);
+    if (detail && (detail.sandbox.runtime as Record<string, unknown>).kind === "api") {
+      return apiAgentActivity(config, pool, sandboxId, agentRefId, taskId);
+    }
+    return productAgentActivity(config, pool, sandboxId, agentRefId, taskId);
   });
 
   app.post("/v1/sandboxes/:id/chat", async (request) => {
