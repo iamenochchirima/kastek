@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, MessageSquare, Plus, RefreshCw, Send } from "lucide-react";
 import type { AgentModelCatalogue, AgentRef, ApiAgent, ProductActivity, ProductAgent, ProductChatMessage, ProductChatResult, SandboxDetail } from "../../../shared/types";
 import { ActivityPanel } from "../ActivityPanel";
+import { Markdown } from "../Markdown";
 import { api, errorMessage } from "../api";
 import { EmptyState, ErrorBox, Loading, ModelPickerDialog, PageHeader, providerName, StatusBadge } from "../components";
 
@@ -334,7 +335,7 @@ export default function SandboxAgentChatPage() {
             </div>
           ) : messages.map((message) => (
             <div className={`message ${message.role}`} key={message.id}>
-              {message.text}
+              {message.role === "assistant" ? <Markdown text={message.text} /> : message.text}
             </div>
           ))}
           {sending && <div className="message assistant pending">Working…</div>}
