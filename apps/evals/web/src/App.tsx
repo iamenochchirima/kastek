@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { Boxes, ClipboardCheck, MessageSquare } from "lucide-react";
+import { Boxes, ClipboardCheck, Database, FlaskConical, MessageSquare } from "lucide-react";
 import type { ServiceHealth } from "../../shared/types";
 import { api } from "./api";
 
 const navigation = [
   { to: "/", label: "Environments", icon: Boxes, end: true },
+  { to: "/datasets", label: "Datasets", icon: Database },
+  { to: "/runs", label: "Runs", icon: FlaskConical },
   { to: "/sessions", label: "Sessions", icon: MessageSquare },
   { to: "/outcomes", label: "Outcomes", icon: ClipboardCheck },
 ];

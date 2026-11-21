@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { createPool } from "./db.js";
 import { migrate } from "./migrate.js";
 import { restoreReadySandboxRuntimes } from "./runtime.js";
+import { startEvalRunner, stopEvalRunner } from "./eval-runner.js";
 
 const config = loadConfig();
 await migrate(config.databaseUrl);
@@ -16,6 +17,7 @@ let restoreTimer: NodeJS.Timeout | undefined;
 async function stop(): Promise<void> {
   if (closing) return;
   closing = true;
+  stopEvalRunner();
   if (restoreTimer) clearInterval(restoreTimer);
   await app.close();
   await pool.end();
@@ -60,6 +62,7 @@ try {
   void restoreRuntimes();
   restoreTimer = setInterval(() => void restoreRuntimes(), 10_000);
   restoreTimer.unref();
+  startEvalRunner(config, pool);
 } catch (error) {
   await stop();
   throw error;

@@ -1,0 +1,211 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2 } from "lucide-react";
+import type { EvalRunDetail, ProductActivity } from "../../../shared/types";
+import { ActivityPanel } from "../ActivityPanel";
+import { Markdown } from "../Markdown";
+import { api, errorMessage, formatDate, shortId } from "../api";
+import { EmptyState, ErrorBox, Loading, PageHeader, StatCard, StatusBadge } from "../components";
+
+function percent(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${Math.round(value * 100)}%`
+    : "—";
+}
+
+function duration(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (value < 1000) return `${Math.round(value)}ms`;
+  return `${(value / 1000).toFixed(1)}s`;
+}
+
+export default function RunDetailPage() {
+  const { id = "" } = useParams();
+  const [run, setRun] = useState<EvalRunDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [baselineBusy, setBaselineBusy] = useState(false);
+  const [baselineError, setBaselineError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ run: EvalRunDetail }>(`/api/eval-runs/${encodeURIComponent(id)}`)
+      .then((value) => {
+        if (cancelled) return;
+        setRun(value.run);
+        setError(null);
+        setSelected((current) => {
+          if (current && value.run.attempts.some((attempt) => attempt.id === current)) return current;
+          return value.run.attempts.find((attempt) =>
+            attempt.grades.some((grade) => !grade.passed))?.id
+            ?? value.run.attempts[0]?.id
+            ?? null;
+        });
+      })
+      .catch((value) => { if (!cancelled) setError(errorMessage(value)); });
+    return () => { cancelled = true; };
+  }, [id, refresh]);
+
+  useEffect(() => {
+    if (!run || (run.status !== "pending" && run.status !== "running")) return;
+    const timer = setTimeout(() => setRefresh((value) => value + 1), 2_000);
+    return () => clearTimeout(timer);
+  }, [run]);
+
+  const attempt = useMemo(
+    () => run?.attempts.find((item) => item.id === selected) ?? null,
+    [run, selected],
+  );
+  const activity = useMemo((): ProductActivity | null => {
+    const turns = attempt?.trace?.turns ?? [];
+    const last = turns[turns.length - 1];
+    return last
+      ? {
+          task: last.task as unknown as ProductActivity["task"],
+          operations: last.operations as unknown as ProductActivity["operations"],
+          events: last.events as unknown as ProductActivity["events"],
+          operationsNextCursor: null,
+          eventsNextCursor: null,
+        }
+      : null;
+  }, [attempt]);
+
+  async function markBaseline() {
+    if (!run || baselineBusy) return;
+    setBaselineBusy(true);
+    setBaselineError(null);
+    try {
+      await api(`/api/eval-runs/${encodeURIComponent(run.id)}/baseline`, { method: "POST" });
+      setRefresh((value) => value + 1);
+    } catch (value) {
+      setBaselineError(errorMessage(value));
+    } finally {
+      setBaselineBusy(false);
+    }
+  }
+
+  if (error) return <ErrorBox message={error} />;
+  if (!run) return <Loading label="Loading run" />;
+
+  const summary = run.summary;
+  const agent = run.manifest.agent as Record<string, unknown> | undefined;
+  const environment = run.manifest.environment as Record<string, unknown> | undefined;
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="Evaluation run"
+        title={`Run ${shortId(run.id)}`}
+        description={`${summary.cases} cases · k=${run.k} · ${run.status}`}
+        actions={
+          <>
+            <Link className="button ghost" to="/runs"><ArrowLeft size={15} /> Runs</Link>
+            <button className="button ghost" onClick={markBaseline} disabled={baselineBusy || run.baseline}>
+              <CheckCircle2 size={15} /> {run.baseline ? "Baseline" : baselineBusy ? "Saving…" : "Mark baseline"}
+            </button>
+            <StatusBadge status={run.status} />
+          </>
+        }
+      />
+      {baselineError && <ErrorBox message={baselineError} />}
+      {run.error && <ErrorBox message={run.error} />}
+      <section className="stat-grid">
+        <StatCard label="Cases" value={summary.cases} hint={`${summary.attempts} attempts`} />
+        <StatCard label="Pass rate" value={percent(summary.passRate)} hint={`${summary.passed}/${summary.graded} graded`} />
+        <StatCard label="pass@k" value={percent(summary.passAtK)} hint="At least one attempt" />
+        <StatCard label="pass^k" value={percent(summary.passPowerK)} hint="All attempts" />
+        <StatCard label="Latency" value={duration(summary.latencyP50)} hint={`p95 ${duration(summary.latencyP95)}`} />
+        <StatCard label="Tokens" value={summary.tokens.toLocaleString()} hint="All attempts" />
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Manifest</h2>
+            <p className="muted">Environment {environment?.kind ? String(environment.kind) : "—"} · agent {agent?.productVersionId ? shortId(String(agent.productVersionId)) : "—"} · judge {run.judgeModel ?? "deterministic only"}</p>
+          </div>
+          <span className="muted small">{formatDate(run.createdAt)}</span>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head"><div><h2>Attempts</h2><p className="muted">Select an attempt to inspect its transcript and grades.</p></div></div>
+        {run.attempts.length === 0 ? <EmptyState title="No attempts yet" /> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Case</th><th>Try</th><th>State</th><th>Latency</th><th>Tokens</th><th>Grades</th><th>Error</th></tr></thead>
+              <tbody>
+                {run.attempts.map((item) => {
+                  const passed = item.grades.filter((grade) => grade.passed).length;
+                  return (
+                    <tr
+                      key={item.id}
+                      className={item.id === selected ? "selected-row" : undefined}
+                      onClick={() => setSelected(item.id)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <td>
+                        <span>{item.caseName}</span>
+                        <div className="muted small mono">{item.caseKey}</div>
+                      </td>
+                      <td className="mono">{item.attempt}</td>
+                      <td><StatusBadge status={item.status} /></td>
+                      <td className="mono">{duration(item.latencyMs)}</td>
+                      <td className="mono">{item.tokens == null ? "—" : item.tokens.toLocaleString()}</td>
+                      <td className="mono">{item.grades.length ? `${passed}/${item.grades.length}` : "—"}</td>
+                      <td className="muted small">{item.error ?? ""}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {attempt && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>{attempt.caseName}</h2>
+              <p className="muted">Attempt {attempt.attempt} · {attempt.state ?? attempt.status} · {duration(attempt.latencyMs)}</p>
+            </div>
+            <StatusBadge status={attempt.status} />
+          </div>
+          {attempt.error && <ErrorBox message={attempt.error} />}
+          <div className="chat-thread">
+            {attempt.transcript.map((message) => (
+              <div className={`message ${message.role}`} key={message.id}>
+                {message.role === "assistant" ? <Markdown text={message.text} /> : message.text}
+              </div>
+            ))}
+          </div>
+          <div className="panel-head" style={{ marginTop: 18 }}>
+            <div><h3>Grades</h3><p className="muted">Evidence for every criterion.</p></div>
+          </div>
+          {attempt.grades.length === 0 ? <EmptyState title="No grades" /> : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Criterion</th><th>Result</th><th>Score</th><th>Rationale</th><th>Evidence</th></tr></thead>
+                <tbody>
+                  {attempt.grades.map((grade) => (
+                    <tr key={grade.id}>
+                      <td className="mono">{grade.criterion}</td>
+                      <td><StatusBadge status={grade.passed ? "passed" : "failed"} /></td>
+                      <td className="mono">{grade.score == null ? "—" : grade.score.toFixed(2)}</td>
+                      <td className="muted">{grade.rationale ?? "—"}</td>
+                      <td><code className="small">{JSON.stringify(grade.evidence)}</code></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {attempt && (
+        <ActivityPanel activity={activity} error={null} live={false} />
+      )}
+    </>
+  );
+}
