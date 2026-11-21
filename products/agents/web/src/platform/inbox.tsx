@@ -118,7 +118,11 @@ export function InboxPage() {
     const current = () => selectedRef.current === id && pageRef.current === expectedPage && historyRequest.current === request;
     try {
       const result = await api<CustomerTimeline>(`${base}/${encodeURIComponent(id)}?limit=100${expectedPage ? `&before=${expectedPage}` : ""}`);
-      if (current()) { setTimeline(result); setTimelineError(""); }
+      if (current()) {
+        setTimeline(result); setTimelineError("");
+        const throughSequence = result.messages.reduce((value, message) => Math.max(value, Number(message.sequence)), 0);
+        if (throughSequence > 0) void api(`${organizationPath(organizationId)}/customer-conversations/${encodeURIComponent(id)}/read`, { throughSequence }).catch(() => undefined);
+      }
     } catch (error) { if (current()) { setTimeline(null); throw error; } }
   }
   useEffect(() => {
