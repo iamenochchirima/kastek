@@ -33,6 +33,7 @@ import {
   type WorkspaceRef,
 } from "./store.js";
 import { ownerRequest, ProductAgentError, readOwnerSession, type OwnerSession } from "./product-agents.js";
+import type { AgentTrace, AgentTurnResult, ProductChatMessage } from "./chat-types.js";
 
 type Json = Record<string, any>;
 
@@ -632,6 +633,81 @@ export interface ApiChatResult {
 }
 
 /** Run an API agent through the application API and record the turn in Evals. */
+export async function runApiTurn(
+  config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+  agentRef: AgentRef,
+  message: string,
+  conversationId?: string,
+): Promise<AgentTurnResult> {
+  const { client } = await clientFor(config, pool, sandboxId);
+  const startedAt = Date.now();
+  let started: ApplicationRunSnapshot;
+  try {
+    started = await client.startRun({
+      agentId: agentRef.productAgentId,
+      message,
+      requestId: randomUUID(),
+      ...(conversationId ? { conversationId } : {}),
+    });
+  } catch (error) {
+    applicationFailure(error);
+  }
+  if (!started.taskId) {
+    fail(502, "run_not_started", "The application API did not return a run");
+  }
+  const settled = await waitForRun(client, started.taskId);
+  const output = settled.output ?? "";
+  const target = settled.conversationId || started.conversationId || conversationId;
+  if (!target) {
+    fail(502, "conversation_missing", "The application API did not return a conversation");
+  }
+  let trace: AgentTrace | null = null;
+  try {
+    const activity = await client.getActivity(settled.taskId);
+    trace = {
+      task: activity.task as unknown as Record<string, unknown>,
+      operations: activity.operations as unknown as Array<Record<string, unknown>>,
+      events: activity.events as unknown as Array<Record<string, unknown>>,
+    };
+  } catch {
+    trace = null;
+  }
+  const rawTokens = Number(
+    (trace?.task as Record<string, unknown> | null | undefined)?.tokensUsed ?? Number.NaN,
+  );
+  const createdAt = new Date().toISOString();
+  const messages: ProductChatMessage[] = [
+    {
+      id: `${settled.taskId}:user`,
+      role: "user",
+      text: message,
+      createdAt,
+      taskId: settled.taskId,
+      sources: [],
+    },
+    ...(output ? [{
+      id: `${settled.taskId}:assistant`,
+      role: "assistant" as const,
+      text: output,
+      createdAt,
+      taskId: settled.taskId,
+      sources: [],
+    }] : []),
+  ];
+  return {
+    state: settled.state,
+    conversationId: target,
+    taskId: settled.taskId,
+    output,
+    messages,
+    trace,
+    latencyMs: Date.now() - startedAt,
+    tokens: Number.isFinite(rawTokens) ? rawTokens : null,
+  };
+}
+
 export async function chatWithApiAgent(
   config: EvalsConfig,
   pool: Pool,
@@ -642,7 +718,6 @@ export async function chatWithApiAgent(
     message: string;
   },
 ): Promise<ApiChatResult> {
-  const { client } = await clientFor(config, pool, input.sandboxId);
   const ref = await getAgentRef(pool, input.sandboxId, input.agentRefId);
   if (!ref) fail(404, "agent_not_found", "Agent reference not found");
   const existing = input.sessionId
@@ -653,66 +728,39 @@ export async function chatWithApiAgent(
     fail(409, "session_conflict", "Session belongs to another agent");
   }
 
-  let started: ApplicationRunSnapshot;
-  try {
-    started = await client.startRun({
-      agentId: ref.productAgentId,
-      message: input.message,
-      requestId: randomUUID(),
-      ...(existing ? { conversationId: existing.session.productConversationId } : {}),
-    });
-  } catch (error) {
-    applicationFailure(error);
-  }
-  if (!started.taskId) {
-    fail(502, "run_not_started", "The application API did not return a run");
-  }
-
-  const settled = await waitForRun(client, started.taskId);
-  const output = settled.output ?? "";
-  const state = runState(settled.state);
+  const turn = await runApiTurn(
+    config,
+    pool,
+    input.sandboxId,
+    ref,
+    input.message,
+    existing?.session.productConversationId,
+  );
   const turnInput = {
-    productTaskId: settled.taskId,
+    productTaskId: turn.taskId,
     inputDigest: digest(input.message),
-    ...(output ? { outputDigest: digest(output) } : {}),
-    state,
+    ...(turn.output ? { outputDigest: digest(turn.output) } : {}),
+    state: runState(turn.state),
   };
   const recorded = existing
     ? await appendInteractiveTurn(pool, input.sandboxId, existing.session.id, turnInput)
     : await createInteractiveSession(pool, input.sandboxId, {
         workspaceRefId: ref.workspaceRefId,
         agentRefId: ref.id,
-        productConversationId: settled.conversationId || started.conversationId,
+        productConversationId: turn.conversationId,
         ...turnInput,
       });
 
   await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "user", input.message);
-  if (output) {
-    await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "assistant", output);
+  if (turn.output) {
+    await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "assistant", turn.output);
   }
 
   return {
     session: recorded.session,
     turn: recorded.turn,
-    messages: [
-      {
-        id: `${recorded.turn.id}:user`,
-        role: "user",
-        text: input.message,
-        createdAt: recorded.turn.createdAt,
-        taskId: settled.taskId,
-        sources: [],
-      },
-      ...(output ? [{
-        id: `${recorded.turn.id}:assistant`,
-        role: "assistant" as const,
-        text: output,
-        createdAt: recorded.turn.updatedAt,
-        taskId: settled.taskId,
-        sources: [],
-      }] : []),
-    ],
-    productTaskState: settled.state,
+    messages: turn.messages,
+    productTaskState: turn.state,
   };
 }
 
