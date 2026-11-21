@@ -11,6 +11,7 @@ import { api, ApiError, hasPermission, message, organizationPath, type Session }
 import { AppSwitcher, buildKasitekAppLinks } from "@kasitek-labs/ui/app-switcher";
 import { InboxAlertsButton, InboxAlertsDialog, useInboxAlerts } from "./inbox-alerts";
 import { AssistantLauncher } from "./assistant-launcher";
+import { NotificationBell } from "./notifications-bell";
 
 type Workspace = { organizationId: string; session: Session; plan: string | null; createWorkspace: () => void; selectWorkspace: (id: string) => void; logout: () => Promise<void> };
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -34,6 +35,7 @@ export function WorkspaceShell() {
   const [session, setSession] = useState<Session | null>(null);
   const [organizationId, setOrganizationId] = useState("");
   const alerts = useInboxAlerts(organizationId, session?.account.id ?? "");
+  const [unread, setUnread] = useState(0);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const alertsTrigger = useRef<HTMLElement | null>(null);
   function openAlerts() { alertsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setNavigationOpen(false); setAlertsOpen(true); }
@@ -57,6 +59,16 @@ export function WorkspaceShell() {
       .then(result => { if (live) { setBillingFeatures(result.snapshot?.features ?? null); setPlan(result.snapshot?.plan?.key ?? null); } })
       .catch(() => { if (live) { setBillingFeatures(null); setPlan(null); } });
     return () => { live = false; };
+  }, [organizationId]);
+  useEffect(() => {
+    if (!organizationId) { setUnread(0); return; }
+    let live = true;
+    const refresh = () => api<{ unread: number }>(`${organizationPath(organizationId)}/customer-conversations/unread-count`)
+      .then((result) => { if (live) setUnread(result.unread); })
+      .catch(() => undefined);
+    void refresh();
+    const timer = window.setInterval(refresh, 30_000);
+    return () => { live = false; window.clearInterval(timer); };
   }, [organizationId]);
   async function createWorkspace(event: FormEvent) {
     event.preventDefault(); setBusy(true);
@@ -83,9 +95,9 @@ export function WorkspaceShell() {
     ] as const).map(([path, label, icon]) => {
       if (path === "assistant") return <button key={String(path)} type="button" aria-label={label} title={label} aria-current={assistantOpen ? "page" : undefined} onClick={() => { setNavigationOpen(false); setAssistantOpen(true); }} className={`workspace-nav-link ${assistantOpen ? "is-active" : ""}`}><HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" /><span>{String(label)}</span></button>;
       const locked = path === "/app/analytics" && billingFeatures?.["agents.feature.analytics"] === false;
-      return <NavLink key={String(path)} to={locked ? "/app/upgrade" : String(path)} aria-label={locked ? `${label} requires an upgrade` : label} title={locked ? `${label} requires an upgrade` : label} onClick={() => setNavigationOpen(false)} className={({ isActive }) => `workspace-nav-link ${isActive && !locked ? "is-active" : ""}`}><HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" /><span>{String(label)}</span>{locked ? <HugeiconsIcon icon={LockKeyholeIcon} size={14} aria-label={`${label} requires an upgrade`} style={{ marginLeft: "auto" }} /> : null}</NavLink>;
+      return <NavLink key={String(path)} to={locked ? "/app/upgrade" : String(path)} aria-label={locked ? `${label} requires an upgrade` : label} title={locked ? `${label} requires an upgrade` : label} onClick={() => setNavigationOpen(false)} className={({ isActive }) => `workspace-nav-link ${isActive && !locked ? "is-active" : ""}`}><HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" /><span>{String(label)}</span>{path === "/app/inbox" && unread ? <span className="ml-auto rounded-full bg-primary px-1.5 text-[10px] font-medium text-primary-foreground">{unread > 99 ? "99+" : unread}</span> : null}{locked ? <HugeiconsIcon icon={LockKeyholeIcon} size={14} aria-label={`${label} requires an upgrade`} style={{ marginLeft: "auto" }} /> : null}</NavLink>;
     })}</nav>
-    {organizationId ? <InboxAlertsButton unread={alerts.data?.unread ?? 0} onClick={openAlerts} /> : null}
+    {organizationId ? <div className="flex items-center gap-1"><NotificationBell organizationId={organizationId} /><InboxAlertsButton unread={alerts.data?.unread ?? 0} onClick={openAlerts} /></div> : null}
     <div className="workspace-account"><span className="account-avatar">{(session?.account.displayName || session?.account.email || "A").slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{session?.account.displayName || "Account"}</p><p className="truncate text-xs text-muted-foreground">{session?.account.email}</p></div><Button aria-label="Sign out" title="Sign out" size="icon" variant="ghost" onClick={() => void logout()} disabled={!session || busy}><HugeiconsIcon icon={Logout01Icon} size={16} /></Button></div>
   </>;
   return <div className={`dashboard-theme workspace-shell bg-background text-foreground ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
