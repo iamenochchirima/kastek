@@ -44,6 +44,8 @@ import { SandboxSyncError, syncSandbox } from "./sandbox-sync.js";
 import { MountedSyncError, syncMountedSandbox } from "./mounted-sync.js";
 import {
   ApiEnvironmentError,
+  apiAgentMessages,
+  chatWithApiAgent,
   connectApiEnvironment,
   createApiAgent,
   createTestApiEnvironment,
@@ -900,8 +902,9 @@ export function buildApi(
   app.post("/v1/sandboxes/:id/chat", async (request) => {
     const params = request.params as { id: string };
     const body = bodyObject(request.body);
-    return chatWithProductAgent(config, pool, {
-      sandboxId: uuid(params.id, "id"),
+    const sandboxId = uuid(params.id, "id");
+    const input = {
+      sandboxId,
       agentRefId: uuid(
         requiredText(body.agentRefId, "agentRefId", 64),
         "agentRefId",
@@ -910,17 +913,28 @@ export function buildApi(
         ? {}
         : { sessionId: uuid(requiredText(body.sessionId, "sessionId", 64), "sessionId") }),
       message: requiredText(body.message, "message", 131_072),
-    });
+    };
+    const detail = await getSandbox(pool, sandboxId);
+    if (detail && (detail.sandbox.runtime as Record<string, unknown>).kind === "api") {
+      return chatWithApiAgent(config, pool, input);
+    }
+    return chatWithProductAgent(config, pool, input);
   });
 
   app.get("/v1/sandboxes/:id/sessions/:sessionId/messages", async (request) => {
     const params = request.params as { id: string; sessionId: string };
+    const sandboxId = uuid(params.id, "id");
+    const sessionId = uuid(params.sessionId, "sessionId");
+    const detail = await getSandbox(pool, sandboxId);
+    if (detail && (detail.sandbox.runtime as Record<string, unknown>).kind === "api") {
+      return { messages: await apiAgentMessages(pool, sandboxId, sessionId) };
+    }
     return {
       messages: await productMessages(
         config,
         pool,
-        uuid(params.id, "id"),
-        uuid(params.sessionId, "sessionId"),
+        sandboxId,
+        sessionId,
       ),
     };
   });

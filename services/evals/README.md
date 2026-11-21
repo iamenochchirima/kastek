@@ -214,6 +214,12 @@ the returned `draftRevision`, publishes the version and records an agent
 reference. `GET /v1/sandboxes/:id/api-agents` lists the application's agents with
 their current version, draft revision and Evals reference.
 
+`POST /v1/sandboxes/:id/chat` runs an API agent through `POST /v1/runs`, waits for
+the run to settle and records the turn and messages in Evals. The application
+credential needs `runs:start` and `runs:read`; the test-organization flow requests
+them. `GET /v1/sandboxes/:id/sessions/:sessionId/messages` returns the recorded
+messages for API environments.
+
 Deleting an API environment removes the credential file and retires the record.
 It does not change the deployment.
 
