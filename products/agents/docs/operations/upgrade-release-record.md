@@ -42,12 +42,12 @@ Owner: iamenochchirima
 Risk: high
 Affected services and user surfaces: Agents API, worker, standalone web UI, agent schedule tools
 Platform release version or release ID: branch feat/agents-schedules; no production release
-API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox, model routes, notifications, read cursors and preferences (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); the legacy scheduler drop (172); accepted occurrence status (173); health views and member-removal pause (174)
+API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox, model routes, notifications, read cursors and preferences (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); the legacy scheduler drop (172); accepted occurrence status (173); health views and member-removal pause (174); outcome reconciliation index (175); waiting-review status (176); workspace notification defaults (177); schedule rate limits and organization flag (178)
 Feature flag or rollout method: the Schedules capability per agent version; no production rollout without owner approval
-Analytics events and success metrics: schedule.created, schedule.updated, schedule.paused, schedule.resumed, schedule.revoked, schedule.expired, schedule.auto_paused, occurrence.accepted/completed/failed/skipped/blocked and notification.created logs; no product analytics pipeline
-Logs, metrics, dashboards, and alerts: structured schedule lifecycle logs without message content; schedule, occurrence and notification channel health views and an HTTP health endpoint; alerting and long-term dashboards remain open
+Analytics events and success metrics: schedule.created, schedule.updated, schedule.paused, schedule.resumed, schedule.revoked, schedule.expired, schedule.auto_paused, occurrence.accepted/waiting_review/completed/failed/skipped/blocked, notification.created/attempted/delivered/failed/uncertain/acknowledged/expired logs; no product analytics pipeline
+Logs, metrics, dashboards, and alerts: structured lifecycle logs without message content; schedule, occurrence and notification channel health views; HTTP health endpoint; native schedule, occurrence, delivery, acknowledgement and digest metrics with documented alert conditions; long-term dashboards remain open
 User, API, internal, and operational documentation: application-api.md, platform-inventory.md, README.md, source-boundary.md, THREAT_MODEL.md, ADR 0006, operations/schedules.md
-Validation evidence: 113 focused tests across 13 files; 136 of 141 selected existing tests pass with the same 5 failures as base 8f0b20e56 (one customer-inbox handoff fixture and four platform-contract context-limit cases); Agents API typecheck; Agents web typecheck and production build; schedules layout Playwright checks at 1440, 768 and 390; 2,627-file product boundary check
+Validation evidence: 115 focused tests across 13 files including a full HTTP digest/email/acknowledgement/read flow; 4 Playwright checks for schedules layout and notification history; Agents API typecheck and build; Agents web typecheck and production build; product boundary check
 Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; reports also use schedules and pause with them; reintroducing the previous scheduler requires reverting commit e5de912d4 and migration 172
 Post-release review date: after the owner approves a production rollout
 ```
@@ -56,6 +56,7 @@ Post-release review date: after the owner approves a production rollout
 
 - No production release, production migration or push is authorized by this record.
 - Reports use the same schedule path. The report delivery tool keeps its reviewed delivery step.
-- Per-member notification preferences and ordered channel fallback are implemented. Metrics, dashboards and alerting remain open.
-- WhatsApp utility-template approval and off-platform deep links remain open before enabling those channels in production.
-- The worker must register `AgentsScheduleV1` before a schedule timer is dispatched, and the dispatcher must run the expiry sweep.
+- Per-member notification preferences, workspace defaults, ordered channel fallback, private-channel settlement, notification history, metrics and documented alert conditions are implemented. Long-term dashboards remain open.
+- WhatsApp utility-template approval and provider acceptance remain open before enabling WhatsApp in production. Deep links are implemented; template handling is external.
+- The worker must register `AgentsScheduleV1` before a schedule timer is dispatched, and the dispatcher must run outcome reconciliation and the expiry sweep.
+- The organization flag is the rollout control. Backfill and legacy-dispatcher rollback are not applicable because the legacy scheduler was removed.

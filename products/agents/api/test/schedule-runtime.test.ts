@@ -411,6 +411,41 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       .toEqual({ state: "paused", auto_paused_reason: "repeated_failures", failure_streak: 5 });
   });
 
+  it("skips an overlapping run until the accepted task settles", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f, "Overlap task");
+    const start = Date.now();
+    const first = await runtime.occur(prompt.id, 1, new Date(start));
+    expect(first.status).toBe("accepted");
+    expect((await runtime.occur(prompt.id, 1, new Date(start + 60_000))).status).toBe("skipped_overlap");
+    await pool.query("UPDATE agents_platform.tasks SET state='completed' WHERE id=$1", [first.task_id]);
+    await runtime.reconcileOutcomes();
+    expect((await runtime.occur(prompt.id, 1, new Date(start + 120_000))).status).toBe("accepted");
+  });
+
+  it("completes a one-shot schedule after its task settles", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const once = await schedules.create(f.scope, randomUUID(), {
+      name: "One shot",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "agent_prompt", instruction: "Run once" },
+      rule: { kind: "once", at: new Date(Date.now() + 60_000).toISOString() },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 1,
+    });
+    const occurrence = await runtime.occur(once.id, 1, new Date());
+    expect(occurrence.status).toBe("accepted");
+    await pool.query("UPDATE agents_platform.tasks SET state='completed' WHERE id=$1", [occurrence.task_id]);
+    await runtime.reconcileOutcomes();
+    expect((await pool.query("SELECT state,next_occurrence_at FROM agents_platform.schedules WHERE id=$1", [once.id])).rows[0])
+      .toEqual({ state: "completed", next_occurrence_at: null });
+    expect((await pool.query("SELECT status FROM agents_platform.schedule_occurrences WHERE id=$1", [occurrence.id])).rows[0].status).toBe("completed");
+  });
+
   it("counts settled task failures toward auto-pause", async () => {
     const f = await fixture();
     await connectFixtureModel(pool, f.account.id, f.org.id);

@@ -5,12 +5,14 @@ covers the only scheduling path, including reviewed report delivery.
 
 ## Model
 
-- `schedules` stores owner, state, revision, next occurrence and failure streak.
+- `schedules` stores owner, state, revision, next occurrence, failure streak and automatic pause reason.
 - `schedule_revisions` is immutable and stores the task, rule, delivery, expiry and authority source.
-- `schedule_occurrences` records every attempt, including skips and blocks.
+- `schedule_occurrences` records every attempt, including accepted, waiting review, completed, failed, skipped and blocked states.
 - `schedule_state` is reserved for a future per-schedule summary. The current runtime does not write it.
 - `schedule_timer_outbox` starts one durable `AgentsScheduleV1` workflow per revision.
 - `notifications` and `notification_attempts` carry delivery state separately from execution.
+- `workspace_notification_defaults` and `member_notification_preferences` resolve external channels.
+- `schedule_rate_limits` bounds schedule mutations per member per minute.
 
 ## Health
 
@@ -53,6 +55,28 @@ escalation and remaining pending channels are marked `NOTIFICATION_FALLBACK_NOT_
 outcome stops escalation and is not replayed. Member notification preferences filter external
 channels; in-app remains the base record.
 
+## Outcome reconciliation
+
+The dispatcher settles accepted agent tasks into the occurrence. A completed task records
+`completed`; incomplete, refused, failed, cancelled and uncertain tasks record `failed` with the
+task error. Task failures increment `failure_streak` and can auto-pause the schedule. A waiting
+review task records `waiting_review`. Reconciliation is idempotent and processes at most 50 open
+occurrences per pass.
+
+## Retries
+
+Transient failures (provider or database, HTTP 5xx, and equivalent platform errors) retry up to
+three times inside one occurrence with bounded backoff and jitter. Authority, limit, invalid
+configuration and task failures are not retried. The occurrence result records
+`failureClass` and `attempts`.
+
+## Review pause
+
+A schedule with three `waiting_review` occurrences is paused with
+`auto_paused_reason='pending_reviews'`. Under the default `maxConcurrentRoots=2`, the third
+admission is blocked by concurrency instead; that block also pauses the schedule for review. A
+review-paused schedule stays paused after the reviews settle and needs an explicit resume.
+
 ## Why a schedule did not run
 
 1. Read `schedules.state`, `next_occurrence_at` and `failure_streak`.
@@ -72,6 +96,10 @@ Common codes:
 | `SCHEDULE_OVERLAP` | An earlier occurrence is still running |
 | `SCHEDULE_DAILY_LIMIT` | The local-day occurrence limit was reached |
 | `SCHEDULE_TASK_UNAVAILABLE` | The task kind is not executable on this deployment |
+| `MODEL_CONNECTION_CHANGED` | A pinned model connection or use grant changed |
+| `SCHEDULE_DISABLED` | Schedules are disabled for the organization |
+| `SCHEDULE_RATE_LIMIT` | The member exceeded the mutation rate limit |
+| `CONCURRENCY_LIMIT` | The organization's concurrent root allowance is full |
 
 ## Recovering a schedule
 
@@ -80,6 +108,9 @@ Common codes:
   grants.
 - Editing creates a new revision. The old workflow is fenced by revision.
 - Expiry is terminal. Create a new schedule or extend before expiry.
+- An owner can disable all schedules for the organization with `PUT /schedules/settings`
+  `{ "enabled": false }`. Re-enabling requeues active schedules.
+- Mutation routes and tools are limited to 60 changes per member per minute by default.
 
 ## Notifications
 
@@ -88,8 +119,15 @@ Common codes:
 - `email` uses the configured Resend sender. `whatsapp` and `telegram` use the member channel links
   and stay unavailable when the member assistant gate is off.
 - `uncertain` is terminal. Do not replay an ambiguous send.
+- WhatsApp and Telegram attempts stay `sent` until the outbound record settles; a delivered
+  outbound marks the attempt and notification delivered. A failed outbound marks it failed and the
+  next configured channel is used.
 - The dispatcher expires pending and delivered notifications after their acknowledgement window.
 - Acknowledging a digest does not advance any conversation read cursor.
+- Expired and acknowledged notifications remain available in the bell's History section.
+- Off-platform payloads contain the title, body and a deep link. They never contain message bodies.
+- Delivery resolves the schedule channels first, then the member preference, then the workspace
+  default, then the platform default (`in_app` and `email`).
 
 ## Read state
 
@@ -97,6 +135,22 @@ Common codes:
 - `membership_read_epochs` bounds unread history at rollout or membership creation.
 - A member's cursor is independent of every other member's cursor.
 - Provider-side replies do not advance the cursor.
+
+## Metrics and alerts
+
+Native metrics include `agents.schedules`, `agents.schedules.overdue_ms`,
+`agents.schedule_occurrences`, `agents.notifications.delivery`,
+`agents.notifications.acknowledged`, `agents.notifications.acknowledge_ms` and
+`agents.schedules.digest_size`.
+
+Recommended alerts:
+
+| Alert | Condition |
+| --- | --- |
+| Stuck dispatcher | `agents.schedules.overdue_ms > 300000` |
+| Rising blocked rate | `sum(agents.schedule_occurrences{status=~"blocked.*"}) > 0` over 15 minutes |
+| Delivery failure spike | `sum(agents.notifications.delivery{state="failed"}) > 0` over 15 minutes |
+| Expired backlog | `agents.notifications.delivery{state="pending"}` growing for 1 hour |
 
 ## Rollback
 
