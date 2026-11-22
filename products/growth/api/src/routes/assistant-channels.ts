@@ -5,9 +5,11 @@ import type { CoreContext } from "../context.js";
 import { extractUser, resolveActiveOrgId } from "../identity/session.js";
 import { requireAdmin, requireMember } from "../services/orgs.js";
 import {
+  draftSocialComment,
   linkAssistantChannel,
   listAssistantChannels,
   listSocialComments,
+  replySocialComment,
   unlinkAssistantChannel,
 } from "../agents/assistant-channels.js";
 import { growthAgentActor } from "../agents/security.js";
@@ -56,7 +58,21 @@ export function registerAssistantChannelRoutes(
   app.get("/api/comments", async (request) => {
     const { user, orgId } = await scope(request, core, false);
     const query = commentQuery.parse(request.query ?? {});
-    return listSocialComments(core, actor(core.config, user), orgId, query);
+    const canManage = await requireAdmin(core.pool, orgId, user.id).then(() => true, () => false);
+    return { ...(await listSocialComments(core, actor(core.config, user), orgId, query)), canManage };
+  });
+
+  app.post<{ Params: { commentId: string } }>("/api/comments/:commentId/draft", async (request) => {
+    const { user, orgId } = await scope(request, core);
+    const { commentId } = z.strictObject({ commentId: z.string().uuid() }).parse(request.params);
+    return draftSocialComment(core, actor(core.config, user), orgId, commentId);
+  });
+
+  app.post<{ Params: { commentId: string } }>("/api/comments/:commentId/reply", async (request) => {
+    const { user, orgId } = await scope(request, core);
+    const { commentId } = z.strictObject({ commentId: z.string().uuid() }).parse(request.params);
+    const body = z.strictObject({ text: z.string().trim().min(1).max(8000), requestKey: z.string().uuid() }).parse(request.body ?? {});
+    return replySocialComment(core, actor(core.config, user), orgId, commentId, body);
   });
 
   app.post<{ Params: { id: string } }>(

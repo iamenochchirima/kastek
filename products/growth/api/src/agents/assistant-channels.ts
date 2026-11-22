@@ -534,3 +534,44 @@ export async function listSocialComments(
     nextCursor: result.nextCursor ?? null,
   };
 }
+
+export async function draftSocialComment(
+  core: CoreContext,
+  actor: GrowthAgentActor,
+  orgId: string,
+  commentId: string,
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<{ targetAgentId: string | null; reply: NonNullable<Awaited<ReturnType<ChannelAdminClient>>["reply"]> }> {
+  const result = await admin(core.config, {
+    version: "1",
+    requestId: randomUUID(),
+    operation: "comment.draft",
+    actor,
+    growthOrganizationId: orgId,
+    commentId,
+  });
+  if (!result.reply) throw new ApiError(502, "agent_channel_response_invalid", "Agents returned an invalid comment draft");
+  return { targetAgentId: result.targetAgentId ?? null, reply: result.reply };
+}
+
+export async function replySocialComment(
+  core: CoreContext,
+  actor: GrowthAgentActor,
+  orgId: string,
+  commentId: string,
+  input: { text: string; requestKey: string },
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<{ targetAgentId: string | null; reply: NonNullable<Awaited<ReturnType<ChannelAdminClient>>["reply"]> }> {
+  const result = await admin(core.config, {
+    version: "1",
+    requestId: randomUUID(),
+    operation: "comment.reply",
+    actor,
+    growthOrganizationId: orgId,
+    commentId,
+    text: input.text,
+    requestKey: input.requestKey,
+  });
+  if (!result.reply) throw new ApiError(502, "agent_channel_response_invalid", "Agents returned an invalid comment reply");
+  return { targetAgentId: result.targetAgentId ?? null, reply: result.reply };
+}

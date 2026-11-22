@@ -206,8 +206,8 @@ comment path has no knowledge, memory, customer-record, analytics or Growth busi
 member with `comments.reply` reviews the draft and sends it. Replies are idempotent by request key;
 rejected sends are recorded as failed and unknown provider outcomes are never resent. Ads, mentions,
 tags, hiding and automatic public replies are outside this capability. Growth-managed connections
-use the existing signed grant bridge for ingestion; their outbound comment replies remain closed
-until Growth exposes a reviewed reply operation.
+use the signed grant bridge for ingestion and reviewed replies; reply state remains in the agent's
+comment queue.
 
 Account setup uses server-held credentials, explicit eligible-asset selection and revision checks.
 Setup claims serialize mutations and preserve uncertainty. Definitions select installed adapters;

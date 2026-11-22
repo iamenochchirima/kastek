@@ -88,6 +88,18 @@ export const growthChannelAdminRequestSchema = z.discriminatedUnion("operation",
     cursor: z.uuid().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
+  z.strictObject({
+    ...base,
+    operation: z.literal("comment.draft"),
+    commentId: z.uuid(),
+  }),
+  z.strictObject({
+    ...base,
+    operation: z.literal("comment.reply"),
+    commentId: z.uuid(),
+    text: z.string().trim().min(1).max(8000),
+    requestKey: z.uuid(),
+  }),
 ]);
 
 export type GrowthChannelAdminRequest = z.infer<
@@ -159,6 +171,7 @@ export const growthChannelAdminResponseSchema = z.object({
   deployment: growthChannelAdminDeploymentSchema.optional(),
   deployments: z.array(growthChannelAdminDeploymentSchema).max(100).optional(),
   comments: z.array(growthChannelCommentSchema).max(100).optional(),
+  reply: growthChannelCommentReplySchema.optional(),
   nextCursor: z.string().max(128).nullable().optional(),
   targetAgentId: z.uuid().optional(),
   status: z.string().min(1).max(40).optional(),

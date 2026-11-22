@@ -18,7 +18,7 @@ const failedCounter = meter.createCounter("agents.social_comment.reply_failed");
 
 type Row = Record<string, any>;
 
-export type CommentReplySender = (input: { connection: Row; comment: Row; body: string }) => Promise<ChannelSendResult>;
+export type CommentReplySender = (input: { connection: Row; comment: Row; body: string; replyId: string }) => Promise<ChannelSendResult>;
 export type CommentDrafter = (input: { scope: ActionScope; agentId: string; connection: Row; comment: CommentDto }) => Promise<string>;
 
 export type CommentReplyDto = {
@@ -234,7 +234,7 @@ export class ChannelComments {
     const { current, connection, reply } = prepared;
     let result: ChannelSendResult;
     try {
-      result = await this.send({ connection, comment: { ...current, body: input.body } as Row, body: input.body });
+      result = await this.send({ connection, comment: { ...current, body: input.body } as Row, body: input.body, replyId: reply.id });
     } catch (error) {
       const code = error instanceof ChannelAdapterError || error instanceof PlatformError ? error.code : "COMMENT_REPLY_UNAVAILABLE";
       const state = error instanceof ChannelAdapterError && error.outcome === "rejected" ? "failed" : "unknown";

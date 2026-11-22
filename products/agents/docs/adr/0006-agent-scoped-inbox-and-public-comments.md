@@ -32,9 +32,8 @@ channel owner must not create a second writable Inbox for the same provider asse
    sent reply. A failed attempt can be retried with a new request key; an unknown provider outcome
    is never resent automatically.
 7. Native Agents connections and Growth-managed connections coexist. Exactly one product owns the
-   provider route for an asset. Growth forwards comment events through its existing signed grant
-   bridge. Growth-managed comment replies stay closed until Growth exposes a reviewed reply
-   operation.
+   provider route for an asset. Growth forwards comment events and reviewed replies through its existing
+   signed grant bridge. Original reply state remains in Agents.
 
 ## Consequences
 
@@ -47,5 +46,5 @@ channel owner must not create a second writable Inbox for the same provider asse
   must reconnect before comments appear.
 - The first release has no automatic public replies, hiding, ads, mention or tag handling, or
   historical comment backfill.
-- Growth-managed comment ingestion is live through the bridge, but the Growth comments UI and
-  outbound comment reply bridge remain future work.
+- Growth-managed comment ingestion and reviewed replies use the signed grant bridge. Growth
+  exposes a comments dialog for read, draft and send; Agents remains the reply-state authority.

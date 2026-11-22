@@ -430,9 +430,10 @@ Enable the subscriptions in `AGENTS_META_CHANNEL_PROFILES`:
   permission for the selected login mode.
 
 Existing connections created before these fields were added show **Messages only · reconnect to
-enable comments** in Agent → Deploy and must be reconnected. Public comment replies are unavailable
-for Growth-managed connections until Growth exposes its reviewed comment reply operation. Ads,
-mentions, tags, hiding and automatic replies are not part of this capability.
+enable comments** in Agent → Deploy and must be reconnected. Growth-managed connections forward
+comment events and reviewed replies through Growth's signed grant bridge when the connection has
+comment access. The reply state remains in the agent's comment queue. Ads, mentions, tags, hiding
+and automatic replies are not part of this capability.
 
 ### Business workflows
 

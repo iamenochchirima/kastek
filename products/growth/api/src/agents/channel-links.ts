@@ -11,6 +11,8 @@ import {
   type GrowthAgentActor,
   type GrowthAgentChannelGrant,
   type GrowthAgentChannelProvider,
+  type GrowthAgentChannelRequest,
+  type GrowthAgentChannelResponse,
 } from "@kasitek-labs/contracts";
 import { ApiError } from "../error.js";
 import { growthAgentChannelLinksEnabled, growthAgentDigest, growthAgentIdentityIssuer, verifyGrowthAgentChannelLink } from "./security.js";
@@ -615,13 +617,160 @@ async function revokeGrant(core: CoreContext, request: Extract<ReturnType<typeof
   finally { client.release(); }
 }
 
+
+export async function sendGrowthAgentChannelComment(
+  core: CoreContext,
+  request: Extract<GrowthAgentChannelRequest, { operation: "comment.reply" }>,
+  actorId: string,
+): Promise<GrowthAgentChannelResponse> {
+  const digest = growthAgentDigest(request);
+  const client = await core.pool.connect();
+  let transactionOpen = false;
+  let encryptedToken = "";
+  let providerMode: "meta" | "instagram_login" = "meta";
+  try {
+    await client.query("BEGIN");
+    transactionOpen = true;
+    const prior = (await client.query<Record<string, unknown>>(
+      `SELECT * FROM "GrowthAgentChannelSend" WHERE "deliveryId"=$1 FOR UPDATE`,
+      [request.deliveryId],
+    )).rows[0];
+    if (prior) {
+      if (prior.grantId !== request.grantId || prior.requestDigest !== digest)
+        throw new ApiError(409, "agent_channel_delivery_reused", "This channel delivery ID was already used");
+      if (prior.state === "sending" && Date.now() - new Date(String(prior.createdAt)).getTime() > 30_000) {
+        await client.query(`UPDATE "GrowthAgentChannelSend" SET state='unknown',code='provider_outcome_unknown',"updatedAt"=now()
+          WHERE "deliveryId"=$1 AND state='sending'`, [request.deliveryId]);
+        prior.state = "unknown";
+        prior.code = "provider_outcome_unknown";
+      }
+      await client.query("COMMIT");
+      transactionOpen = false;
+      return growthAgentChannelResponseSchema.parse({ operation: "comment.reply", requestId: request.requestId,
+        state: prior.state === "accepted" ? "accepted" : prior.state === "failed" ? "failed" : "unknown",
+        providerMessageId: typeof prior.providerMessageId === "string" ? prior.providerMessageId : null,
+        code: typeof prior.code === "string" ? prior.code : prior.state === "sending" ? "outcome_pending" : null });
+    }
+    const row = (await client.query<Record<string, unknown>>(
+      `SELECT g.*,e.status AS external_status,e."credentialStatus" AS credential_status,
+        e."sourceType" AS source_type,e."sourceId" AS source_id,e."externalAccountId" AS external_asset_id,
+        e.metadata AS external_metadata,e."updatedAt" AS external_updated_at
+      FROM "GrowthAgentChannelGrant" g
+      JOIN "ExternalConnection" e ON e.id=g."connectionId" AND e."orgId"=g."orgId"
+      WHERE g.id=$1 AND g."agentsWorkspaceId"=$2 AND g."agentsAgentId"=$3 AND g."agentsConnectionId"=$4
+        AND g."actorId"=$5 AND g.state='active' AND g."routeOwner"='agents'
+      FOR SHARE OF g,e`,
+      [request.grantId, request.workspaceId, request.agentId, request.agentsConnectionId, actorId],
+    )).rows[0];
+    if (!row) throw denied();
+    await assertAdmin(client, String(row.orgId), actorId);
+    if (row.provider !== request.provider || row.providerAssetId !== request.providerAssetId) throw denied();
+    const needsAttention = async (code: string): Promise<never> => {
+      await client.query(`UPDATE "GrowthAgentChannelGrant" SET state='needs_attention',"updatedAt"=now()
+        WHERE id=$1 AND state='active' AND "routeOwner"='agents'`, [request.grantId]);
+      await client.query("COMMIT");
+      transactionOpen = false;
+      throw new ApiError(409, code, "Reconnect this account in Growth Connections");
+    };
+    if (row.external_status !== "CONNECTED" || row.credential_status !== "ACTIVE")
+      await needsAttention("agent_channel_connection_needs_attention");
+    if (row.source_type !== "SOCIAL") throw denied();
+    const credential = (await client.query<Record<string, unknown>>(
+      `SELECT platform::text AS platform,"externalAccountId" AS asset,"accessToken" AS token,metadata
+        FROM "SocialChannelConnection" WHERE id=$1 AND "orgId"=$2 FOR SHARE`,
+      [row.sourceId, row.orgId],
+    )).rows[0];
+    if (!credential || credential.platform !== providerName[request.provider] ||
+      credential.asset !== request.providerAssetId || typeof credential.token !== "string")
+      await needsAttention("agent_channel_connection_needs_attention");
+    const social = credential!;
+    const providerMetadata = row.external_metadata && typeof row.external_metadata === "object"
+      ? row.external_metadata as Record<string, unknown> : {};
+    const credentialMetadata = social.metadata && typeof social.metadata === "object"
+      ? social.metadata as Record<string, unknown> : {};
+    const comments = permissionSnapshots(String(social.platform), providerMetadata).find(
+      (snapshot) => snapshot.definition.key === "COMMENTS_MANAGE",
+    );
+    if (!comments || comments.definition.state !== "GRANTED") {
+      await client.query(
+        `INSERT INTO "GrowthAgentChannelSend"("deliveryId","grantId","requestDigest",state,code)
+         VALUES($1,$2,$3,'failed','agent_channel_comment_permission_missing')
+         ON CONFLICT ("deliveryId") DO NOTHING`,
+        [request.deliveryId, request.grantId, digest],
+      );
+      await client.query("COMMIT");
+      transactionOpen = false;
+      return growthAgentChannelResponseSchema.parse({ operation: "comment.reply", requestId: request.requestId,
+        state: "failed", providerMessageId: null, code: "agent_channel_comment_permission_missing" });
+    }
+    providerMode = (credentialMetadata.authMethod ?? providerMetadata.authMethod) === "instagram_login" ? "instagram_login" : "meta";
+    encryptedToken = String(social.token);
+    await client.query(
+      `INSERT INTO "GrowthAgentChannelSend"("deliveryId","grantId","requestDigest",state)
+       VALUES($1,$2,$3,'sending') ON CONFLICT ("deliveryId") DO NOTHING`,
+      [request.deliveryId, request.grantId, digest],
+    );
+    await client.query("COMMIT");
+    transactionOpen = false;
+  } catch (error) {
+    if (transactionOpen) await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  let state: "accepted" | "failed" | "unknown" = "unknown";
+  let providerMessageId: string | null = null;
+  let code: string | null = null;
+  try {
+    const token = decryptSocialSecret(core.config, encryptedToken);
+    const host = request.provider === "instagram" && providerMode === "instagram_login"
+      ? "https://graph.instagram.com/v23.0" : "https://graph.facebook.com/v23.0";
+    const edge = request.provider === "facebook" ? "comments" : "replies";
+    const response = await fetch(`${host}/${encodeURIComponent(request.commentId)}/${edge}`, {
+      method: "POST", redirect: "error",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ message: request.text }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+    const providerCode = Number((body?.error as Record<string, unknown> | undefined)?.code);
+    if (response.ok && typeof body?.id === "string") {
+      state = "accepted";
+      providerMessageId = body.id;
+    } else if (response.status === 401 || response.status === 403 || providerCode === 10 || providerCode === 200) {
+      state = "failed";
+      code = "agent_channel_comment_permission_denied";
+    } else if (response.status === 429 || [4, 17, 32, 613].includes(providerCode)) {
+      state = "failed";
+      code = "rate_limited";
+    } else if (response.status >= 500 || response.status === 408) {
+      state = "unknown";
+      code = "provider_outcome_unknown";
+    } else {
+      state = "failed";
+      code = "provider_rejected";
+    }
+  } catch {
+    state = "unknown";
+    code = "provider_outcome_unknown";
+  }
+  await core.pool.query(
+    `UPDATE "GrowthAgentChannelSend" SET state=$2,"providerMessageId"=$3,code=$4,"updatedAt"=now()
+      WHERE "deliveryId"=$1`,
+    [request.deliveryId, state, providerMessageId, code],
+  );
+  return growthAgentChannelResponseSchema.parse({ operation: "comment.reply", requestId: request.requestId,
+    state, providerMessageId, code });
+}
+
 export function registerGrowthAgentChannelRoutes(app: FastifyInstance, core: CoreContext): void {
   app.post(GROWTH_AGENT_CHANNELS_PATH, { bodyLimit: 32768 }, async request => {
     await verifyGrowthAgentChannelLink(core.config, request.headers.authorization, request.body);
     let command;
     try { command = parseGrowthAgentChannelRequest(request.body); }
     catch (error) { if (error instanceof GrowthAgentChannelContractError) throw invalid(); throw error; }
-    const actorId = command.operation === "message.send"
+    const actorId = command.operation === "message.send" || command.operation === "comment.reply"
       ? await assertGrowthManagedActor(core, command)
       : await assertActor(core, command);
     const startedAt = performance.now();
@@ -657,6 +806,7 @@ export function registerGrowthAgentChannelRoutes(app: FastifyInstance, core: Cor
         case "grant.activate": result = await activateGrant(core, command, actorId); break;
         case "grant.revoke": result = await revokeGrant(core, command, actorId); break;
         case "message.send": result = await sendGrowthAgentChannelMessage(core, command, actorId); break;
+        case "comment.reply": result = await sendGrowthAgentChannelComment(core, command, actorId); break;
         case "webhook.deliver": throw invalid();
       }
       const response = result && typeof result === "object" ? result as Record<string, unknown> : {};

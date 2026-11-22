@@ -11,7 +11,7 @@ import { PlatformError, requestDigest } from "../../contracts/contracts";
 import type { ActionScope } from "../../contracts/connections";
 import { transaction } from "../../infrastructure/database";
 import type { ChannelStore } from "../channels/channel-store";
-import type { ChannelComments, CommentSummary } from "../channels/channel-comments";
+import type { ChannelComments, CommentReplyDto, CommentSummary } from "../channels/channel-comments";
 import type { TelegramSetupService } from "../channels/telegram-setup";
 import { recordProductServiceAssertion } from "./product-service-receipt";
 
@@ -270,6 +270,7 @@ export function registerGrowthChannelAdminRoutes(
         let targetAgentId: string | undefined;
         let status: string | undefined;
         let comments: CommentSummary[] | undefined;
+        let reply: CommentReplyDto | undefined;
         let nextCursor: string | null | undefined;
 
         switch (input.operation) {
@@ -469,6 +470,20 @@ export function registerGrowthChannelAdminRoutes(
             targetAgentId = agentId;
             break;
           }
+          case "comment.draft": {
+            if (!options.comments) throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE", 503, "Comment drafting is unavailable");
+            const agentId = await requiredGrowthAssistantTarget(options.pool, scope.organizationId);
+            reply = await options.comments.draftReply(scope, agentId, input.commentId);
+            targetAgentId = agentId;
+            break;
+          }
+          case "comment.reply": {
+            if (!options.comments) throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE", 503, "Comment replies are unavailable");
+            const agentId = await requiredGrowthAssistantTarget(options.pool, scope.organizationId);
+            reply = await options.comments.reply(scope, agentId, input.commentId, { body: input.text, requestKey: input.requestKey });
+            targetAgentId = agentId;
+            break;
+          }
           case "growth.unlink": {
             const current = await options.store.get(
               scope,
@@ -496,6 +511,7 @@ export function registerGrowthChannelAdminRoutes(
           ...(deployment ? { deployment } : {}),
           ...(deployments ? { deployments } : {}),
           ...(comments ? { comments } : {}),
+          ...(reply ? { reply } : {}),
           ...(nextCursor !== undefined ? { nextCursor } : {}),
           ...(targetAgentId ? { targetAgentId } : {}),
           ...(status ? { status } : {}),
