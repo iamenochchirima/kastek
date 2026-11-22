@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultBusinessConfiguration } from "../src/contracts/contracts";
+import { PlatformError, defaultBusinessConfiguration } from "../src/contracts/contracts";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { PlatformStore } from "../src/product/agents/store";
 import { ReadState } from "../src/product/inbox/read-state";
@@ -238,6 +238,67 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(await runtime.occur(expiring.id, 1, new Date())).toBeNull();
+  });
+
+  it("pauses after five consecutive digest failures and sends one incident and one terminal notice", async () => {
+    const f = await fixture();
+    let fail = true;
+    const original = readState.digest.bind(readState);
+    const flaky = Object.create(readState) as ReadState;
+    flaky.digest = (async (...args: Parameters<ReadState["digest"]>) => {
+      if (fail) throw new PlatformError("DIGEST_UNAVAILABLE", 503, "Digest unavailable");
+      return original(...args);
+    }) as ReadState["digest"];
+    const flakyRuntime = new ScheduleRuntime(pool, flaky, notifications);
+    const start = Date.now();
+    for (let index = 0; index < 5; index++) {
+      const occurrence = await flakyRuntime.occur(f.schedule.id, 1, new Date(start + index * 60_000));
+      expect(occurrence).toMatchObject({ status: "failed", error_code: "DIGEST_UNAVAILABLE" });
+    }
+    expect((await pool.query("SELECT state,auto_paused_reason,failure_streak FROM agents_platform.schedules WHERE id=$1", [f.schedule.id])).rows[0])
+      .toEqual({ state: "paused", auto_paused_reason: "repeated_failures", failure_streak: 5 });
+    const failures = (await notifications.list(f.scope)).filter((item) => item.kind === "schedule_failure");
+    expect(failures.map((item) => item.title).sort()).toEqual(["Schedule needs attention", "Schedule paused after repeated failures"]);
+    expect(await flakyRuntime.occur(f.schedule.id, 1, new Date(start + 600_000))).toBeNull();
+  });
+
+  it("resets the failure streak on the next completed run", async () => {
+    const f = await fixture();
+    let fail = true;
+    const original = readState.digest.bind(readState);
+    const flaky = Object.create(readState) as ReadState;
+    flaky.digest = (async (...args: Parameters<ReadState["digest"]>) => {
+      if (fail) throw new PlatformError("DIGEST_UNAVAILABLE", 503, "Digest unavailable");
+      return original(...args);
+    }) as ReadState["digest"];
+    const flakyRuntime = new ScheduleRuntime(pool, flaky, notifications);
+    const start = Date.now();
+    expect((await flakyRuntime.occur(f.schedule.id, 1, new Date(start))).status).toBe("failed");
+    expect((await pool.query("SELECT failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1", [f.schedule.id])).rows[0])
+      .toMatchObject({ failure_streak: 1 });
+    fail = false;
+    await visitorMessage(f, "Unread after recovery");
+    expect((await flakyRuntime.occur(f.schedule.id, 1, new Date(start + 60_000))).status).toBe("completed");
+    expect((await pool.query("SELECT state,failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1", [f.schedule.id])).rows[0])
+      .toEqual({ state: "active", failure_streak: 0, failure_incident_key: null });
+  });
+
+  it("does not count a daily-limit block as a failure", async () => {
+    const f = await fixture();
+    const limited = await schedules.create(f.scope, randomUUID(), {
+      name: "Limited",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 1,
+    });
+    const start = Date.now();
+    expect((await runtime.occur(limited.id, 1, new Date(start))).status).toBe("completed");
+    expect((await runtime.occur(limited.id, 1, new Date(start + 60_000))).status).toBe("blocked_limit");
+    expect((await pool.query("SELECT failure_streak FROM agents_platform.schedules WHERE id=$1", [limited.id])).rows[0].failure_streak).toBe(0);
   });
 
   it("admits an agent prompt under the schedule principal", async () => {
