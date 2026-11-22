@@ -48,7 +48,7 @@ entry point registers.
 | `product/connections/api-connection-routes.ts` | 9 | `/api/organizations/:organizationId/api-connections` |
 | `product/mcp/oauth.ts` | 9 | `/oauth/*`, `/.well-known/*`, `/api/mcp/oauth/*` |
 | `product/connections/remote-connection-routes.ts` | 8 | `/api/organizations/:organizationId/remote-connections` |
-| `product/schedules/schedule-routes.ts` | 12 | `/api/organizations/:organizationId/schedules` |
+| `product/schedules/schedule-routes.ts` | 16 | `/api/organizations/:organizationId/schedules` |
 | `product/channels/channel-support-routes.ts` | 7 | `/api/organizations/:organizationId/inbox/:conversationId` |
 | `product/agents/transfer-routes.ts` | 6 | `/api/organizations/:organizationId/agents/:agentId/transfers`, `/api/agent-transfers/:token` |
 | `product/billing/routes.ts` | 6 | `/api/public/plans`, `/api/organizations/:organizationId/billing` |
@@ -131,7 +131,7 @@ registered in `composition/worker.ts`.
 
 ## Persisted record groups
 
-The current schema declares 231 tables. The groups below inventory existing records and their
+The current schema declares 233 tables. The groups below inventory existing records and their
 intended module owners; they do not require old product-specific schemas or records in the fresh
 platform. The owner has chosen a fresh Agents implementation without legacy migration or
 backward-compatibility prerequisites. This source inventory does not authorize deleting any
@@ -232,7 +232,7 @@ Owner: capabilities/ (workflows, sandbox). Procedure instances and sandbox alloc
 
 Owner: product/schedules. A schedule pins a published agent version and a typed task; occurrences are separate from notifications and read state.
 
-`schedules`, `schedule_revisions`, `schedule_occurrences`, `schedule_state`, `schedule_mutations`, `schedule_timer_outbox`, `schedule_model_routes`, `conversation_read_cursors`, `membership_read_epochs`, `notifications`, `notification_attempts`, `workspace_notification_acknowledgements`, `member_notification_preferences` (13)
+`schedules`, `schedule_revisions`, `schedule_occurrences`, `schedule_state`, `schedule_mutations`, `schedule_timer_outbox`, `schedule_model_routes`, `schedule_rate_limits`, `conversation_read_cursors`, `membership_read_epochs`, `notifications`, `notification_attempts`, `workspace_notification_acknowledgements`, `member_notification_preferences`, `workspace_notification_defaults` (15)
 
 ### MCP OAuth and reviews
 
@@ -290,7 +290,8 @@ Owner: product/assistant, product/reporting. Private assistant and admin views a
 | Knowledge ingestion | Knowledge API admits a job and writes an ingestion outbox entry | `composition/worker.ts` registers the knowledge import workflow and its dispatcher; the standalone knowledge UI reads job and source status. |
 
 This inventory records the current Schedules path. Event-driven schedules are not implemented; the
-creation schema rejects event rules. Unknown external callers and live deployment registrations
+creation schema rejects event rules. Outcome reconciliation, bounded retries, review pauses,
+private-channel settlement, notification history and an organization-level flag are implemented. Unknown external callers and live deployment registrations
 require separate discovery.
 
 On 18 November 2026, a read-only query of the configured local Agents database found no tasks in

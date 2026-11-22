@@ -378,20 +378,24 @@ export class ScheduleRuntime {
         scheduleEvent(completed ? "occurrence.completed" : "occurrence.failed", {
           scheduleId: row.schedule_id, revision: row.revision, status, errorCode, taskId: row.task_id,
         });
+        const once = configuration.rule.kind === "once";
         if (completed) {
-          await db.query("UPDATE agents_platform.schedules SET failure_streak=0,failure_incident_key=NULL,updated_at=now() WHERE id=$1", [row.schedule_id]);
+          await db.query(`UPDATE agents_platform.schedules SET failure_streak=0,failure_incident_key=NULL,
+              state=CASE WHEN $2::boolean THEN 'completed' ELSE state END,
+              next_occurrence_at=CASE WHEN $2::boolean THEN NULL ELSE next_occurrence_at END,updated_at=now() WHERE id=$1`,
+            [row.schedule_id, once]);
           continue;
         }
         if (row.schedule_state !== "active") continue;
         const streak = Number(row.failure_streak ?? 0) + 1;
-        const paused = row.schedule_state === "active" && streak >= 5;
+        const paused = !once && row.schedule_state === "active" && streak >= 5;
         const day = new Date(row.scheduled_at).toISOString().slice(0, 10);
         const incidentKey = `${row.schedule_id}:${row.revision}:${day}`;
         await db.query(`UPDATE agents_platform.schedules SET failure_streak=$2,failure_incident_key=$3,last_occurrence_at=$4,
-            state=CASE WHEN $5::boolean THEN 'paused' ELSE state END,
+            state=CASE WHEN $6::boolean THEN 'completed' WHEN $5::boolean THEN 'paused' ELSE state END,
             auto_paused_reason=CASE WHEN $5::boolean THEN 'repeated_failures' ELSE auto_paused_reason END,
-            next_occurrence_at=CASE WHEN $5::boolean THEN NULL ELSE next_occurrence_at END,updated_at=now()
-          WHERE id=$1`, [row.schedule_id, streak, incidentKey, row.scheduled_at, paused]);
+            next_occurrence_at=CASE WHEN $5::boolean OR $6::boolean THEN NULL ELSE next_occurrence_at END,updated_at=now()
+          WHERE id=$1`, [row.schedule_id, streak, incidentKey, row.scheduled_at, paused, once]);
         if (paused) scheduleEvent("schedule.auto_paused", { scheduleId: row.schedule_id, organizationId: row.organization_id, revision: row.revision, reason: "repeated_failures" });
         if (paused || row.failure_incident_key !== incidentKey) await this.sendFailureNotice(db, {
           organizationId: row.organization_id, ownerKind: row.owner_kind, ownerAccountId: row.owner_account_id,

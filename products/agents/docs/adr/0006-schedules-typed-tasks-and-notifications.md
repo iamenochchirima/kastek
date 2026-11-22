@@ -16,19 +16,24 @@ A schedule is a trigger. It pins an agent version and a typed task kind:
 - `workspace_digest` for conversations that need workspace attention.
 
 `unread_digest` and `workspace_digest` are deterministic platform queries. The structured list is
-authoritative and rendered by the platform. An agent summary is optional and additive.
+authoritative and rendered by the platform; it is never replaced by a model summary. Each task
+kind carries an explicit version, currently `1`.
 
 Execution uses a schedule principal. Each occurrence revalidates the owner membership or workspace
 admin role, the published version, expiry, memory prohibition and pinned model routes.
 
 Read state is per member: a cursor per conversation plus a membership read epoch. A missing cursor
 means the member has not opened the inbox since rollout. Provider read state is not authoritative.
+Digests may apply a bounded lookback window.
 
 Results are delivered through a notification record with per-channel attempts, expiry and
 acknowledgement. Acknowledging a digest does not mark conversations read.
 
 Each occurrence runs in a fresh conversation. Continuity is explicit in the per-schedule state, not
-in implicit conversation memory.
+in implicit conversation memory. Accepted agent tasks are reconciled back into the occurrence and
+failure streak when the task settles. Transient failures retry with bounded backoff; authority,
+limit and invalid-configuration failures do not. Three waiting reviews, or pending reviews that
+exhaust the concurrent-root allowance, pause the schedule.
 
 Report delivery is an agent-prompt schedule on the same path. The agent's report delivery tool
 keeps its exact reviewed delivery step.
@@ -41,3 +46,5 @@ keeps its exact reviewed delivery step.
 - Private-channel notifications reuse the member channel links and stay behind the member
   assistant rollout gate.
 - Reports and digests share one scheduler and one occurrence history.
+- A per-organization flag can disable schedules without editing every agent version.
+- Notification delivery state follows the outbound record; enqueue is not delivery.
