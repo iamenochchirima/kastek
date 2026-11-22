@@ -12,6 +12,18 @@ covers the only scheduling path, including reviewed report delivery.
 - `schedule_timer_outbox` starts one durable `AgentsScheduleV1` workflow per revision.
 - `notifications` and `notification_attempts` carry delivery state separately from execution.
 
+## Health
+
+`GET /api/organizations/:organizationId/schedules/health` returns the per-organization
+`schedule_health`, `schedule_occurrence_health` and `notification_channel_health` views. The same
+views can be queried directly for a dashboard:
+
+```sql
+SELECT * FROM agents_platform.schedule_health WHERE organization_id=$1;
+SELECT status,count FROM agents_platform.schedule_occurrence_health WHERE organization_id=$1;
+SELECT channel,state,count FROM agents_platform.notification_channel_health WHERE organization_id=$1;
+```
+
 ## Why a schedule did not run
 
 1. Read `schedules.state`, `next_occurrence_at` and `failure_streak`.
