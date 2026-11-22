@@ -52,6 +52,16 @@ Rollback or disable plan: disable the capability and pause schedules; keep all s
 Post-release review date: after the owner approves a production rollout
 ```
 
+## Blocked on owner
+
+The remaining rollout work cannot be completed from the repository:
+
+- WhatsApp business-initiated utility-template approval and provider acceptance.
+- Internal, canary and full organization enablement, including the one-week live 08:00 observation.
+- A pre-migration backup restore drill, only if a destructive rollback is required.
+
+The organization flag and rollout controls are implemented and ready for those steps.
+
 ## Schedules release decisions
 
 - No production release, production migration or push is authorized by this record.
