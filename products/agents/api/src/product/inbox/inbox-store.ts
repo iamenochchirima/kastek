@@ -319,18 +319,12 @@ export class InboxStore {
       const rows = (await db.query<CustomerConversation & { cursor_position: string }>(`SELECT c.*,a.name AS agent_name,a.avatar AS agent_avatar,cn.id connection_id,cn.name connection_name,cn.asset_id,identity.customer_name,identity.customer_contact_id,assignee.display_name AS assignee_display_name,
         CASE WHEN c.channel_kind='website' THEN (wd.id IS NOT NULL AND wd.revoked_at IS NULL AND wd.paused=false)
           ELSE (cd.id IS NOT NULL AND cd.state='active' AND cn.id IS NOT NULL AND cn.state='active') END AS channel_available,
-        last_message.id AS last_message_id,last_message.task_id AS last_message_task_id,last_message.request_key AS last_message_request_key,last_message.body AS last_message_body,last_message.author_kind AS last_message_author_kind,last_message.created_at AS last_message_created_at,last_message.ownership_generation AS last_message_ownership_generation,unread.unread AS unread_count,c.updated_at::text AS cursor_position FROM agents_platform.customer_conversations c JOIN agents_platform.agents a ON a.id=c.agent_id
+        last_message.id AS last_message_id,last_message.task_id AS last_message_task_id,last_message.request_key AS last_message_request_key,last_message.body AS last_message_body,last_message.author_kind AS last_message_author_kind,last_message.created_at AS last_message_created_at,last_message.ownership_generation AS last_message_ownership_generation,c.updated_at::text AS cursor_position FROM agents_platform.customer_conversations c JOIN agents_platform.agents a ON a.id=c.agent_id
         LEFT JOIN agents_platform.channel_deployments cd ON cd.id=c.channel_deployment_id AND cd.organization_id=c.organization_id LEFT JOIN agents_platform.channel_connections cn ON cn.id=cd.connection_id AND cn.organization_id=c.organization_id
         LEFT JOIN agents_platform.website_deployments wd ON wd.id=c.deployment_id AND wd.organization_id=c.organization_id
         LEFT JOIN agents_platform.accounts assignee ON assignee.id=c.assignee_account_id
         ${customerIdentityJoin}
         LEFT JOIN LATERAL (SELECT id,task_id,request_key,body,author_kind,created_at,ownership_generation FROM agents_platform.customer_messages WHERE conversation_id=c.id ORDER BY sequence DESC LIMIT 1) last_message ON true
-        LEFT JOIN agents_platform.conversation_read_cursors rc ON rc.conversation_id=c.id AND rc.account_id=$5
-        LEFT JOIN agents_platform.membership_read_epochs re ON re.organization_id=c.organization_id AND re.account_id=$5
-        LEFT JOIN LATERAL (SELECT count(*)::int AS unread FROM agents_platform.customer_messages m2
-          WHERE m2.conversation_id=c.id AND m2.author_kind='visitor'
-            AND m2.sequence>coalesce(rc.last_seen_sequence,0)
-            AND m2.created_at>coalesce(re.read_epoch_at,'epoch'::timestamptz)) unread ON true
         WHERE c.organization_id=$1 AND (last_message.id IS NOT NULL OR c.state IN ('handoff_pending','human_owned') OR c.assignee_account_id IS NOT NULL
           OR EXISTS(SELECT 1 FROM agents_platform.human_assistance_requests h WHERE h.conversation_id=c.id)
           OR EXISTS(SELECT 1 FROM agents_platform.customer_record_enquiries e WHERE e.customer_conversation_id=c.id)
@@ -350,6 +344,18 @@ export class InboxStore {
         ORDER BY c.updated_at ${sort === "oldest" ? "ASC" : "DESC"},c.id ${sort === "oldest" ? "ASC" : "DESC"} LIMIT $9`, [scope.organizationId, filters.state ?? null, filters.agentId ?? null, filters.assigned ?? null, scope.accountId,
         anchor.snapshot, anchor.position || null, anchor.id || null, filters.limit + 1, filters.channel ?? null, filters.connectionId ?? null, search])).rows;
       const items = rows.slice(0, filters.limit), last = items.at(-1);
+      if (items.length) {
+        const counts = (await db.query(`SELECT m.conversation_id,count(*)::int AS unread
+          FROM agents_platform.customer_messages m
+          LEFT JOIN agents_platform.conversation_read_cursors rc ON rc.conversation_id=m.conversation_id AND rc.account_id=$2
+          LEFT JOIN agents_platform.membership_read_epochs re ON re.organization_id=$1 AND re.account_id=$2
+          WHERE m.conversation_id=ANY($3::uuid[]) AND m.author_kind='visitor'
+            AND m.sequence>coalesce(rc.last_seen_sequence,0)
+            AND m.created_at>coalesce(re.read_epoch_at,'epoch'::timestamptz)
+          GROUP BY m.conversation_id`, [scope.organizationId, scope.accountId, items.map((item) => item.id)])).rows;
+        const unread = new Map(counts.map((row) => [row.conversation_id, Number(row.unread)]));
+        for (const item of items) (item as CustomerConversation & { unread_count?: number }).unread_count = unread.get(item.id) ?? 0;
+      }
       for (const item of items) if (item.last_message_body != null) {
         if (item.last_message_author_kind === "assistant") {
           const candidate = { id: item.last_message_id, conversation_id: item.id, task_id: item.last_message_task_id, request_key: (item as unknown as {last_message_request_key:string}).last_message_request_key, body: item.last_message_body, ownership_generation: item.last_message_ownership_generation } as CustomerMessage;
