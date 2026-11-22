@@ -81,6 +81,19 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(revoked.schedule.state).toBe("revoked");
   });
 
+  it("updates a schedule through the tool", async () => {
+    const f = await fixture();
+    const created = await executeScheduleTool(pool, f.execution, randomUUID(), "schedule.create", {
+      name: "Morning digest",
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+    }) as { schedule: { id: string; revision: number } };
+    const updated = await executeScheduleTool(pool, f.execution, randomUUID(), "schedule.update", { scheduleId: created.schedule.id, name: "Morning brief", rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "09:00" } }) as { schedule: { name: string; revision: number; rule: { localTime: string } } };
+    expect(updated.schedule).toMatchObject({ name: "Morning brief", revision: 2 });
+    expect(updated.schedule.rule.localTime).toBe("09:00");
+  });
+
   it("does not expose another member's personal schedule", async () => {
     const f = await fixture();
     const created = await executeScheduleTool(pool, f.execution, randomUUID(), "schedule.create", {

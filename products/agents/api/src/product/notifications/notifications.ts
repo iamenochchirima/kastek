@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
 import { transaction } from "../../infrastructure/database";
 
 export type NotificationChannel = "in_app" | "email" | "whatsapp" | "telegram";
+const channelSchema = z.enum(["in_app", "email", "whatsapp", "telegram"]);
+export const notificationPreferencesSchema = z.strictObject({
+  channels: z.array(channelSchema).min(1).max(4).default(["in_app", "email"]),
+  fallbackOrder: z.array(channelSchema).min(1).max(4).optional(),
+  quietHours: z.strictObject({ start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), timeZone: z.string().min(1).max(128) }).nullable().optional(),
+  timeZone: z.string().min(1).max(128).default("UTC"),
+});
 export interface NotificationScope { accountId: string; organizationId: string }
 export interface CreateNotification {
   organizationId: string;
@@ -83,8 +91,12 @@ export class NotificationService {
       if (extra.length) {
         const admins = (await db.query("SELECT account_id FROM agents_platform.memberships WHERE organization_id=$1 AND role='owner' AND revoked_at IS NULL", [input.organizationId])).rows;
         for (const admin of admins) {
+          const preference = (await db.query("SELECT channels FROM agents_platform.member_notification_preferences WHERE organization_id=$1 AND account_id=$2", [input.organizationId, admin.account_id])).rows[0];
+          const allowed = new Set<string>(preference?.channels ?? ["in_app", "email"]);
+          const channels = extra.filter((channel) => allowed.has(channel));
+          if (!channels.length) continue;
           await this.createInTransaction(db, { ...input, audienceKind: "member", recipientAccountId: admin.account_id,
-            channels: extra, idempotencyKey: `${input.idempotencyKey}:admin:${admin.account_id}` });
+            channels, idempotencyKey: `${input.idempotencyKey}:admin:${admin.account_id}` });
         }
       }
     }
@@ -93,6 +105,32 @@ export class NotificationService {
 
   async create(input: CreateNotification) {
     return transaction(this.pool, (db) => this.createInTransaction(db, input));
+  }
+
+  async getPreferences(scope: NotificationScope) {
+    await this.membership(this.pool, scope);
+    const row = (await this.pool.query("SELECT channels,fallback_order,quiet_hours,timezone FROM agents_platform.member_notification_preferences WHERE organization_id=$1 AND account_id=$2", [scope.organizationId, scope.accountId])).rows[0];
+    return row ? { channels: row.channels, fallbackOrder: row.fallback_order, quietHours: row.quiet_hours, timeZone: row.timezone } : { channels: ["in_app", "email"], fallbackOrder: ["in_app", "email"], quietHours: null, timeZone: "UTC" };
+  }
+
+  async putPreferences(scope: NotificationScope, input: unknown) {
+    const parsed = notificationPreferencesSchema.parse(input);
+    const channels = [...new Set(parsed.channels)];
+    if (channels.length !== parsed.channels.length) throw new PlatformError("NOTIFICATION_PREFERENCE_INVALID", 400, "Choose each channel once");
+    if (channels.includes("email")) {
+      const account = (await this.pool.query("SELECT email FROM agents_platform.accounts WHERE id=$1", [scope.accountId])).rows[0];
+      if (!account?.email) throw new PlatformError("NOTIFICATION_DESTINATION_UNAVAILABLE", 409, "Add an email address first");
+    }
+    for (const channel of ["whatsapp", "telegram"] as const) {
+      if (!channels.includes(channel)) continue;
+      const linked = await this.pool.query(`SELECT 1 FROM agents_platform.member_channel_links l JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
+        WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.kind=$3 AND c.state='active' LIMIT 1`, [scope.organizationId, scope.accountId, channel]);
+      if (!linked.rowCount) throw new PlatformError("NOTIFICATION_DESTINATION_UNAVAILABLE", 409, `Link ${channel} first`);
+    }
+    await this.pool.query(`INSERT INTO agents_platform.member_notification_preferences(organization_id,account_id,channels,fallback_order,quiet_hours,timezone,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT(organization_id,account_id) DO UPDATE SET channels=EXCLUDED.channels,fallback_order=EXCLUDED.fallback_order,quiet_hours=EXCLUDED.quiet_hours,timezone=EXCLUDED.timezone,updated_at=now()`,
+      [scope.organizationId, scope.accountId, JSON.stringify(channels), JSON.stringify(parsed.fallbackOrder ?? channels), parsed.quietHours ?? null, parsed.timeZone]);
+    return this.getPreferences(scope);
   }
 
   async list(scope: NotificationScope) {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultBusinessConfiguration } from "../src/contracts/contracts";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { PlatformStore } from "../src/product/agents/store";
@@ -32,6 +32,11 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     }
   });
 
+  beforeEach(async () => {
+    await pool.query("DELETE FROM agents_platform.notification_attempts");
+    await pool.query("DELETE FROM agents_platform.notifications");
+  });
+
   async function fixture() {
     const account = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "owner@example.test", displayName: "Owner" });
     const org = await store.createOrganization(account.id, "Notifications");
@@ -54,6 +59,21 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       idempotencyKey: randomUUID(),
     };
   }
+
+  it("stores preferences and filters workspace email fan-out", async () => {
+    const f = await fixture();
+    const scope = { accountId: f.account.id, organizationId: f.org.id };
+    expect(await notifications.getPreferences(scope)).toMatchObject({ channels: ["in_app", "email"] });
+    await notifications.putPreferences(scope, { channels: ["in_app"], fallbackOrder: ["in_app"], timeZone: "UTC" });
+    expect(await notifications.getPreferences(scope)).toMatchObject({ channels: ["in_app"] });
+    await notifications.create({ ...input(f, ["in_app", "email"]), audienceKind: "workspace", recipientAccountId: null });
+    const withoutEmail = await notifications.list(scope);
+    expect(withoutEmail.some((item) => item.audienceKind === "member" && item.channelsRequested.includes("email"))).toBe(false);
+    await notifications.putPreferences(scope, { channels: ["in_app", "email"], fallbackOrder: ["in_app", "email"], timeZone: "UTC" });
+    await notifications.create({ ...input(f, ["in_app", "email"]), audienceKind: "workspace", recipientAccountId: null });
+    const withEmail = await notifications.list(scope);
+    expect(withEmail.some((item) => item.audienceKind === "member" && item.channelsRequested.includes("email"))).toBe(true);
+  });
 
   it("delivers email after the in-app notice and settles the notification", async () => {
     const f = await fixture();
