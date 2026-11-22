@@ -1,8 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { PlatformError } from "../../contracts/contracts";
 import { ScheduleService, scheduleInputSchema, type ScheduleScope } from "./schedules";
+import type { ScheduleRuntime } from "./schedule-runtime";
 
-export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleService, scope: (request: FastifyRequest) => Promise<ScheduleScope>) {
+export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleService, runtime: ScheduleRuntime, scope: (request: FastifyRequest) => Promise<ScheduleScope>) {
   const base = "/api/organizations/:organizationId/schedules";
   const id = (request: FastifyRequest) => z.uuid().parse((request.params as { scheduleId: string }).scheduleId);
   const mutation = z.strictObject({ operationId: z.uuid(), expectedRevision: z.number().int().positive() });
@@ -30,5 +32,16 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
   }
 
   app.get(`${base}/:scheduleId/occurrences`, async (request) => ({ occurrences: await service.occurrences(await scope(request), id(request)) }));
+  app.post(`${base}/:scheduleId/run-now`, async (request) => {
+    const current = await service.get(await scope(request), id(request));
+    if (current.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can run now");
+    return { occurrence: await runtime.occur(current.id, current.revision, new Date()) };
+  });
+
+  app.post(`${base}/:scheduleId/skip-next`, async (request) => {
+    const body = z.strictObject({ operationId: z.uuid() }).parse(request.body);
+    return { schedule: await service.skipNext(await scope(request), id(request), body.operationId) };
+  });
+
   app.get(`${base}/:scheduleId/preview`, async (request) => service.preview(await scope(request), id(request)));
 }

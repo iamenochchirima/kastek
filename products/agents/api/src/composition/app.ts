@@ -114,6 +114,7 @@ import { registerAutomationRoutes } from "../product/automations/automation-rout
 import { AutomationService } from "../product/automations/automations";
 import { registerScheduleRoutes } from "../product/schedules/schedule-routes";
 import { ScheduleService } from "../product/schedules/schedules";
+import { ScheduleRuntime } from "../product/schedules/schedule-runtime";
 import { ReadState } from "../product/inbox/read-state";
 import { NotificationService } from "../product/notifications/notifications";
 import { registerNotificationRoutes } from "../product/notifications/notification-routes";
@@ -214,6 +215,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
   const schedules=new ScheduleService(pool);
   const readState=new ReadState(pool);
   const notifications=new NotificationService(pool);
+  const scheduleRuntime=new ScheduleRuntime(pool,readState,notifications);
   const followupConfig = customerFollowupConfig({...process.env, AGENTS_PUBLIC_URL:config.AGENTS_PUBLIC_URL});
   const inbox = composeInbox(pool, { publicOrigin: new URL(config.AGENTS_PUBLIC_URL).origin, followupAccessEnabled:true,followupEnabled: Boolean(followupConfig),supportStatusEnabled:true, assertServices, cursorKeys: cursorKeysFromEnvironment({ NODE_ENV:config.NODE_ENV, AGENTS_OIDC_CLIENT_SECRET:config.AGENTS_OIDC_CLIENT_SECRET, AGENTS_CURSOR_KEYS_JSON:config.AGENTS_CURSOR_KEYS_JSON, AGENTS_CURSOR_ACTIVE_KEY_ID:config.AGENTS_CURSOR_ACTIVE_KEY_ID, AGENTS_CURSOR_MAX_AGE_SECONDS:String(config.AGENTS_CURSOR_MAX_AGE_SECONDS) }) });
   const channelServices=composeChannels(pool,inbox,config.AGENTS_PUBLIC_URL);
@@ -393,7 +395,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     return {...scope,agentId};
   }});
   registerAutomationRoutes(app,automations,resolveScope);
-  registerScheduleRoutes(app,schedules,resolveScope);
+  registerScheduleRoutes(app,schedules,scheduleRuntime,resolveScope);
   registerNotificationRoutes(app,notifications,readState,resolveScope);
   if(actionServices)registerActionRoutes(app,{...actionServices,catalogs:connected?.catalogs,
     discoverCatalog:connected?(scope,input)=>connected.discover(scope,input):undefined,

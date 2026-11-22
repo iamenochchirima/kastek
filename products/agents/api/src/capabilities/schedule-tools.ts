@@ -2,6 +2,9 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { PlatformError } from "../contracts/contracts";
 import type { Execution } from "../contracts/execution";
+import { ReadState } from "../product/inbox/read-state";
+import { NotificationService } from "../product/notifications/notifications";
+import { ScheduleRuntime } from "../product/schedules/schedule-runtime";
 import { ScheduleService, scheduleInputSchema } from "../product/schedules/schedules";
 
 const createInput = scheduleInputSchema.omit({ agentId: true, versionId: true });
@@ -36,6 +39,13 @@ export async function executeScheduleTool(pool: Pool, execution: Execution, oper
   const { scheduleId: id } = scheduleId.parse(input);
   if (name === "schedule.get") return { schedule: await service.get(scope, id) };
   if (name === "schedule.preview") return service.preview(scope, id);
+  if (name === "schedule.run_now") {
+    const current = await service.get(scope, id);
+    if (current.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can run now");
+    const runtime = new ScheduleRuntime(pool, new ReadState(pool), new NotificationService(pool));
+    return { occurrence: await runtime.occur(current.id, current.revision, new Date()) };
+  }
+  if (name === "schedule.skip_next") return { schedule: await service.skipNext(scope, id, operationId) };
   if (name === "schedule.pause" || name === "schedule.resume" || name === "schedule.revoke") {
     const current = await service.get(scope, id);
     return { schedule: await service.change(scope, id, operationId, current.revision, name.slice("schedule.".length) as "pause" | "resume" | "revoke") };

@@ -3,6 +3,7 @@ import "./workspace-surfaces.css";
 import { CalendarClock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { api, message, organizationPath, type Agent, type Schedule, type ScheduleOccurrence, type Version } from "./api";
@@ -69,6 +70,18 @@ export function SchedulesPage() {
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
+  async function runNow(schedule: Schedule) {
+    setBusy(true); setError("");
+    try { await api(`${path}/${encodeURIComponent(schedule.id)}/run-now`, {}); toast.success("Run started"); await refresh(); }
+    catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
+
+  async function skipNext(schedule: Schedule) {
+    setBusy(true); setError("");
+    try { await api(`${path}/${encodeURIComponent(schedule.id)}/skip-next`, { operationId: crypto.randomUUID() }); toast.success("Next run skipped"); await refresh(); }
+    catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
+
   async function openOccurrences(schedule: Schedule) {
     setSelected(schedule); setOccurrences(null); setError("");
     try {
@@ -112,6 +125,8 @@ export function SchedulesPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => void openPreview(schedule)}>Preview</Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void runNow(schedule)}>Run now</Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void skipNext(schedule)}>Skip next</Button>
               <Button variant="outline" size="sm" onClick={() => void openOccurrences(schedule)}>Runs</Button>
               {schedule.state !== "revoked" ? <>
                 <Button variant="outline" size="sm" onClick={() => { setError(""); setEditing({ schedule, operationId: crypto.randomUUID() }); }}>Edit</Button>
