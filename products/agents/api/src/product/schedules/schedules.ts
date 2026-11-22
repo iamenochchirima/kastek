@@ -235,6 +235,14 @@ export class ScheduleService {
         WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.kind=$3 AND c.state='active' LIMIT 1`,
         [scope.organizationId, scope.accountId, channel]);
       if (!linked.rowCount) throw new PlatformError("SCHEDULE_DESTINATION_UNAVAILABLE", 409, `Link ${channel} before using it for reminders`);
+      if (channel === "whatsapp" && parsed.task.kind !== "agent_prompt") {
+        const template = await db.query(`SELECT 1 FROM agents_platform.member_channel_links l
+          JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
+          JOIN agents_platform.member_notification_templates t ON t.organization_id=l.organization_id AND t.connection_id=l.connection_id AND t.kind='schedule_digest'
+          WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.kind='whatsapp' AND c.state='active' LIMIT 1`,
+          [scope.organizationId, scope.accountId]);
+        if (!template.rowCount) throw new PlatformError("SCHEDULE_DESTINATION_UNAVAILABLE", 409, "Configure an approved WhatsApp template before using WhatsApp delivery");
+      }
     }
 
     const ownerCap = parsed.scope === "workspace" ? 50 : 10;
