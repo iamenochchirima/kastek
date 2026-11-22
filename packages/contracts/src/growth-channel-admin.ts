@@ -100,6 +100,27 @@ export const growthChannelAdminRequestSchema = z.discriminatedUnion("operation",
     text: z.string().trim().min(1).max(8000),
     requestKey: z.uuid(),
   }),
+  z.strictObject({
+    ...base,
+    operation: z.literal("social.create"),
+    provider: z.enum(["facebook", "instagram"]),
+    connectionId: z.string().trim().min(1).max(128),
+    providerAssetId: z.string().trim().min(1).max(512),
+    providerMode: z.enum(["meta", "instagram_login"]),
+    name: z.string().trim().min(1).max(120),
+    connectionName: z.string().trim().min(1).max(120),
+    instructions: z.string().trim().min(1).max(4000),
+    scope: z.enum(["comments", "messages", "both"]),
+    permissionRevision: z.string().min(1).max(128),
+    grantId: z.uuid(),
+    intentId: z.uuid(),
+    growthRequestId: z.uuid(),
+    exchangeRequestId: z.uuid(),
+  }),
+  z.strictObject({
+    ...base,
+    operation: z.literal("social.list"),
+  }),
 ]);
 
 export type GrowthChannelAdminRequest = z.infer<
@@ -162,6 +183,18 @@ export const growthChannelCommentSchema = z.object({
   lastReply: growthChannelCommentReplySchema.nullable(),
 });
 
+export const growthChannelSocialAgentSchema = z.object({
+  agentId: z.uuid(),
+  name: z.string().max(120),
+  provider: z.enum(["facebook", "instagram"]),
+  connectionId: z.uuid(),
+  providerAssetId: z.string().max(512),
+  state: z.string().max(40),
+  comments: z.boolean(),
+  messages: z.boolean(),
+  grantId: z.uuid(),
+});
+
 export const growthChannelAdminResponseSchema = z.object({
   version: z.literal("1"),
   requestId: z.uuid(),
@@ -171,6 +204,7 @@ export const growthChannelAdminResponseSchema = z.object({
   deployment: growthChannelAdminDeploymentSchema.optional(),
   deployments: z.array(growthChannelAdminDeploymentSchema).max(100).optional(),
   comments: z.array(growthChannelCommentSchema).max(100).optional(),
+  agents: z.array(growthChannelSocialAgentSchema).max(100).optional(),
   reply: growthChannelCommentReplySchema.optional(),
   nextCursor: z.string().max(128).nullable().optional(),
   targetAgentId: z.uuid().optional(),

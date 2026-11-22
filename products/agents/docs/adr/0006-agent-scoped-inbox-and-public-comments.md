@@ -47,4 +47,5 @@ channel owner must not create a second writable Inbox for the same provider asse
 - The first release has no automatic public replies, hiding, ads, mention or tag handling, or
   historical comment backfill.
 - Growth-managed comment ingestion and reviewed replies use the signed grant bridge. Growth
-  exposes a comments dialog for read, draft and send; Agents remains the reply-state authority.
+  exposes a comments dialog for read, draft and send, and can create a dedicated customer-service
+  agent for a Page or Instagram account. Agents remains the reply-state authority.
