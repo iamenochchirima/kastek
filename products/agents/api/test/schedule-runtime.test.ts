@@ -202,6 +202,24 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const deleted = await fixture();
     await pool.query("UPDATE agents_platform.agents SET deleted_at=now() WHERE id=$1", [deleted.agent.id]);
     expect(await runtime.occur(deleted.schedule.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_VERSION_DENIED" });
+    expect((await pool.query("SELECT state,auto_paused_reason FROM agents_platform.schedules WHERE id=$1", [deleted.schedule.id])).rows[0]).toEqual({ state: "paused", auto_paused_reason: "version_unavailable" });
+  });
+
+  it("pauses a workspace schedule when its admin loses the role", async () => {
+    const f = await fixture();
+    const workspace = await schedules.create(f.scope, randomUUID(), {
+      name: "Team attention",
+      scope: "workspace",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "workspace_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    await pool.query("UPDATE agents_platform.memberships SET role='member' WHERE organization_id=$1 AND account_id=$2", [f.org.id, f.account.id]);
+    expect(await runtime.occur(workspace.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_AUTHORITY_DENIED" });
+    expect((await pool.query("SELECT state,auto_paused_reason FROM agents_platform.schedules WHERE id=$1", [workspace.id])).rows[0]).toEqual({ state: "paused", auto_paused_reason: "authority_lost" });
   });
 
   it("fences an old revision and does not run an expired schedule", async () => {
