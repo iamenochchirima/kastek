@@ -323,6 +323,31 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       .toEqual({ state: "active", failure_streak: 0, failure_incident_key: null });
   });
 
+  it("retries a transient digest failure and does not retry an authority failure", async () => {
+    const f = await fixture();
+    await visitorMessage(f, "Retry me");
+    let calls = 0;
+    const original = readState.digest.bind(readState);
+    const flaky = Object.create(readState) as ReadState;
+    flaky.digest = (async (...args: Parameters<ReadState["digest"]>) => {
+      calls++;
+      if (calls <= 2) throw new PlatformError("DIGEST_TEMPORARY", 503, "Temporarily unavailable");
+      return original(...args);
+    }) as ReadState["digest"];
+    const retrying = new ScheduleRuntime(pool, flaky, notifications);
+    const occurrence = await retrying.occur(f.schedule.id, 1, new Date());
+    expect(occurrence.status).toBe("completed");
+    expect(calls).toBe(3);
+
+    const f2 = await fixture();
+    let deniedCalls = 0;
+    const denied = Object.create(readState) as ReadState;
+    denied.digest = (async () => { deniedCalls++; throw new PlatformError("DIGEST_DENIED", 403, "Denied"); }) as ReadState["digest"];
+    const failed = await new ScheduleRuntime(pool, denied, notifications).occur(f2.schedule.id, 1, new Date());
+    expect(failed).toMatchObject({ status: "failed", error_code: "DIGEST_DENIED", result: { failureClass: "authority", attempts: 1 } });
+    expect(deniedCalls).toBe(1);
+  });
+
   it("does not count a daily-limit block as a failure", async () => {
     const f = await fixture();
     const limited = await schedules.create(f.scope, randomUUID(), {
@@ -339,6 +364,174 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await runtime.occur(limited.id, 1, new Date(start))).status).toBe("completed");
     expect((await runtime.occur(limited.id, 1, new Date(start + 60_000))).status).toBe("blocked_limit");
     expect((await pool.query("SELECT failure_streak FROM agents_platform.schedules WHERE id=$1", [limited.id])).rows[0].failure_streak).toBe(0);
+  });
+
+  async function promptSchedule(f: Awaited<ReturnType<typeof fixture>>, name = "Agent task") {
+    return schedules.create(f.scope, randomUUID(), {
+      name,
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "agent_prompt", instruction: "Summarize the day" },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+  }
+
+  it("settles an accepted agent task and resets the failure streak", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f);
+    await pool.query("UPDATE agents_platform.schedules SET failure_streak=3,failure_incident_key='old' WHERE id=$1", [prompt.id]);
+    const occurrence = await runtime.occur(prompt.id, 1, new Date());
+    expect(occurrence.status).toBe("accepted");
+    await pool.query("UPDATE agents_platform.tasks SET state='completed',output='done' WHERE id=$1", [occurrence.task_id]);
+    expect(await runtime.reconcileOutcomes()).toBe(1);
+    const row = (await pool.query("SELECT status,completed_at,error_code,result FROM agents_platform.schedule_occurrences WHERE id=$1", [occurrence.id])).rows[0];
+    expect(row).toMatchObject({ status: "completed", error_code: null, result: { taskId: occurrence.task_id, taskState: "completed" } });
+    expect(row.completed_at).toBeTruthy();
+    expect((await pool.query("SELECT failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0])
+      .toEqual({ failure_streak: 0, failure_incident_key: null });
+    expect(await runtime.reconcileOutcomes()).toBe(0);
+  });
+
+  it("blocks and pauses after the pinned model grant is revoked", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f, "Revoked model grant");
+    const routes = (await pool.query("SELECT routes FROM agents_platform.schedule_model_routes WHERE schedule_id=$1 AND revision=1", [prompt.id])).rows[0].routes;
+    await pool.query("UPDATE agents_platform.model_provider_use_grants SET state='revoked' WHERE id=$1", [routes.primary.binding.useGrantId]);
+    const start = Date.now();
+    for (let index = 0; index < 5; index++) {
+      expect(await runtime.occur(prompt.id, 1, new Date(start + index * 60_000)))
+        .toMatchObject({ status: "blocked_authority", error_code: "MODEL_CONNECTION_CHANGED" });
+    }
+    expect((await pool.query("SELECT state,auto_paused_reason,failure_streak FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0])
+      .toEqual({ state: "paused", auto_paused_reason: "repeated_failures", failure_streak: 5 });
+  });
+
+  it("counts settled task failures toward auto-pause", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f, "Failing agent task");
+    const start = Date.now();
+    for (let index = 0; index < 5; index++) {
+      const occurrence = await runtime.occur(prompt.id, 1, new Date(start + index * 60_000));
+      expect(occurrence.status).toBe("accepted");
+      await pool.query("UPDATE agents_platform.tasks SET state='failed',error_code='MODEL_FAILED' WHERE id=$1", [occurrence.task_id]);
+      expect(await runtime.reconcileOutcomes()).toBe(1);
+    }
+    expect((await pool.query("SELECT state,auto_paused_reason,failure_streak FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0])
+      .toEqual({ state: "paused", auto_paused_reason: "repeated_failures", failure_streak: 5 });
+    const failures = (await notifications.list(f.scope)).filter((item) => item.kind === "schedule_failure");
+    expect(failures.map((item) => item.title).sort()).toEqual(["Schedule needs attention", "Schedule paused after repeated failures"]);
+    expect(await runtime.occur(prompt.id, 1, new Date(start + 600_000))).toBeNull();
+    expect(await runtime.reconcileOutcomes()).toBe(0);
+  });
+
+  it("records waiting review and pauses after three pending reviews", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f, "Review task");
+    const previousPolicy = process.env.AGENTS_SCHEDULING_POLICY_JSON;
+    process.env.AGENTS_SCHEDULING_POLICY_JSON = JSON.stringify({ maxConcurrentRoots: 5 });
+    const start = Date.now(), tasks: string[] = [];
+    try {
+      for (let index = 0; index < 3; index++) {
+        const occurrence = await runtime.occur(prompt.id, 1, new Date(start + index * 60_000));
+        expect(occurrence.status).toBe("accepted");
+        tasks.push(occurrence.task_id);
+        await pool.query("UPDATE agents_platform.tasks SET state='waiting_review' WHERE id=$1", [occurrence.task_id]);
+        await runtime.reconcileOutcomes();
+      }
+    } finally {
+      if (previousPolicy === undefined) delete process.env.AGENTS_SCHEDULING_POLICY_JSON;
+      else process.env.AGENTS_SCHEDULING_POLICY_JSON = previousPolicy;
+    }
+    expect((await pool.query("SELECT status FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 ORDER BY scheduled_at", [prompt.id])).rows.map((row) => row.status))
+      .toEqual(["waiting_review", "waiting_review", "waiting_review"]);
+    expect((await pool.query("SELECT state,auto_paused_reason FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0])
+      .toEqual({ state: "paused", auto_paused_reason: "pending_reviews" });
+    expect((await notifications.list(f.scope)).filter((item) => item.kind === "schedule_review").map((item) => item.title))
+      .toEqual(["Schedule paused for review"]);
+    await pool.query("UPDATE agents_platform.tasks SET state='completed' WHERE id=$1", [tasks[0]]);
+    expect(await runtime.reconcileOutcomes()).toBe(1);
+    expect((await pool.query("SELECT status FROM agents_platform.schedule_occurrences WHERE task_id=$1", [tasks[0]])).rows[0].status).toBe("completed");
+    expect((await pool.query("SELECT state FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0].state).toBe("paused");
+  });
+
+  it("pauses for review when pending reviews exhaust concurrency", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    const prompt = await promptSchedule(f, "Concurrent review task");
+    const previousPolicy = process.env.AGENTS_SCHEDULING_POLICY_JSON;
+    delete process.env.AGENTS_SCHEDULING_POLICY_JSON;
+    const start = Date.now();
+    try {
+      for (let index = 0; index < 2; index++) {
+        const occurrence = await runtime.occur(prompt.id, 1, new Date(start + index * 60_000));
+        expect(occurrence.status).toBe("accepted");
+        await pool.query("UPDATE agents_platform.tasks SET state='waiting_review' WHERE id=$1", [occurrence.task_id]);
+        await runtime.reconcileOutcomes();
+      }
+      const blocked = await runtime.occur(prompt.id, 1, new Date(start + 120_000));
+      expect(blocked).toMatchObject({ status: "blocked_limit", error_code: "CONCURRENCY_LIMIT" });
+      expect((await pool.query("SELECT state,auto_paused_reason,failure_streak FROM agents_platform.schedules WHERE id=$1", [prompt.id])).rows[0])
+        .toEqual({ state: "paused", auto_paused_reason: "pending_reviews", failure_streak: 0 });
+    } finally {
+      if (previousPolicy === undefined) delete process.env.AGENTS_SCHEDULING_POLICY_JSON;
+      else process.env.AGENTS_SCHEDULING_POLICY_JSON = previousPolicy;
+    }
+  });
+
+  it("orders, truncates and excludes conversations already read", async () => {
+    const f = await fixture();
+    const first = await visitorMessage(f, "First", new Date(Date.now() + 1_000).toISOString());
+    const second = await visitorMessage(f, "Second", new Date(Date.now() + 2_000).toISOString());
+    const third = await visitorMessage(f, "Third", new Date(Date.now() + 3_000).toISOString());
+    const limited = await schedules.create(f.scope, randomUUID(), {
+      name: "Limited digest",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 2 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    expect((await runtime.occur(limited.id, 1, new Date())).status).toBe("completed");
+    const notification = (await notifications.list(f.scope)).find((item) => item.sourceId === limited.id)!;
+    const data = notification.data as { conversations: Array<{ id: string }>; totalUnread: number; truncated: boolean };
+    expect(data).toMatchObject({ totalUnread: 3, truncated: true });
+    expect(data.conversations.map((conversation) => conversation.id)).toEqual([third, second]);
+    await readState.markRead(f.scope, third, 1);
+    expect((await runtime.occur(limited.id, 1, new Date(Date.now() + 60_000))).status).toBe("completed");
+    const next = (await notifications.list(f.scope)).find((item) => item.sourceId === limited.id && item.id !== notification.id)!;
+    const nextData = next.data as { conversations: Array<{ id: string }>; totalUnread: number; truncated: boolean };
+    expect(nextData).toMatchObject({ totalUnread: 2, truncated: false });
+    expect(nextData.conversations.map((conversation) => conversation.id)).toEqual([second, first]);
+  });
+
+  it("applies the digest window", async () => {
+    const f = await fixture();
+    const old = await visitorMessage(f, "Old message", new Date(Date.now() - 48 * 3_600_000).toISOString());
+    await visitorMessage(f, "New message");
+    const windowed = await schedules.create(f.scope, randomUUID(), {
+      name: "Recent digest",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 20, windowHours: 24 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+    });
+    expect((await runtime.occur(windowed.id, 1, new Date())).status).toBe("completed");
+    const notification = (await notifications.list(f.scope)).find((item) => item.sourceId === windowed.id)!;
+    const data = notification.data as { conversations: Array<{ id: string }> };
+    expect(data.conversations).toHaveLength(1);
+    expect(data.conversations[0]!.id).not.toBe(old);
   });
 
   it("admits an agent prompt under the schedule principal", async () => {

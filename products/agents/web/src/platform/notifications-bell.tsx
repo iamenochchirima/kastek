@@ -9,13 +9,15 @@ type DigestData = { conversations?: Array<{ id: string; displayName: string; unr
 function ErrorMessage({ value }: { value: string }) { return value ? <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{value}</p> : null; }
 function Loading() { return <p className="py-4 text-sm text-muted-foreground" role="status">Loading…</p>; }
 
-export function NotificationBell({ organizationId }: { organizationId: string }) {
+export function NotificationBell({ organizationId, isOwner }: { organizationId: string; isOwner: boolean }) {
   const path = `${organizationPath(organizationId)}/notifications`;
   const [items, setItems] = useState<Notification[] | null>(null);
   const [open, setOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, setPrefs] = useState<Array<"in_app" | "email" | "whatsapp" | "telegram"> | null>(null);
   const [prefsError, setPrefsError] = useState(""), [prefsBusy, setPrefsBusy] = useState(false);
+  const [defaults, setDefaults] = useState<Array<"in_app" | "email" | "whatsapp" | "telegram"> | null>(null);
+  const [defaultsError, setDefaultsError] = useState(""), [defaultsBusy, setDefaultsBusy] = useState(false);
   const base = organizationPath(organizationId);
   const [error, setError] = useState(""), [busy, setBusy] = useState("");
   const [reload, setReload] = useState(0);
@@ -31,9 +33,19 @@ export function NotificationBell({ organizationId }: { organizationId: string })
   }, [path, reload]);
 
   async function openPreferences() {
-    setPrefsOpen(true); setPrefsError(""); setPrefs(null);
-    try { const result = await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-preferences`); setPrefs(result.channels); }
-    catch (e) { setPrefsError(message(e)); }
+    setPrefsOpen(true); setPrefsError(""); setPrefs(null); setDefaultsError(""); setDefaults(null);
+    try {
+      const result = await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-preferences`);
+      setPrefs(result.channels);
+      if (isOwner) setDefaults((await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-defaults`)).channels);
+    } catch (e) { setPrefsError(message(e)); }
+  }
+
+  async function saveDefaults() {
+    if (!defaults) return;
+    setDefaultsBusy(true); setDefaultsError("");
+    try { const result = await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-defaults`, { channels: defaults, fallbackOrder: defaults }, "PUT"); setDefaults(result.channels); }
+    catch (e) { setDefaultsError(message(e)); } finally { setDefaultsBusy(false); }
   }
 
   async function savePreferences() {
@@ -52,6 +64,7 @@ export function NotificationBell({ organizationId }: { organizationId: string })
   }
 
   const openItems = items?.filter((item) => item.state !== "acknowledged" && item.state !== "expired") ?? [];
+  const historyItems = items?.filter((item) => item.state === "acknowledged" || item.state === "expired") ?? [];
   return <>
     <Button aria-label={openItems.length ? `${openItems.length} notifications` : "Notifications"} title="Notifications" size="icon" variant="ghost" className="relative" onClick={() => setOpen(true)}>
       <Bell size={16} />
@@ -72,6 +85,7 @@ export function NotificationBell({ organizationId }: { organizationId: string })
             {data?.truncated ? <p className="text-xs text-muted-foreground">Showing the first conversations. Open the inbox for the rest.</p> : null}
           </li>;
         })}</ul> : <p className="text-sm text-muted-foreground">No notifications.</p>}
+        {historyItems.length ? <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">History</summary><ul className="mt-2 space-y-2">{historyItems.map((item) => <li key={item.id} className="border-b border-border pb-2 last:border-0"><p className="font-medium">{item.title}</p><p className="text-xs text-muted-foreground">{item.state} · {new Date(item.createdAt).toLocaleString()}</p></li>)}</ul></details> : null}
         <div className="flex flex-wrap justify-between gap-2"><Button size="sm" variant="ghost" onClick={() => void openPreferences()}>Preferences</Button><Button size="sm" onClick={() => setOpen(false)}>Close</Button></div>
       </DialogContent>
     </Dialog>
@@ -80,6 +94,9 @@ export function NotificationBell({ organizationId }: { organizationId: string })
         <DialogHeader><DialogTitle>Notification preferences</DialogTitle><DialogDescription>Channels available for your reminders.</DialogDescription></DialogHeader>
         <ErrorMessage value={prefsError} />
         {!prefs && !prefsError ? <Loading /> : prefs ? <div className="space-y-3 text-sm">{(['in_app', 'email', 'whatsapp', 'telegram'] as const).map((channel) => <label key={channel} className="flex items-center gap-2"><input type="checkbox" checked={prefs.includes(channel)} onChange={() => setPrefs((current) => current?.includes(channel) ? current.filter((value) => value !== channel) : [...(current ?? []), channel])} />{channel === "in_app" ? "In app" : channel === "email" ? "Email" : channel === "whatsapp" ? "WhatsApp" : "Telegram"}</label>)}</div> : null}
+        {isOwner ? <div className="space-y-2 border-t border-border pt-3 text-sm"><p className="font-medium">Workspace defaults</p><p className="text-xs text-muted-foreground">Used when a member has no preference.</p><ErrorMessage value={defaultsError} />
+          {defaults ? <div className="space-y-2">{(['in_app', 'email', 'whatsapp', 'telegram'] as const).map((channel) => <label key={channel} className="flex items-center gap-2"><input type="checkbox" checked={defaults.includes(channel)} onChange={() => setDefaults((current) => current?.includes(channel) ? current.filter((value) => value !== channel) : [...(current ?? []), channel])} />{channel === "in_app" ? "In app" : channel === "email" ? "Email" : channel === "whatsapp" ? "WhatsApp" : "Telegram"}</label>)}<Button size="sm" variant="outline" disabled={defaultsBusy || !defaults.length} onClick={() => void saveDefaults()}>{defaultsBusy ? "Saving…" : "Save defaults"}</Button></div> : null}
+        </div> : null}
         <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={() => setPrefsOpen(false)}>Cancel</Button><Button disabled={prefsBusy || !prefs?.length} onClick={() => void savePreferences()}>{prefsBusy ? "Saving…" : "Save"}</Button></div>
       </DialogContent>
     </Dialog>

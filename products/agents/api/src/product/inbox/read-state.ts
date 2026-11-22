@@ -4,7 +4,7 @@ import type { ChannelKind } from "../../contracts/channel-adapters";
 import { transaction } from "../../infrastructure/database";
 
 export interface ReadScope { accountId: string; organizationId: string }
-export interface DigestParams { channels?: ChannelKind[]; maxItems: number; includePreviews: boolean }
+export interface DigestParams { channels?: ChannelKind[]; maxItems: number; includePreviews: boolean; since?: Date }
 export interface DigestConversation {
   id: string;
   channel: ChannelKind;
@@ -83,7 +83,7 @@ export class ReadState {
     return { unread: Number(row.count) };
   }
 
-  async workspaceDigest(organizationId: string, params: { states?: Array<"automation_active" | "handoff_pending" | "human_owned">; maxItems: number }): Promise<DigestResult> {
+  async workspaceDigest(organizationId: string, params: { states?: Array<"automation_active" | "handoff_pending" | "human_owned">; maxItems: number; since?: Date }): Promise<DigestResult> {
     const states = params.states?.length ? params.states : ["handoff_pending", "human_owned"];
     const rows = (await this.pool.query(`SELECT c.id,c.channel_kind,c.reference_number,identity.customer_name,
         count(m.id)::int AS unread_count,max(m.created_at) AS last_message_at,
@@ -92,11 +92,11 @@ export class ReadState {
       JOIN agents_platform.customer_messages m ON m.conversation_id=c.id
       ${identityJoin}
       WHERE c.organization_id=$1 AND c.state=ANY($2)
-        AND m.author_kind='visitor' AND ${trialExclusions}
+        AND m.author_kind='visitor' AND ($4::timestamptz IS NULL OR m.created_at >= $4) AND ${trialExclusions}
       GROUP BY c.id,c.channel_kind,c.reference_number,identity.customer_name
-      ORDER BY max(m.created_at) DESC LIMIT $3`, [organizationId, states, params.maxItems + 1])).rows;
+      ORDER BY max(m.created_at) DESC LIMIT $3`, [organizationId, states, params.maxItems + 1, params.since ?? null])).rows;
     const total = (await this.pool.query(`SELECT count(*)::int AS count FROM agents_platform.customer_conversations c
-      WHERE c.organization_id=$1 AND c.state=ANY($2) AND EXISTS(SELECT 1 FROM agents_platform.customer_messages m WHERE m.conversation_id=c.id AND m.author_kind='visitor')`, [organizationId, states])).rows[0];
+      WHERE c.organization_id=$1 AND c.state=ANY($2) AND EXISTS(SELECT 1 FROM agents_platform.customer_messages m WHERE m.conversation_id=c.id AND m.author_kind='visitor' AND ($3::timestamptz IS NULL OR m.created_at >= $3))`, [organizationId, states, params.since ?? null])).rows[0];
     const truncated = rows.length > params.maxItems;
     return {
       conversations: rows.slice(0, params.maxItems).map((row) => ({
@@ -129,10 +129,11 @@ export class ReadState {
         AND m.sequence > COALESCE(cursor.last_seen_sequence,0)
         AND m.created_at > COALESCE(epoch.read_epoch_at,'epoch'::timestamptz)
         AND ($3::text[] IS NULL OR c.channel_kind=ANY($3))
+        AND ($5::timestamptz IS NULL OR m.created_at >= $5)
         AND ${trialExclusions}
       GROUP BY c.id,c.channel_kind,c.reference_number,identity.customer_name
       ORDER BY max(m.created_at) DESC
-      LIMIT $4`, [scope.organizationId, scope.accountId, params.channels?.length ? params.channels : null, limit])).rows;
+      LIMIT $4`, [scope.organizationId, scope.accountId, params.channels?.length ? params.channels : null, limit, params.since ?? null])).rows;
     const total = (await this.pool.query(`SELECT count(*)::int AS count
       FROM agents_platform.customer_messages m
       JOIN agents_platform.customer_conversations c ON c.id=m.conversation_id
@@ -142,7 +143,8 @@ export class ReadState {
         AND m.sequence > COALESCE(cursor.last_seen_sequence,0)
         AND m.created_at > COALESCE(epoch.read_epoch_at,'epoch'::timestamptz)
         AND ($3::text[] IS NULL OR c.channel_kind=ANY($3))
-        AND ${trialExclusions}`, [scope.organizationId, scope.accountId, params.channels?.length ? params.channels : null])).rows[0];
+        AND ($4::timestamptz IS NULL OR m.created_at >= $4)
+        AND ${trialExclusions}`, [scope.organizationId, scope.accountId, params.channels?.length ? params.channels : null, params.since ?? null])).rows[0];
     const truncated = rows.length > params.maxItems;
     return {
       conversations: rows.slice(0, params.maxItems).map((row) => ({

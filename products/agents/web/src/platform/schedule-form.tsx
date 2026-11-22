@@ -32,6 +32,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
   const [taskKind, setTaskKind] = useState<ScheduleTask["kind"]>(schedule?.task.kind ?? "unread_digest");
   const [instruction, setInstruction] = useState(schedule?.task.kind === "agent_prompt" ? schedule.task.instruction : "");
   const [maxItems, setMaxItems] = useState(schedule?.task.kind === "unread_digest" || schedule?.task.kind === "workspace_digest" ? schedule.task.maxItems : 20);
+  const [windowHours, setWindowHours] = useState(schedule?.task.kind === "unread_digest" || schedule?.task.kind === "workspace_digest" ? String(schedule.task.windowHours ?? "") : "");
   const [ruleKind, setRuleKind] = useState<ScheduleRule["kind"]>(schedule?.rule.kind ?? "daily");
   const [timeZone, setTimeZone] = useState(schedule?.rule.kind === "daily" || schedule?.rule.kind === "weekly" ? schedule.rule.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [localTime, setLocalTime] = useState(schedule?.rule.kind === "daily" || schedule?.rule.kind === "weekly" ? schedule.rule.localTime : "08:00");
@@ -81,8 +82,8 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
       const task: ScheduleTask = taskKind === "agent_prompt"
         ? { kind: "agent_prompt", instruction }
         : taskKind === "workspace_digest"
-          ? { kind: "workspace_digest", maxItems }
-          : { kind: "unread_digest", maxItems };
+          ? { kind: "workspace_digest", maxItems, ...(Number(windowHours) > 0 ? { windowHours: Number(windowHours) } : {}) }
+          : { kind: "unread_digest", maxItems, ...(Number(windowHours) > 0 ? { windowHours: Number(windowHours) } : {}) };
       const rule = buildRule();
       const agent = versions.find((item) => item.version.id === versionId);
       if (!agent) throw new Error("Choose an agent");
@@ -133,7 +134,10 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
           {scope === "workspace" ? <option value="workspace_digest">Workspace attention</option> : null}
         </select></label>
         {taskKind === "agent_prompt" ? <label className="block space-y-2 text-sm">Instructions<Textarea required rows={4} maxLength={8000} value={instruction} onChange={(event) => setInstruction(event.target.value)} /></label> : null}
-        {taskKind !== "agent_prompt" ? <label className="block space-y-2 text-sm">Maximum conversations<Input type="number" min={1} max={50} value={maxItems} onChange={(event) => setMaxItems(Number(event.target.value))} /></label> : null}
+        {taskKind !== "agent_prompt" ? <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block space-y-2 text-sm">Maximum conversations<Input type="number" min={1} max={50} value={maxItems} onChange={(event) => setMaxItems(Number(event.target.value))} /></label>
+          <label className="block space-y-2 text-sm">Lookback hours<Input type="number" min={1} max={168} placeholder="No limit" value={windowHours} onChange={(event) => setWindowHours(event.target.value)} /></label>
+        </div> : null}
         <label className="block space-y-2 text-sm">Repeat<select className="w-full rounded-md border border-border bg-background p-2" value={ruleKind} onChange={(event) => setRuleKind(event.target.value as ScheduleRule["kind"])}>
           <option value="daily">Every day</option>
           <option value="weekly">Every week</option>
