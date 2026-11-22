@@ -197,7 +197,8 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
   it("blocks a removed owner and a deleted agent version", async () => {
     const removed = await fixture();
     await pool.query("UPDATE agents_platform.memberships SET revoked_at=now() WHERE organization_id=$1 AND account_id=$2", [removed.org.id, removed.account.id]);
-    expect(await runtime.occur(removed.schedule.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_AUTHORITY_DENIED" });
+    expect(await runtime.occur(removed.schedule.id, 1, new Date())).toBeNull();
+    expect((await pool.query("SELECT state,auto_paused_reason FROM agents_platform.schedules WHERE id=$1", [removed.schedule.id])).rows[0]).toEqual({ state: "paused", auto_paused_reason: "member_removed" });
     const deleted = await fixture();
     await pool.query("UPDATE agents_platform.agents SET deleted_at=now() WHERE id=$1", [deleted.agent.id]);
     expect(await runtime.occur(deleted.schedule.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_VERSION_DENIED" });

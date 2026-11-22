@@ -12,6 +12,17 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
 
   app.get(base, async (request) => ({ schedules: await service.list(await scope(request)) }));
 
+  app.get(`${base}/health`, async (request) => {
+    const current = await scope(request);
+    const [schedules, occurrences, notifications] = await Promise.all([
+      service.pool.query("SELECT active,paused,revoked,expired,auto_paused FROM agents_platform.schedule_health WHERE organization_id=$1", [current.organizationId]),
+      service.pool.query("SELECT status,count FROM agents_platform.schedule_occurrence_health WHERE organization_id=$1 ORDER BY status", [current.organizationId]),
+      service.pool.query("SELECT channel,state,count FROM agents_platform.notification_channel_health WHERE organization_id=$1 ORDER BY channel,state", [current.organizationId]),
+    ]);
+    return { schedules: schedules.rows[0] ?? { active: 0, paused: 0, revoked: 0, expired: 0, auto_paused: 0 },
+      occurrences: occurrences.rows, notifications: notifications.rows };
+  });
+
   app.post(base, async (request, reply) => {
     const body = scheduleInputSchema.extend({ operationId: z.uuid() }).parse(request.body);
     const { operationId, ...input } = body;
