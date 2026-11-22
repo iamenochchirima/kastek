@@ -74,6 +74,14 @@ Runs are bound to the application principal and the starting credential. The app
 only its own runs for currently assigned agents. Removing an agent stops access to existing
 runs for that agent.
 
+## Schedules
+
+Schedules are workspace-member operations. Application credentials cannot create or manage them in
+this release, and `schedule.*` is not part of the application run contract. The cookie-authenticated
+workspace API exposes `/api/organizations/:organizationId/schedules`, its `run-now`, `skip-next`,
+`preview` and `occurrences` routes, plus `/notifications` and the customer-conversation `read`
+routes. See the [Schedules operations runbook](operations/schedules.md).
+
 ## Entitlement
 
 API access is bounded by workspace membership, the credential's scopes and the application's
