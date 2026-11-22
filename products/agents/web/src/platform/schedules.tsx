@@ -176,10 +176,15 @@ export function SchedulesPage() {
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>{selected?.name} runs</DialogTitle><DialogDescription>Times are shown in your local timezone.</DialogDescription></DialogHeader>
         <ErrorMessage value={error} />
-        {!occurrences && !error ? <Loading /> : occurrences?.length ? <ul className="management-list">{occurrences.map((occurrence) => <li key={occurrence.id} className="flex flex-wrap items-start justify-between gap-3 py-4 text-sm">
-          <div className="space-y-1"><p>{new Date(occurrence.scheduledAt).toLocaleString()}</p><p className="text-xs text-muted-foreground">{occurrence.status.replaceAll("_", " ")}{occurrence.errorCode ? ` · ${occurrence.errorCode.replaceAll("_", " ").toLowerCase()}` : ""}</p></div>
-          {occurrence.taskId ? <Link className="underline underline-offset-4" to={`/app/tasks/${encodeURIComponent(occurrence.taskId)}`} onClick={() => setSelected(null)}>Open task</Link> : null}
-        </li>)}</ul> : occurrences ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
+        {!occurrences && !error ? <Loading /> : occurrences?.length ? <ul className="management-list">{occurrences.map((occurrence) => {
+          const elapsed = occurrence.startedAt && occurrence.completedAt ? Math.max(0, new Date(occurrence.completedAt).getTime() - new Date(occurrence.startedAt).getTime()) : null;
+          const result = occurrence.result as { totalUnread?: number; truncated?: boolean; noChange?: boolean } | null;
+          const outcome = result?.noChange ? "No changes" : typeof result?.totalUnread === "number" ? `${result.totalUnread} conversation${result.totalUnread === 1 ? "" : "s"}${result.truncated ? ", truncated" : ""}` : "";
+          return <li key={occurrence.id} className="flex flex-wrap items-start justify-between gap-3 py-4 text-sm">
+            <div className="min-w-0 space-y-1"><p>{new Date(occurrence.scheduledAt).toLocaleString()}</p><p className="break-words text-xs text-muted-foreground">{occurrence.status.replaceAll("_", " ")}{elapsed === null ? "" : ` · ${elapsed < 60_000 ? `${Math.round(elapsed / 1000)}s` : `${Math.round(elapsed / 60_000)}m`}`}{outcome ? ` · ${outcome}` : ""}</p>{occurrence.errorCode ? <p className="break-words text-xs text-muted-foreground">Reason: {occurrence.errorCode.replaceAll("_", " ").toLowerCase()}</p> : null}</div>
+            {occurrence.taskId ? <Link className="underline underline-offset-4" to={`/app/tasks/${encodeURIComponent(occurrence.taskId)}`} onClick={() => setSelected(null)}>Open task</Link> : null}
+          </li>;
+        })}</ul> : occurrences ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
       </DialogContent>
     </Dialog>
     <Dialog open={Boolean(dryRun)} onOpenChange={(value) => { if (!value) setDryRun(null); }}>

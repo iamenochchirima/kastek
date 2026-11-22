@@ -67,6 +67,10 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const preview = await service.preview(f.scope, schedule.id);
     expect(preview.nextRuns).toHaveLength(3);
     expect(preview.nextRuns.every((value) => Date.parse(value) > Date.now())).toBe(true);
+    const draft = await service.previewRule(f.scope, { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "09:30" });
+    expect(draft.nextRuns).toHaveLength(3);
+    expect(new Intl.DateTimeFormat("en-ZA", { timeZone: "Africa/Johannesburg", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(draft.nextRuns[0]!)))
+      .toBe("09:30");
   });
 
   it("replays the same create and rejects a conflicting replay", async () => {

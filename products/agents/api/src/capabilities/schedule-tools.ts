@@ -37,7 +37,7 @@ export async function executeScheduleTool(pool: Pool, execution: Execution, oper
   }
   if (name === "schedule.create") {
     const body = createInput.parse(input);
-    return { schedule: await service.create(scope, operationId, { ...body, agentId: execution.agentId, versionId: execution.task.version_id }) };
+    return { schedule: await service.create(scope, operationId, { ...body, agentId: execution.agentId, versionId: execution.task.version_id }, { agentId: execution.agentId, taskId: execution.task.id }) };
   }
   if (name === "schedule.update") {
     const body = updateInput.parse(input);
