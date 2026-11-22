@@ -1,17 +1,35 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ChannelAdapterError, type MessagingChannelKind } from "../../contracts/channel-adapters";
+import { ChannelAdapterError, channelCommentEventSchema, channelWebhookEventSchema, type MessagingChannelKind } from "../../contracts/channel-adapters";
 import { PlatformError } from "../../contracts/contracts";
 import { messagingChannelAdapter } from "../../adapters/channels/providers";
 import type { ChannelStore } from "./channel-store";
 import type { ChannelDelivery } from "./channel-delivery";
 import { metaSetupProfileDigest, type MetaSetupProfile } from "./meta-setup";
-import { growthAgentChannelRequestSchema } from "@kasitek-labs/contracts";
+import { growthAgentChannelRequestSchema, type GrowthAgentChannelEvent } from "@kasitek-labs/contracts";
 import { GrowthServiceAuth, type GrowthServiceTrust } from "../../adapters/products/growth-service-auth";
+import type { ChannelComments } from "./channel-comments";
 
-export async function registerChannelWebhooks(app: FastifyInstance,options:{channels:ChannelStore;delivery:ChannelDelivery;profiles:readonly MetaSetupProfile[];growthTrust?:GrowthServiceTrust}) {
+function growthCommentEvent(provider: "facebook" | "instagram", event: GrowthAgentChannelEvent) {
+  const providerCommentId = event.providerCommentId ?? event.providerMessageId;
+  const providerPostId = event.providerPostId;
+  if (!providerCommentId || !providerPostId) throw new PlatformError("GROWTH_CHANNEL_EVENT_INVALID", 400, "Invalid comment event");
+  return channelCommentEventSchema.parse({ provider, assetId: event.assetId, eventId: event.eventId,
+    providerCommentId, providerPostId, ...(event.parentProviderCommentId ? { parentProviderCommentId: event.parentProviderCommentId } : {}),
+    authorProviderId: event.authorProviderId ?? event.senderId, ...(event.authorName ? { authorName: event.authorName } : {}),
+    body: event.text ?? "", ...(event.permalink ? { permalink: event.permalink } : {}), occurredAt: event.occurredAt,
+    change: event.change ?? "created" });
+}
+
+function messagingEvent(event: GrowthAgentChannelEvent) {
+  const { providerCommentId: _providerCommentId, providerPostId: _providerPostId, parentProviderCommentId: _parentComment,
+    authorProviderId: _authorId, authorName: _authorName, permalink: _permalink, change: _change, ...rest } = event;
+  return channelWebhookEventSchema.parse(rest);
+}
+
+export async function registerChannelWebhooks(app: FastifyInstance,options:{channels:ChannelStore;delivery:ChannelDelivery;comments?:ChannelComments;profiles:readonly MetaSetupProfile[];growthTrust?:GrowthServiceTrust}) {
   const growthAuth=options.growthTrust?new GrowthServiceAuth(options.growthTrust):undefined;
-  app.post("/internal/agents/channel-events",{bodyLimit:32768},async request=>{
+  app.post("/internal/agents/channel-events",{bodyLimit:65536},async request=>{
     if(!growthAuth)throw new PlatformError("GROWTH_CHANNEL_UNAVAILABLE",503,"Growth channel delivery is unavailable");
     const parsed=growthAgentChannelRequestSchema.safeParse(request.body);
     if(!parsed.success||parsed.data.operation!=="webhook.deliver")throw new PlatformError("GROWTH_CHANNEL_EVENT_INVALID",400,"Invalid channel event");
@@ -23,7 +41,16 @@ export async function registerChannelWebhooks(app: FastifyInstance,options:{chan
       connectionId:command.agentsConnectionId,grantId:command.grantId,provider:command.provider,
       providerAssetId:command.providerAssetId,actor:command.actor});
     try {
-      const admitted = await options.delivery.persist(command.provider,[command.event]);
+      let admitted = 0;
+      if (command.event.kind === "comment") {
+        if (!options.comments) throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE",503,"Comment ingestion is unavailable");
+        const provider = command.provider;
+        if (provider !== "facebook" && provider !== "instagram") throw new PlatformError("GROWTH_CHANNEL_EVENT_INVALID",400,"Invalid comment provider");
+        admitted = await options.comments.ingestGranted({ workspaceId: command.workspaceId, agentId: command.agentId,
+          connectionId: command.agentsConnectionId, provider, events: [growthCommentEvent(provider, command.event)] });
+      } else {
+        admitted = await options.delivery.persist(command.provider,[messagingEvent(command.event)]);
+      }
       request.log.info({ event: "agents.growth_channel.inbox.admission", provider: command.provider,
         outcome: "accepted", admitted_events: admitted, correlation_id: command.requestId });
     } catch (error) {
@@ -59,7 +86,13 @@ export async function registerChannelWebhooks(app: FastifyInstance,options:{chan
       let payload:unknown;try{payload=JSON.parse(raw.toString("utf8"));}catch{throw new PlatformError("CHANNEL_WEBHOOK_INVALID",400,"Invalid webhook content");}
       try {
         const events=adapter.normalize(payload,telegram?{assetId:telegram.assetId}:undefined);
-        await options.delivery.persist(kind,events,profile?.mode,profile?metaSetupProfileDigest(profile):undefined);
+        const comments=adapter.normalizeComments?.(payload) ?? [];
+        if(events.length)await options.delivery.persist(kind,events,profile?.mode,profile?metaSetupProfileDigest(profile):undefined);
+        if(comments.length) {
+          if(!options.comments)throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE",503,"Comment ingestion is unavailable");
+          if(kind!=="facebook"&&kind!=="instagram")throw new PlatformError("CHANNEL_WEBHOOK_INVALID",400,"Invalid comment provider");
+          await options.comments.ingest(kind,comments,profile?.mode,profile?metaSetupProfileDigest(profile):undefined);
+        }
         return reply.code(200).send({received:true});
       } catch(error) {
         if(error instanceof ChannelAdapterError)throw new PlatformError("CHANNEL_WEBHOOK_INVALID",400,"Unsupported webhook content");

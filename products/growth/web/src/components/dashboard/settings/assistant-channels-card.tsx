@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 
 type Channel = {
-  provider: "whatsapp" | "telegram";
+  provider: "whatsapp" | "telegram" | "facebook" | "instagram";
   connectionId: string;
   name: string;
   identity: string | null;
@@ -19,11 +19,14 @@ type Channel = {
   expectedRevision: number | null;
   linked: boolean;
   available: boolean;
+  comments?: boolean;
 };
 
 const providerLabel: Record<Channel["provider"], string> = {
   whatsapp: "WhatsApp",
   telegram: "Telegram",
+  facebook: "Facebook Page",
+  instagram: "Instagram",
 };
 
 export default function AssistantChannelsCard() {
@@ -146,6 +149,11 @@ export default function AssistantChannelsCard() {
                       ? "Not linked"
                       : channel.state.replaceAll("_", " ")}
                 </p>
+                {channel.provider === "facebook" || channel.provider === "instagram" ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {channel.comments ? "Messages and comments" : "Messages only · grant comment access in Connections"}
+                  </p>
+                ) : null}
               </div>
               {canManage ? (
                 <Button

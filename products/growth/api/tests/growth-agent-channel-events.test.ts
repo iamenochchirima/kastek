@@ -105,3 +105,38 @@ test("WhatsApp messages are normalized and enqueued for the selected Agent grant
   assert.equal(db.payloads[0]?.providerMessageId, "wamid-1");
   assert.equal(db.payloads[0]?.externalConversationId, "27123456789");
 });
+
+test("Facebook Page comments route to the owning Agent without duplicated Growth delivery", async () => {
+  const db = outboxPool(grant);
+  const payload = { object: "page", entry: [{ id: "page-1", changes: [
+    { field: "feed", value: { item: "comment", verb: "add", comment_id: "comment-1", post_id: "post-1",
+      from: { id: "customer-1", name: "Nomsa" }, message: "Do you deliver?", created_time: 1_798_000_000 } },
+    { field: "feed", value: { item: "reaction", verb: "add", post_id: "post-1", from: { id: "customer-1" } } },
+  ] }] };
+
+  const result = await routeGrowthManagedMetaPayload({ pool: db.pool, config: {} as never }, payload) as typeof payload;
+
+  assert.equal(db.records.size, 1);
+  assert.equal(db.payloads[0]?.kind, "comment");
+  assert.equal(db.payloads[0]?.providerCommentId, "comment-1");
+  assert.equal(db.payloads[0]?.providerPostId, "post-1");
+  assert.equal(db.payloads[0]?.authorName, "Nomsa");
+  assert.equal(db.payloads[0]?.change, "created");
+  assert.deepEqual(result.entry[0]?.changes?.map(change => change.value.item), ["reaction"]);
+});
+
+test("Instagram comments route to the owning Agent in the same outbox", async () => {
+  const db = outboxPool({ ...grant, provider: "instagram", providerAssetId: "instagram-1" });
+  const payload = { object: "instagram", entry: [{ id: "instagram-1", changes: [
+    { field: "comments", value: { id: "comment-2", text: "Price?", from: { id: "customer-2", username: "nomsa" }, media: { id: "media-1" } } },
+    { field: "comments", value: { id: "comment-3", text: "Our reply", from: { id: "instagram-1" }, media: { id: "media-1" } } },
+  ] }] };
+
+  const result = await routeGrowthManagedMetaPayload({ pool: db.pool, config: {} as never }, payload) as typeof payload;
+
+  assert.equal(db.records.size, 1);
+  assert.equal(db.payloads[0]?.kind, "comment");
+  assert.equal(db.payloads[0]?.providerCommentId, "comment-2");
+  assert.equal(db.payloads[0]?.providerPostId, "media-1");
+  assert.deepEqual(result.entry[0]?.changes, []);
+});

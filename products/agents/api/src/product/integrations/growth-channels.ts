@@ -407,7 +407,7 @@ export function registerGrowthChannelAdminRoutes(
               scope.organizationId,
             );
             const pending = await options.store.beginGrowthManaged(scope, {
-              kind: "whatsapp",
+              kind: input.provider,
               name: input.name,
               providerMode: input.providerMode,
               assetId: input.providerAssetId,

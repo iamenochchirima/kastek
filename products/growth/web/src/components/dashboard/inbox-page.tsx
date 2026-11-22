@@ -2716,6 +2716,9 @@ export default function InboxPageClient({
             </PageHeaderContent>
             <PageHeaderActions>
             <Button variant="ghost" size="icon" aria-label="Open Growth assistant" onClick={() => void assistant.openGeneral()}><Sparkles className="h-4 w-4" /></Button>
+            <Button variant="outline" size="sm" className="h-9 gap-2" asChild>
+              <Link to="/agents/assistant?tab=settings#channels"><Sparkles className="h-4 w-4" />Connect agent</Link>
+            </Button>
             <Button variant="outline" size="sm" className="h-9 gap-2" onClick={() => setShowChannelPanel(true)}>
               <Filter className="h-4 w-4" />
               Manage channels

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ChannelAdapterError, channelWebhookEventSchema, type ChannelAttachment, type ChannelWebhookEvent } from "../../../contracts/channel-adapters";
+import { ChannelAdapterError, channelWebhookEventSchema, type ChannelAttachment, type ChannelCommentEvent, type ChannelWebhookEvent } from "../../../contracts/channel-adapters";
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): Fields => value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
@@ -103,6 +103,60 @@ export function normalizeMetaWebhook(kind: "facebook" | "instagram", raw: unknow
       if (attachments.unsupported.length || Object.keys(story).length) append({ ...base, kind: "interaction", providerMessageId: mid ?? null,
         eventId: identifier("shared-media", assetId, event), interaction: canonical({ type: "shared_media", attachments: attachments.unsupported,
           ...(url(story.url) ? { story: { url: url(story.url), id: string(story.id) ?? null } } : {}) }) });
+    }
+  }
+  return normalized;
+}
+
+const commentVerbs: Record<string, "created" | "edited" | "deleted"> = { add: "created", edited: "edited", remove: "deleted" };
+function commentTimestamp(value: unknown): string | null {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+  }
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof number === "number" && Number.isSafeInteger(number) && number >= 0 && number <= 8_640_000_000) return new Date(number * 1000).toISOString();
+  return timestamp(value);
+}
+
+/**
+ * Facebook Page `feed` and Instagram `comments` webhooks. Page assets receive the Page ID,
+ * Instagram assets receive the Instagram professional account ID. Own comments are ignored.
+ */
+export function normalizeMetaComments(kind: "facebook" | "instagram", raw: unknown): ChannelCommentEvent[] {
+  const payload = object(raw), expectedObject = kind === "facebook" ? "page" : "instagram";
+  if (payload.object !== expectedObject) return [];
+  if (!Array.isArray(payload.entry)) throw new ChannelAdapterError("CHANNEL_WEBHOOK_PAYLOAD_INVALID", "rejected", 400);
+  const normalized: ChannelCommentEvent[] = [];
+  for (const rawEntry of payload.entry) {
+    const entry = object(rawEntry), assetId = string(entry.id); if (!assetId) continue;
+    for (const rawChange of array(entry.changes)) {
+      const change = object(rawChange), field = string(change.field), value = object(change.value);
+      if (kind === "facebook" && field !== "feed") continue;
+      if (kind === "instagram" && field !== "comments") continue;
+      if (kind === "facebook" && string(value.item) !== "comment") continue;
+      const providerCommentId = string(value.comment_id) ?? string(value.id);
+      const providerPostId = kind === "facebook" ? string(value.post_id) : string(object(value.media).id);
+      const from = object(value.from);
+      const authorProviderId = string(from.id);
+      if (!providerCommentId || !providerPostId || !authorProviderId) continue;
+      if (authorProviderId === assetId) continue;
+      const verb = string(value.verb);
+      const commentChange = kind === "facebook" ? commentVerbs[verb ?? ""] ?? (verb === "hide" || verb === "unhide" ? undefined : "created") : "created";
+      // Hidden/unhidden events change moderation state, not comment content. They are not edits.
+      if (!commentChange) continue;
+      const body = string(value.message) ?? string(value.text) ?? "";
+      if (commentChange === "created" && !body) continue;
+      const created = commentTimestamp(value.created_time);
+      normalized.push({
+        provider: kind, assetId,
+        eventId: identifier(`comment:${commentChange}`, assetId, { providerCommentId, providerPostId, verb: verb ?? null, occurredAt: created }),
+        providerCommentId, providerPostId,
+        ...(string(value.parent_id) ? { parentProviderCommentId: string(value.parent_id) } : {}),
+        authorProviderId, ...(string(from.name) ?? string(from.username) ? { authorName: string(from.name) ?? string(from.username) } : {}),
+        body, ...(url(value.permalink_url) ? { permalink: url(value.permalink_url) } : {}),
+        occurredAt: created, change: commentChange,
+      });
     }
   }
   return normalized;

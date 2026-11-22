@@ -8,7 +8,7 @@ import { ErrorMessage, Loading } from "./shell";
 const stateLabels: Record<string, string> = { automation_active: "Active", handoff_pending: "Needs a person", human_owned: "With support", resolved: "Resolved" };
 const timeLabel = (date: string) => new Date(date).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function AgentConversations({ organizationId, agentId, onNewChat }: { organizationId: string; agentId: string; onNewChat: () => void }) {
+export function AgentConversations({ organizationId, agentId, onNewChat, embedded = false }: { organizationId: string; agentId: string; onNewChat: () => void; embedded?: boolean }) {
   const path = `${organizationPath(organizationId)}/conversations?agentId=${encodeURIComponent(agentId)}`;
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null), [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -28,7 +28,7 @@ export function AgentConversations({ organizationId, agentId, onNewChat }: { org
     } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   return <section className="agent-section agent-conversations-page">
-    <header className="agent-section-heading"><div><h1>Conversations</h1><p>Customer chats handled by this agent.</p></div><Button size="sm" onClick={onNewChat}><Plus size={15} />New chat</Button></header>
+    {embedded ? null : <header className="agent-section-heading"><div><h1>Conversations</h1><p>Customer chats handled by this agent.</p></div><Button size="sm" onClick={onNewChat}><Plus size={15} />New chat</Button></header>}
     <ErrorMessage value={error} />
     {!conversations && !error ? <Loading /> : null}
     {conversations?.length ? <div className="agent-conversation-list">{conversations.map(conversation => <Link key={conversation.id} className="agent-conversation-row" to={`/app/agents/${agentId}/conversations/${conversation.id}`}>
