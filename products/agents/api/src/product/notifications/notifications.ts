@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
+import { notificationEvent } from "./observability";
 import { transaction } from "../../infrastructure/database";
 
 export type NotificationChannel = "in_app" | "email" | "whatsapp" | "telegram";
@@ -55,8 +56,9 @@ function dto(row: Record<string, any>) {
 export class NotificationService {
   constructor(readonly pool: Pool) {}
 
-  private async membership(db: Pool | PoolClient, scope: NotificationScope) {
-    const row = await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL FOR SHARE", [scope.organizationId, scope.accountId]);
+  private async membership(db: Pool | PoolClient, scope: NotificationScope, ownerOnly = false) {
+    const row = await db.query(`SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2
+      AND revoked_at IS NULL AND ($3::boolean=false OR role='owner') FOR SHARE`, [scope.organizationId, scope.accountId, ownerOnly]);
     if (!row.rowCount) throw denied();
   }
 
@@ -71,6 +73,8 @@ export class NotificationService {
         input.sourceId, input.title, input.body, input.data, JSON.stringify(baseChannels),
         new Date(Date.now() + input.acknowledgementWindowHours * 3_600_000), input.idempotencyKey])).rows[0];
     let row = inserted;
+    if (inserted) notificationEvent("notification.created", { notificationId: inserted.id, organizationId: input.organizationId,
+      audienceKind: input.audienceKind, kind: input.kind, channels: baseChannels });
     if (!inserted) {
       row = (await db.query("SELECT * FROM agents_platform.notifications WHERE idempotency_key=$1", [input.idempotencyKey])).rows[0];
     } else {
@@ -91,9 +95,7 @@ export class NotificationService {
       if (extra.length) {
         const admins = (await db.query("SELECT account_id FROM agents_platform.memberships WHERE organization_id=$1 AND role='owner' AND revoked_at IS NULL", [input.organizationId])).rows;
         for (const admin of admins) {
-          const preference = (await db.query("SELECT channels FROM agents_platform.member_notification_preferences WHERE organization_id=$1 AND account_id=$2", [input.organizationId, admin.account_id])).rows[0];
-          const allowed = new Set<string>(preference?.channels ?? ["in_app", "email"]);
-          const channels = extra.filter((channel) => allowed.has(channel));
+          const channels = await this.resolveChannels(db, input.organizationId, admin.account_id, extra);
           if (!channels.length) continue;
           await this.createInTransaction(db, { ...input, audienceKind: "member", recipientAccountId: admin.account_id,
             channels, idempotencyKey: `${input.idempotencyKey}:admin:${admin.account_id}` });
@@ -133,6 +135,31 @@ export class NotificationService {
     return this.getPreferences(scope);
   }
 
+  async getWorkspaceDefaults(scope: NotificationScope) {
+    await this.membership(this.pool, scope, true);
+    const row = (await this.pool.query("SELECT channels,fallback_order FROM agents_platform.workspace_notification_defaults WHERE organization_id=$1", [scope.organizationId])).rows[0];
+    return row ? { channels: row.channels, fallbackOrder: row.fallback_order } : { channels: ["in_app", "email"], fallbackOrder: ["in_app", "email"] };
+  }
+
+  async putWorkspaceDefaults(scope: NotificationScope, input: unknown) {
+    await this.membership(this.pool, scope, true);
+    const parsed = notificationPreferencesSchema.parse(input);
+    const channels = [...new Set(parsed.channels)];
+    if (channels.length !== parsed.channels.length) throw new PlatformError("NOTIFICATION_PREFERENCE_INVALID", 400, "Choose each channel once");
+    await this.pool.query(`INSERT INTO agents_platform.workspace_notification_defaults(organization_id,channels,fallback_order,updated_at)
+      VALUES($1,$2,$3,now()) ON CONFLICT(organization_id) DO UPDATE SET channels=EXCLUDED.channels,fallback_order=EXCLUDED.fallback_order,updated_at=now()`,
+      [scope.organizationId, JSON.stringify(channels), JSON.stringify(parsed.fallbackOrder ?? channels)]);
+    return this.getWorkspaceDefaults(scope);
+  }
+
+  /** Most specific configured preference decides which external channels are allowed. */
+  async resolveChannels(db: Pool | PoolClient, organizationId: string, accountId: string, requested: NotificationChannel[]) {
+    const preference = (await db.query("SELECT channels FROM agents_platform.member_notification_preferences WHERE organization_id=$1 AND account_id=$2", [organizationId, accountId])).rows[0];
+    const workspace = preference ? null : (await db.query("SELECT channels FROM agents_platform.workspace_notification_defaults WHERE organization_id=$1", [organizationId])).rows[0];
+    const allowed = new Set<string>(preference?.channels ?? workspace?.channels ?? ["in_app", "email"]);
+    return requested.filter((channel) => channel === "in_app" || allowed.has(channel));
+  }
+
   async list(scope: NotificationScope) {
     await this.membership(this.pool, scope);
     const rows = (await this.pool.query(`SELECT n.*, EXISTS(SELECT 1 FROM agents_platform.workspace_notification_acknowledgements a
@@ -155,13 +182,16 @@ export class NotificationService {
           VALUES($1,$2,now()) ON CONFLICT(notification_id,account_id) DO NOTHING`, [id, scope.accountId]);
       }
       await db.query("UPDATE agents_platform.notifications SET state='acknowledged',acknowledged_at=now(),updated_at=now() WHERE id=$1", [id]);
+      notificationEvent("notification.acknowledged", { notificationId: id, organizationId: scope.organizationId, audienceKind: row.audience_kind, accountId: scope.accountId });
       return dto((await db.query("SELECT * FROM agents_platform.notifications WHERE id=$1", [id])).rows[0]);
     });
   }
 
   async expireDue(limit = 100) {
-    return (await this.pool.query(`UPDATE agents_platform.notifications SET state='expired',updated_at=now()
+    const rows = (await this.pool.query(`UPDATE agents_platform.notifications SET state='expired',updated_at=now()
       WHERE id IN (SELECT id FROM agents_platform.notifications WHERE state IN ('pending','delivered') AND expires_at<=now()
-        ORDER BY expires_at LIMIT $1) RETURNING id`, [limit])).rowCount;
+        ORDER BY expires_at LIMIT $1) RETURNING id,organization_id,kind`, [limit])).rows;
+    for (const row of rows) notificationEvent("notification.expired", { notificationId: row.id, organizationId: row.organization_id, kind: row.kind });
+    return rows.length;
   }
 }

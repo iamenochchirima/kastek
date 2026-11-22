@@ -60,6 +60,7 @@ export async function executeScheduleTool(pool: Pool, execution: Execution, oper
   if (name === "schedule.preview") return service.preview(scope, id);
   if (name === "schedule.run_now") {
     const current = await service.get(scope, id);
+    await service.rateLimit(scope);
     if (current.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can run now");
     const runtime = new ScheduleRuntime(pool, new ReadState(pool), new NotificationService(pool));
     return { occurrence: await runtime.occur(current.id, current.revision, new Date()) };

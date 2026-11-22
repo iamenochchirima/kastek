@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import type { MemberChannels } from "../assistant/member-channels";
+import { notificationEvent } from "./observability";
 
 export interface EmailSender {
   send(input: { to: string; subject: string; text: string; idempotencyKey: string }, beforeAttempt?: () => Promise<void>): Promise<
@@ -14,19 +15,53 @@ export class NotificationDelivery {
   constructor(readonly pool: Pool, readonly email?: EmailSender, readonly members?: Pick<MemberChannels, "notify">) {}
 
   private async attempt(id: string, state: "sent" | "delivered" | "failed" | "uncertain", errorCode?: string | null, providerId?: string | null) {
-    await this.pool.query(`UPDATE agents_platform.notification_attempts SET state=$2,error_code=$3,
-      provider_message_id=coalesce($4,provider_message_id),
-      settled_at=CASE WHEN $2 IN ('delivered','failed','uncertain') THEN now() ELSE settled_at END WHERE id=$1`,
-      [id, state, errorCode ?? null, providerId ?? null]);
+    const row = (await this.pool.query(`UPDATE agents_platform.notification_attempts a SET state=$2,error_code=$3,
+      provider_message_id=coalesce($4,a.provider_message_id),
+      settled_at=CASE WHEN $2 IN ('delivered','failed','uncertain') THEN now() ELSE a.settled_at END
+      FROM agents_platform.notifications n WHERE a.id=$1 AND n.id=a.notification_id
+      RETURNING a.notification_id,a.channel,n.organization_id`,
+      [id, state, errorCode ?? null, providerId ?? null])).rows[0];
+    if (row) notificationEvent(state === "sent" ? "notification.attempted" : `notification.${state}`, {
+      notificationId: row.notification_id, organizationId: row.organization_id, channel: row.channel, state, errorCode: errorCode ?? null,
+    });
   }
 
   private async settle(notificationId: string) {
     await this.pool.query(`UPDATE agents_platform.notifications SET state=CASE
-      WHEN EXISTS(SELECT 1 FROM agents_platform.notification_attempts WHERE notification_id=$1 AND state IN ('delivered','sent')) THEN 'delivered'
+      WHEN EXISTS(SELECT 1 FROM agents_platform.notification_attempts WHERE notification_id=$1 AND state='delivered') THEN 'delivered'
       WHEN EXISTS(SELECT 1 FROM agents_platform.notification_attempts WHERE notification_id=$1 AND state='uncertain') THEN 'uncertain'
       WHEN NOT EXISTS(SELECT 1 FROM agents_platform.notification_attempts WHERE notification_id=$1 AND state IN ('pending','sent')) THEN 'failed'
       ELSE state END, updated_at=now()
       WHERE id=$1 AND state IN ('pending','delivered')`, [notificationId]);
+  }
+
+  private absoluteLink(link: string) {
+    return link.startsWith("http") ? link : `${process.env.AGENTS_PUBLIC_URL ?? ""}${link}`;
+  }
+
+  async reconcilePrivateChannels(limit = 100): Promise<number> {
+    const rows = (await this.pool.query(`SELECT a.id,a.notification_id,a.channel,n.organization_id,
+        count(o.id)::int AS segments,
+        count(*) FILTER (WHERE o.state IN ('delivered','read'))::int AS delivered,
+        count(*) FILTER (WHERE o.state IN ('failed','suppressed'))::int AS failed,
+        count(*) FILTER (WHERE o.state='unknown')::int AS uncertain,
+        count(*) FILTER (WHERE o.state IN ('pending','sending'))::int AS pending
+      FROM agents_platform.notification_attempts a
+      JOIN agents_platform.notifications n ON n.id=a.notification_id
+      LEFT JOIN agents_platform.channel_outbound o ON o.organization_id=n.organization_id
+        AND o.member_notice_key='notification:'||a.notification_id::text||':'||a.channel
+      WHERE a.channel IN ('whatsapp','telegram') AND a.state='sent'
+      GROUP BY a.id,a.notification_id,a.channel,n.organization_id
+      LIMIT $1`, [limit])).rows;
+    for (const row of rows) {
+      if (Number(row.pending) > 0) continue;
+      if (Number(row.uncertain) > 0) await this.attempt(row.id, "uncertain", "CHANNEL_OUTCOME_UNCERTAIN");
+      else if (Number(row.segments) === 0) await this.attempt(row.id, "failed", "CHANNEL_DELIVERY_MISSING");
+      else if (Number(row.failed) > 0) await this.attempt(row.id, "failed", Number(row.delivered) > 0 ? "CHANNEL_DELIVERY_PARTIAL" : "CHANNEL_DELIVERY_FAILED");
+      else if (Number(row.delivered) === Number(row.segments)) await this.attempt(row.id, "delivered");
+      await this.settle(row.notification_id);
+    }
+    return rows.length;
   }
 
   private async deliverOne(notification: Record<string, any>, attempt: Record<string, any>): Promise<"delivered" | "failed" | "uncertain"> {
@@ -36,7 +71,8 @@ export class NotificationDelivery {
         if (!this.email) { await this.attempt(attempt.id, "failed", "EMAIL_UNAVAILABLE"); return "failed"; }
         const account = (await this.pool.query("SELECT email FROM agents_platform.accounts WHERE id=$1", [notification.recipient_account_id])).rows[0];
         if (!account?.email) { await this.attempt(attempt.id, "failed", "EMAIL_UNAVAILABLE"); return "failed"; }
-        const result = await this.email.send({ to: account.email, subject: notification.title, text: notification.body,
+        const text = notification.link ? `${notification.body}\n\n${this.absoluteLink(notification.link)}` : notification.body;
+        const result = await this.email.send({ to: account.email, subject: notification.title, text,
           idempotencyKey: key(`${notification.idempotency_key}_${attempt.channel}`) }, async () => this.attempt(attempt.id, "sent"));
         if (result.state === "accepted") { await this.attempt(attempt.id, "delivered", null, result.providerId); return "delivered"; }
         if (result.state === "rejected") { await this.attempt(attempt.id, "failed", "EMAIL_REJECTED"); return "failed"; }
@@ -45,8 +81,9 @@ export class NotificationDelivery {
       }
       if (notification.audience_kind !== "member" || !notification.recipient_account_id) { await this.attempt(attempt.id, "failed", "WORKSPACE_CHANNEL_UNAVAILABLE"); return "failed"; }
       if (!this.members) { await this.attempt(attempt.id, "failed", "CHANNEL_UNAVAILABLE"); return "failed"; }
+      const link = notification.link ? `\n${this.absoluteLink(notification.link)}` : "";
       const result = await this.members.notify({ organizationId: notification.organization_id, accountId: notification.recipient_account_id,
-        channel: attempt.channel, key: `notification:${notification.id}:${attempt.channel}`, body: `${notification.title}\n${notification.body}` });
+        channel: attempt.channel, key: `notification:${notification.id}:${attempt.channel}`, body: `${notification.title}\n${notification.body}${link}` });
       if (result.delivered) { await this.attempt(attempt.id, "sent"); return "delivered"; }
       await this.attempt(attempt.id, "failed", "LINK_UNAVAILABLE");
       return "failed";
@@ -57,7 +94,8 @@ export class NotificationDelivery {
   }
 
   async deliverPending(limit = 20): Promise<number> {
-    const notifications = (await this.pool.query(`SELECT n.* FROM agents_platform.notifications n
+    await this.reconcilePrivateChannels(limit);
+    const notifications = (await this.pool.query(`SELECT n.*,n.data->>'link' AS link FROM agents_platform.notifications n
       WHERE n.state IN ('pending','delivered') AND EXISTS(SELECT 1 FROM agents_platform.notification_attempts a
         WHERE a.notification_id=n.id AND a.state='pending' AND a.channel IN ('email','whatsapp','telegram'))
       ORDER BY n.created_at,n.id LIMIT $1`, [limit])).rows;

@@ -25,6 +25,7 @@ for (const width of [1440, 768, 390]) test(`schedules fit at ${width}px`, async 
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/session") return route.fulfill({ json: session });
+    if (path.endsWith("/schedules/settings")) return route.fulfill({ json: { enabled: true } });
     if (path.endsWith("/schedules")) return route.fulfill({ json: { schedules: [schedule] } });
     if (path.endsWith("/occurrences")) return route.fulfill({ json: { occurrences: [occurrence] } });
     if (path.endsWith("/agents")) return route.fulfill({ json: { agents: [] } });

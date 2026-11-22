@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { api, message, organizationPath, type Agent, type Schedule, type ScheduleOccurrence, type Version } from "./api";
+import { api, hasPermission, message, organizationPath, type Agent, type Schedule, type ScheduleOccurrence, type Version } from "./api";
 import { ErrorMessage, Loading, useWorkspace } from "./shell";
 import { ScheduleForm, currentScheduleAgents, type ScheduleVersion } from "./schedule-form";
 
@@ -26,7 +26,8 @@ function describeTask(schedule: Schedule, report = false) {
 }
 
 export function SchedulesPage() {
-  const { organizationId } = useWorkspace();
+  const { organizationId, session } = useWorkspace();
+  const isOwner = hasPermission(session.organizations.find((organization) => organization.id === organizationId), "workspace.manage");
   const path = `${organizationPath(organizationId)}/schedules`;
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [versions, setVersions] = useState<ScheduleVersion[]>([]);
@@ -38,6 +39,7 @@ export function SchedulesPage() {
   const [preview, setPreview] = useState<{ schedule: Schedule; runs: string[] } | null>(null);
   const [dryRun, setDryRun] = useState<{ schedule: Schedule; supported: boolean; taskKind: string; wouldNotify: boolean; conversations: Array<{ id: string; displayName: string; unreadCount: number; link: string }> } | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
 
   async function refresh() {
     const result = await api<{ schedules: Schedule[] }>(path);
@@ -46,6 +48,7 @@ export function SchedulesPage() {
 
   useEffect(() => {
     let live = true;
+    api<{ enabled: boolean }>(`${path}/settings`).then((value) => { if (live) setEnabled(value.enabled); }).catch(() => { if (live) setEnabled(true); });
     Promise.all([
       api<{ schedules: Schedule[] }>(path),
       api<{ agents: Agent[] }>(`${organizationPath(organizationId)}/agents`).then(async ({ agents }) => {
@@ -60,6 +63,16 @@ export function SchedulesPage() {
     }).catch((e) => { if (live) setError(message(e)); });
     return () => { live = false; };
   }, [organizationId, path]);
+
+  async function toggleEnabled(next: boolean) {
+    setBusy(true); setError("");
+    try {
+      const result = await api<{ enabled: boolean }>(`${path}/settings`, { enabled: next }, "PUT");
+      setEnabled(result.enabled);
+      toast.success(result.enabled ? "Schedules enabled" : "Schedules disabled");
+      await refresh();
+    } catch (e) { setError(message(e)); } finally { setBusy(false); }
+  }
 
   async function control() {
     if (!confirm) return;
@@ -112,8 +125,12 @@ export function SchedulesPage() {
   return <section className="management-page">
     <div className="management-header">
       <h1>Schedules</h1>
-      <Button disabled={!currentScheduleAgents(versions).length} onClick={() => { setError(""); setEditing({ operationId: crypto.randomUUID() }); }}>Create schedule</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        {isOwner && enabled !== null ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => void toggleEnabled(event.target.checked)} />Schedules enabled</label> : null}
+        <Button disabled={!currentScheduleAgents(versions).length || enabled === false} onClick={() => { setError(""); setEditing({ operationId: crypto.randomUUID() }); }}>Create schedule</Button>
+      </div>
     </div>
+    {enabled === false ? <p role="status" className="rounded-md border border-border p-3 text-sm text-muted-foreground">Schedules are disabled for this workspace.</p> : null}
     <div className="flex gap-2" role="tablist" aria-label="Schedule scope">
       {(["member", "workspace"] as const).map((value) => <Button key={value} role="tab" aria-selected={tab === value} variant={tab === value ? "default" : "outline"} size="sm" onClick={() => setTab(value)}>{value === "member" ? "Personal" : "Workspace"}</Button>)}
     </div>

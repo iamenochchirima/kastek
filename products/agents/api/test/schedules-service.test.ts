@@ -6,6 +6,9 @@ import { defaultBusinessConfiguration } from "../src/contracts/contracts";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { PlatformStore } from "../src/product/agents/store";
 import { ScheduleService, scheduleTaskSchema } from "../src/product/schedules/schedules";
+import { ScheduleRuntime } from "../src/product/schedules/schedule-runtime";
+import { ReadState } from "../src/product/inbox/read-state";
+import { NotificationService } from "../src/product/notifications/notifications";
 import { dropClosedTestDatabase } from "./support/database-cleanup";
 
 const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
@@ -140,6 +143,29 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
     await expect(service.create(memberScope, randomUUID(), input(f, { scope: "workspace", name: "Not allowed", task: { kind: "workspace_digest", maxItems: 20 } })))
       .rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
+  });
+
+  it("honors the organization flag and owner-only settings", async () => {
+    const f = await fixture();
+    await service.setSettings(f.scope, { enabled: false });
+    expect(await service.getSettings(f.scope)).toEqual({ enabled: false });
+    await expect(service.create(f.scope, randomUUID(), input(f))).rejects.toMatchObject({ code: "SCHEDULE_DISABLED" });
+    await service.setSettings(f.scope, { enabled: true });
+    const schedule = await service.create(f.scope, randomUUID(), input(f));
+    const runtime = new ScheduleRuntime(pool, new ReadState(pool), new NotificationService(pool));
+    expect((await runtime.occur(schedule.id, 1, new Date())).status).toBe("completed");
+    await service.setSettings(f.scope, { enabled: false });
+    expect(await runtime.occur(schedule.id, 1, new Date(Date.now() + 60_000))).toBeNull();
+    const member = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "member@example.test", displayName: "Member" });
+    await pool.query("INSERT INTO agents_platform.memberships(organization_id,account_id,role) VALUES($1,$2,'member')", [f.org.id, member.id]);
+    await expect(service.setSettings({ accountId: member.id, organizationId: f.org.id }, { enabled: true })).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
+  });
+
+  it("rate-limits schedule changes per member", async () => {
+    const f = await fixture();
+    await service.rateLimit(f.scope, 2);
+    await service.rateLimit(f.scope, 2);
+    await expect(service.rateLimit(f.scope, 2)).rejects.toMatchObject({ code: "SCHEDULE_RATE_LIMIT" });
   });
 
   it("caps active personal schedules", async () => {

@@ -12,6 +12,10 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
 
   app.get(base, async (request) => ({ schedules: await service.list(await scope(request)) }));
 
+  app.get(`${base}/settings`, async (request) => service.getSettings(await scope(request)));
+
+  app.put(`${base}/settings`, async (request) => service.setSettings(await scope(request), request.body));
+
   app.post(`${base}/rule-preview`, async (request) => service.previewRule(await scope(request), z.strictObject({ rule: scheduleRuleSchema }).parse(request.body).rule));
 
   app.get(`${base}/health`, async (request) => {
@@ -59,7 +63,9 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
   });
 
   app.post(`${base}/:scheduleId/run-now`, async (request) => {
-    const current = await service.get(await scope(request), id(request));
+    const actor = await scope(request);
+    const current = await service.get(actor, id(request));
+    await service.rateLimit(actor);
     if (current.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can run now");
     const occurrence = await runtime.occur(current.id, current.revision, new Date());
     scheduleEvent("schedule.run_now", { scheduleId: current.id, organizationId: current.organizationId, status: occurrence?.status ?? "none" });

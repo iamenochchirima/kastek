@@ -35,18 +35,21 @@ const deliveryChannelSchema = z.enum(["in_app", "email", "whatsapp", "telegram"]
 const localTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a valid time");
 
 export const scheduleTaskSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("agent_prompt"), instruction: z.string().trim().min(1).max(8192) }),
+  z.strictObject({ kind: z.literal("agent_prompt"), version: z.literal(1).default(1), instruction: z.string().trim().min(1).max(8192) }),
   z.strictObject({
     kind: z.literal("unread_digest"),
+    version: z.literal(1).default(1),
     channels: z.array(digestChannelSchema).min(1).max(5).optional(),
     maxItems: z.number().int().min(1).max(50).default(20),
     includePreviews: z.boolean().default(false),
-    summarize: z.boolean().default(false),
+    windowHours: z.number().int().min(1).max(168).optional(),
   }),
   z.strictObject({
     kind: z.literal("workspace_digest"),
+    version: z.literal(1).default(1),
     states: z.array(z.enum(["automation_active", "handoff_pending", "human_owned"])).min(1).max(3).optional(),
     maxItems: z.number().int().min(1).max(50).default(20),
+    windowHours: z.number().int().min(1).max(168).optional(),
   }),
 ]);
 
@@ -86,8 +89,6 @@ const scheduleBaseSchema = z.strictObject({
   rule: scheduleRuleSchema,
   delivery: scheduleDeliverySchema.default({ channels: ["in_app"], acknowledgementWindowHours: 72 }),
   maxOccurrencesPerDay: z.number().int().min(1).max(20).optional(),
-  overlapPolicy: z.enum(["skip", "queue"]).default("skip"),
-  catchUpPolicy: z.enum(["coalesce", "skip_stale"]).default("coalesce"),
   reviewerAccountId: z.uuid().optional(),
   expiresAt: z.iso.datetime({ offset: true }),
 });
@@ -139,8 +140,6 @@ function dto(row: Record<string, any>, configuration: StoredSchedule) {
     delivery: configuration.delivery,
     reviewerAccountId: configuration.reviewerAccountId ?? null,
     maxOccurrencesPerDay: configuration.maxOccurrencesPerDay,
-    overlapPolicy: configuration.overlapPolicy,
-    catchUpPolicy: configuration.catchUpPolicy,
     expiresAt: configuration.expiresAt,
     createdAt: timestamp(row.created_at),
     updatedAt: timestamp(row.updated_at),
@@ -154,6 +153,43 @@ export class ScheduleService {
     const row = await db.query(`SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2
       AND revoked_at IS NULL AND ($3::boolean=false OR role='owner') FOR SHARE`, [scope.organizationId, scope.accountId, ownerOnly]);
     if (!row.rowCount) throw deny();
+  }
+
+  private async assertEnabled(db: Pool | PoolClient, organizationId: string) {
+    const row = (await db.query("SELECT schedules_enabled FROM agents_platform.organizations WHERE id=$1", [organizationId])).rows[0];
+    if (!row?.schedules_enabled) throw new PlatformError("SCHEDULE_DISABLED", 403, "Schedules are disabled for this workspace");
+  }
+
+  async rateLimit(scope: ScheduleScope, limit = 60) {
+    return transaction(this.pool, (db) => this.rateLimitInTransaction(db, scope, limit));
+  }
+
+  private async rateLimitInTransaction(db: PoolClient, scope: ScheduleScope, limit = 60) {
+    const row = (await db.query(`INSERT INTO agents_platform.schedule_rate_limits(organization_id,account_id,minute,requests)
+      VALUES($1,$2,date_trunc('minute',now()),1)
+      ON CONFLICT(organization_id,account_id,minute) DO UPDATE SET requests=agents_platform.schedule_rate_limits.requests+1
+      RETURNING requests`, [scope.organizationId, scope.accountId])).rows[0];
+    if (Number(row.requests) === 1) await db.query("DELETE FROM agents_platform.schedule_rate_limits WHERE minute < now()-interval '1 day'");
+    if (Number(row.requests) > limit) throw new PlatformError("SCHEDULE_RATE_LIMIT", 429, "Too many schedule changes. Try again shortly");
+  }
+
+  async getSettings(scope: ScheduleScope) {
+    await this.member(this.pool, scope);
+    const row = (await this.pool.query("SELECT schedules_enabled FROM agents_platform.organizations WHERE id=$1", [scope.organizationId])).rows[0];
+    return { enabled: Boolean(row?.schedules_enabled) };
+  }
+
+  async setSettings(scope: ScheduleScope, input: unknown) {
+    const { enabled } = z.strictObject({ enabled: z.boolean() }).parse(input);
+    return transaction(this.pool, async (db) => {
+      await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
+      await this.member(db, scope, true);
+      await db.query("UPDATE agents_platform.organizations SET schedules_enabled=$2 WHERE id=$1", [scope.organizationId, enabled]);
+      if (enabled) await db.query(`INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision)
+        SELECT id,revision FROM agents_platform.schedules WHERE organization_id=$1 AND state='active'
+        ON CONFLICT(schedule_id,revision) DO UPDATE SET dispatched_at=NULL`, [scope.organizationId]);
+      return { enabled };
+    });
   }
 
   private async owned(db: PoolClient, scope: ScheduleScope, id: string, write = false) {
@@ -309,6 +345,8 @@ export class ScheduleService {
         if (prior?.digest !== digest) throw new PlatformError("IDEMPOTENCY_CONFLICT", 409, "Operation changed");
         return dto(existing, storedScheduleSchema.parse(existing.configuration));
       }
+      await this.assertEnabled(db, scope.organizationId);
+      await this.rateLimitInTransaction(db, scope);
       const configuration = await this.validate(db, scope, input);
       const next = nextOccurrence(configuration.rule as ScheduleRule, Date.now());
       if (next === null) throw invalid("This schedule has no future run");
@@ -332,6 +370,8 @@ export class ScheduleService {
     z.uuid().parse(operationId);
     const result = await transaction(this.pool, async (db) => {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
+      await this.rateLimitInTransaction(db, scope);
+      if (kind === "edit" || kind === "resume") await this.assertEnabled(db, scope.organizationId);
       const row = await this.owned(db, scope, id, true);
       const digest = requestDigest({ kind, expectedRevision, input: input ?? null });
       const prior = (await db.query("SELECT digest,result FROM agents_platform.schedule_mutations WHERE schedule_id=$1 AND operation_id=$2", [id, operationId])).rows[0];
@@ -397,6 +437,8 @@ export class ScheduleService {
     z.uuid().parse(operationId);
     return transaction(this.pool, async (db) => {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
+      await this.assertEnabled(db, scope.organizationId);
+      await this.rateLimitInTransaction(db, scope);
       const row = await this.owned(db, scope, id, true);
       const configuration = storedScheduleSchema.parse(row.configuration);
       const digest = requestDigest({ kind: "skip-next" });

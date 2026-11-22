@@ -43,6 +43,16 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     return { account, org };
   }
 
+  async function whatsappLink(f: Awaited<ReturnType<typeof fixture>>) {
+    const connection = randomUUID();
+    await pool.query(`INSERT INTO agents_platform.channel_connections(id,organization_id,created_by,kind,name,asset_id,mode,state,revision,credential_revision)
+      VALUES($1,$2,$3,'whatsapp','WhatsApp','fixture-asset','cloud_api','active',1,0)`, [connection, f.org.id, f.account.id]);
+    const link = randomUUID();
+    await pool.query(`INSERT INTO agents_platform.member_channel_links(id,organization_id,account_id,connection_id,connection_revision,credential_revision,state,expires_at,sender_id,chat_id,latest_inbound_at)
+      VALUES($1,$2,$3,$4,1,0,'active',now()+interval '1 day','sender','chat',now())`, [link, f.org.id, f.account.id, connection]);
+    return { connection, link };
+  }
+
   function input(f: Awaited<ReturnType<typeof fixture>>, channels: Array<"in_app" | "email" | "whatsapp" | "telegram">) {
     return {
       organizationId: f.org.id,
@@ -90,15 +100,23 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
   });
 
-  it("sends a private-channel notice and settles it as delivered", async () => {
+  it("queues a private-channel notice and waits for the outbound result", async () => {
     const f = await fixture();
-    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: "link-1", channel: "whatsapp" })) };
-    const notification = await notifications.create(input(f, ["whatsapp"]));
+    const { connection, link } = await whatsappLink(f);
+    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: link, channel: "whatsapp" })) };
+    const notification = await notifications.create({ ...input(f, ["whatsapp"]), data: { link: `/app/${f.org.id}/inbox` } });
     const delivery = new NotificationDelivery(pool, undefined, members);
     expect(await delivery.deliverPending()).toBe(1);
     expect(members.notify).toHaveBeenCalledOnce();
+    expect(members.notify.mock.calls[0]![0].body).toContain(`/app/${f.org.id}/inbox`);
     const attempt = (await pool.query("SELECT state FROM agents_platform.notification_attempts WHERE notification_id=$1 AND channel='whatsapp'", [notification.id])).rows[0];
     expect(attempt.state).toBe("sent");
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("pending");
+    await pool.query(`INSERT INTO agents_platform.channel_outbound(id,organization_id,connection_id,member_link_id,member_notice_key,segment,ownership_generation,connection_revision,credential_revision,request,digest,state)
+      VALUES($1,$2,$3,$4,$5,0,1,1,0,'{}',$6,'delivered')`,
+      [randomUUID(), f.org.id, connection, link, `notification:${notification.id}:whatsapp`, "a".repeat(64)]);
+    expect(await delivery.reconcilePrivateChannels()).toBe(1);
+    expect((await pool.query("SELECT state FROM agents_platform.notification_attempts WHERE notification_id=$1 AND channel='whatsapp'", [notification.id])).rows[0].state).toBe("delivered");
     expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
   });
 
