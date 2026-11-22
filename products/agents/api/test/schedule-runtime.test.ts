@@ -45,7 +45,9 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
   async function fixture() {
     const account = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "owner@example.test", displayName: "Owner" });
     const org = await store.createOrganization(account.id, "Runtime");
-    const agent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "Assistant", configuration: defaultBusinessConfiguration() });
+    const configuration = defaultBusinessConfiguration();
+    configuration.capabilities.schedules = { enabled: true, maxActive: 10, taskKinds: ["agent_prompt", "unread_digest", "workspace_digest"] };
+    const agent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "Assistant", configuration });
     const version = await store.createVersion({ accountId: account.id, organizationId: org.id, agentId: agent.id, expectedRevision: 1 });
     const deployment = randomUUID();
     await pool.query(`INSERT INTO agents_platform.website_deployments(id,organization_id,agent_id,version_id,allowed_origins,published_by)

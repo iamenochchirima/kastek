@@ -180,6 +180,8 @@ export class ScheduleService {
     if (!version) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Choose a published agent version");
     const configuration = agentConfigurationSchema.parse(version.configuration);
     if (configuration.executionKind !== "business") throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Schedules require a business agent");
+    if (!configuration.capabilities.schedules?.enabled) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Enable Schedules on this agent version");
+    if (!configuration.capabilities.schedules.taskKinds.includes(parsed.task.kind)) throw new PlatformError("SCHEDULE_TASK_DENIED", 403, "This agent does not allow this schedule task");
     if (configuration.memory.enabled) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Schedules cannot use personal memory");
 
     const rule = parsed.rule;

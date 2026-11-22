@@ -35,7 +35,9 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
   async function fixture() {
     const account = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "owner@example.test", displayName: "Owner" });
     const org = await store.createOrganization(account.id, "Schedules");
-    const agent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "Assistant", configuration: defaultBusinessConfiguration() });
+    const configuration = defaultBusinessConfiguration();
+    configuration.capabilities.schedules = { enabled: true, maxActive: 10, taskKinds: ["agent_prompt", "unread_digest", "workspace_digest"] };
+    const agent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "Assistant", configuration });
     const version = await store.createVersion({ accountId: account.id, organizationId: org.id, agentId: agent.id, expectedRevision: 1 });
     return { account, org, agent, version, scope: { accountId: account.id, organizationId: org.id } };
   }
@@ -126,6 +128,18 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const workspace = await service.create(f.scope, randomUUID(), input(f, { scope: "workspace", name: "Team digest", task: { kind: "workspace_digest", maxItems: 20 } }));
     expect((await service.list(memberScope)).map((value) => value.id)).toContain(workspace.id);
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
+  });
+
+  it("requires the schedules capability and an allowed task kind", async () => {
+    const f = await fixture();
+    const disabledAgent = await store.createAgent({ accountId: f.account.id, organizationId: f.org.id, name: "No schedules", configuration: defaultBusinessConfiguration() });
+    const disabledVersion = await store.createVersion({ accountId: f.account.id, organizationId: f.org.id, agentId: disabledAgent.id, expectedRevision: 1 });
+    await expect(service.create(f.scope, randomUUID(), input({ ...f, agent: disabledAgent, version: disabledVersion }))).rejects.toMatchObject({ code: "SCHEDULE_VERSION_DENIED" });
+    const restricted = defaultBusinessConfiguration();
+    restricted.capabilities.schedules = { enabled: true, maxActive: 10, taskKinds: ["agent_prompt"] };
+    const restrictedAgent = await store.createAgent({ accountId: f.account.id, organizationId: f.org.id, name: "Prompts only", configuration: restricted });
+    const restrictedVersion = await store.createVersion({ accountId: f.account.id, organizationId: f.org.id, agentId: restrictedAgent.id, expectedRevision: 1 });
+    await expect(service.create(f.scope, randomUUID(), input({ ...f, agent: restrictedAgent, version: restrictedVersion }))).rejects.toMatchObject({ code: "SCHEDULE_TASK_DENIED" });
   });
 
   it("denies another workspace access to a personal schedule", async () => {
