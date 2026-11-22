@@ -165,7 +165,10 @@ PUT /api/organizations/:organizationId/member-notification-templates
 
 The parameters map to the notification title, body and deep link. The approved template must have
 the same number of body placeholders in the same order. An active member channel link is the
-opt-in. If no approved template is configured, delivery records
+opt-in. Creating or editing a schedule with WhatsApp delivery is rejected with
+`SCHEDULE_DESTINATION_UNAVAILABLE` when the member has no active WhatsApp link or no
+`schedule_digest` template for that connection, so the agent can ask for the missing setup before
+the first run. If no approved template is configured, delivery records
 `WHATSAPP_TEMPLATE_REQUIRED` and continues to the next channel. Telegram does not use this rule.
 
 The template path is implemented; production WhatsApp enablement still needs the approved Meta

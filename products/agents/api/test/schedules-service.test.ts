@@ -177,6 +177,22 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(service.create(f.scope, randomUUID(), input(f, { name: "Too many" }))).rejects.toMatchObject({ code: "SCHEDULE_LIMIT" });
   });
 
+  it("requires a linked WhatsApp channel and an approved template", async () => {
+    const f = await fixture();
+    await expect(service.create(f.scope, randomUUID(), input(f, { delivery: { channels: ["whatsapp"] } })))
+      .rejects.toMatchObject({ code: "SCHEDULE_DESTINATION_UNAVAILABLE", message: expect.stringContaining("Link whatsapp") });
+    const connection = randomUUID();
+    await pool.query(`INSERT INTO agents_platform.channel_connections(id,organization_id,created_by,kind,name,asset_id,mode,state,revision,credential_revision)
+      VALUES($1,$2,$3,'whatsapp','WhatsApp',$4,'cloud_api','active',1,0)`, [connection, f.org.id, f.account.id, `fixture-${connection}`]);
+    await pool.query(`INSERT INTO agents_platform.member_channel_links(id,organization_id,account_id,connection_id,connection_revision,credential_revision,state,expires_at,sender_id,chat_id)
+      VALUES($1,$2,$3,$4,1,0,'active',now()+interval '1 day','sender','chat')`, [randomUUID(), f.org.id, f.account.id, connection]);
+    await expect(service.create(f.scope, randomUUID(), input(f, { delivery: { channels: ["whatsapp"] } })))
+      .rejects.toMatchObject({ code: "SCHEDULE_DESTINATION_UNAVAILABLE", message: expect.stringContaining("template") });
+    await pool.query(`INSERT INTO agents_platform.member_notification_templates(organization_id,connection_id,kind,name,language,parameters)
+      VALUES($1,$2,'schedule_digest','schedule_digest_v1','en','["title","link"]')`, [f.org.id, connection]);
+    expect(await service.create(f.scope, randomUUID(), input(f, { delivery: { channels: ["whatsapp"] } }))).toMatchObject({ state: "active" });
+  });
+
   it("requires the schedules capability and an allowed task kind", async () => {
     const f = await fixture();
     const disabledAgent = await store.createAgent({ accountId: f.account.id, organizationId: f.org.id, name: "No schedules", configuration: defaultBusinessConfiguration() });
