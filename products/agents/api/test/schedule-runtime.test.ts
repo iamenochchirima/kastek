@@ -8,6 +8,7 @@ import { ReadState } from "../src/product/inbox/read-state";
 import { NotificationService } from "../src/product/notifications/notifications";
 import { ScheduleRuntime, expireSchedules } from "../src/product/schedules/schedule-runtime";
 import { ScheduleService } from "../src/product/schedules/schedules";
+import { taskKindDefinition } from "../src/product/schedules/task-kinds";
 import { connectFixtureModel } from "./model-fixture";
 import { dropClosedTestDatabase } from "./support/database-cleanup";
 
@@ -442,7 +443,16 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       expect((await schedules.preview(f.scope, schedule.id)).nextRuns).toHaveLength(3);
       const dryRun = await runtime.dryRun(schedule.id) as { supported: boolean };
       expect(dryRun.supported).toBe(item.task.kind !== "agent_prompt");
-      expect((await runtime.occur(schedule.id, 1, new Date(Date.now() + index * 60_000))).status).toBe(item.expected);
+      const occurrence = await runtime.occur(schedule.id, 1, new Date(Date.now() + index * 60_000));
+      expect(occurrence.status).toBe(item.expected);
+      const definition = taskKindDefinition(item.task.kind);
+      expect(definition.schema.safeParse(item.task).success).toBe(true);
+      expect(definition.output.safeParse(occurrence.result).success).toBe(true);
+      expect(definition.authority).toMatchObject({ model: item.task.kind === "agent_prompt" });
+      expect(definition.noOp({ noChange: true })).toBe(item.task.kind !== "agent_prompt");
+      expect(definition.render({ name: schedule.name, organizationId: f.org.id,
+        result: item.task.kind === "agent_prompt" ? { taskId: occurrence.task_id! } : { totalUnread: 1, truncated: false, conversations: [] } }).link)
+        .toMatch(item.task.kind === "agent_prompt" ? /\/tasks$/ : /\/inbox$/);
     }
   });
 

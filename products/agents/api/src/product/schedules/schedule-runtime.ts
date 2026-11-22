@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import * as restate from "@restatedev/restate-sdk";
 import type { Pool, PoolClient } from "pg";
 import {
@@ -15,13 +15,14 @@ import { transaction } from "../../infrastructure/database";
 import { operationsForConfiguration } from "../../platform/access";
 import { PlatformStore } from "../agents/store";
 import type { ReadState } from "../inbox/read-state";
-import type { NotificationChannel, NotificationService } from "../notifications/notifications";
+import type { NotificationService } from "../notifications/notifications";
 import { scheduleEvent } from "./observability";
 import { catchUpDecision, latestDue, localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
 import { storedScheduleSchema, type StoredSchedule } from "./schedules";
+import { deliveryChannels, taskKindDefinition, type TaskExecutionContext } from "./task-kinds";
 
 export const SCHEDULE_WORKFLOW = "AgentsScheduleV1";
-export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number; enabled: boolean }
+export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number; lastOccurrenceAt: number | null; enabled: boolean }
 
 const missing = () => new PlatformError("SCHEDULE_NOT_FOUND", 404, "Schedule not found");
 
@@ -42,26 +43,18 @@ function classifyFailure(error: unknown): FailureClass {
   return "transient";
 }
 
-function deliveryChannels(delivery: StoredSchedule["delivery"]): NotificationChannel[] {
-  const order = delivery.fallbackOrder?.length ? delivery.fallbackOrder : delivery.channels;
-  const selected = new Set<NotificationChannel>(delivery.channels);
-  const ordered = order.filter((channel) => selected.has(channel));
-  for (const channel of delivery.channels) if (!ordered.includes(channel)) ordered.push(channel);
-  return ordered;
-}
-
 export class ScheduleRuntime {
   constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService, readonly assertAvailable?: (configuration: AgentConfiguration) => Promise<void>) {}
 
   async snapshot(id: string, revision: number): Promise<ScheduleSnapshot | null> {
-    const row = (await this.pool.query(`SELECT s.state,r.configuration,r.created_at AS activated_at,o.schedules_enabled
+    const row = (await this.pool.query(`SELECT s.state,s.last_occurrence_at,r.configuration,r.created_at AS activated_at,o.schedules_enabled
       FROM agents_platform.schedules s JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
       JOIN agents_platform.organizations o ON o.id=s.organization_id
       WHERE s.id=$1 AND s.revision=$2`, [id, revision])).rows[0];
     if (!row || row.state !== "active") return null;
     const configuration = storedScheduleSchema.parse(row.configuration);
     if (Date.parse(configuration.expiresAt) <= Date.now()) return null;
-    return { ...configuration, activatedAt: new Date(row.activated_at).getTime(), enabled: Boolean(row.schedules_enabled) };
+    return { ...configuration, activatedAt: new Date(row.activated_at).getTime(), lastOccurrenceAt: row.last_occurrence_at ? new Date(row.last_occurrence_at).getTime() : null, enabled: Boolean(row.schedules_enabled) };
   }
 
   async dryRun(id: string) {
@@ -148,11 +141,16 @@ export class ScheduleRuntime {
       if (daily >= (configuration.maxOccurrencesPerDay ?? 1)) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_limit", errorCode: "SCHEDULE_DAILY_LIMIT", configuration, coalescedCount });
 
       if (configuration.task.kind === "unread_digest" || configuration.task.kind === "workspace_digest") {
-        const task = configuration.task;
+        const definition = taskKindDefinition(configuration.task.kind);
+        if (typeof definition.executor !== "function") throw new PlatformError("SCHEDULE_TASK_UNAVAILABLE", 409, "The task kind is not executable");
+        const context: TaskExecutionContext = {
+          db, task: configuration.task,
+          schedule: { id, revision, scheduledAt, organizationId: row.organization_id, ownerKind: row.owner_kind,
+            ownerAccountId, name: configuration.name, delivery: configuration.delivery },
+          readState: this.readState, notifications: this.notifications,
+        };
         try {
-          const outcome = await this.withRetry<{ status: "completed"; notificationId?: string; result: unknown }>(db, () => task.kind === "unread_digest"
-            ? this.unreadDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, ownerKind: row.owner_kind, ownerAccountId, configuration, task })
-            : this.workspaceDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, configuration, task }));
+          const outcome = await this.withRetry(db, () => definition.executor(context));
           return this.record(db, { id, revision, key, scheduledAt, configuration, coalescedCount, ...outcome });
         } catch (error) {
           if (!(error instanceof ScheduleFailure)) throw error;
@@ -212,64 +210,6 @@ export class ScheduleRuntime {
 
       return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_TASK_UNAVAILABLE", configuration, coalescedCount });
     });
-  }
-
-  private async unreadDigest(db: PoolClient, input: {
-    id: string; revision: number; scheduledAt: Date; organizationId: string; ownerKind: string; ownerAccountId: string;
-    configuration: StoredSchedule; task: Extract<StoredSchedule["task"], { kind: "unread_digest" }>;
-  }) {
-    const digest = await this.readState.digest({ accountId: input.ownerAccountId, organizationId: input.organizationId }, {
-      channels: input.task.channels,
-      maxItems: input.task.maxItems,
-      includePreviews: input.task.includePreviews,
-      since: input.task.windowHours ? new Date(input.scheduledAt.getTime() - input.task.windowHours * 3_600_000) : undefined,
-    });
-    if (digest.totalUnread === 0) return { status: "completed" as const, result: { noChange: true } };
-    const preferred = await this.notifications.resolveChannels(db, input.organizationId, input.ownerAccountId, deliveryChannels(input.configuration.delivery));
-    const notification = await this.notifications.createInTransaction(db, {
-      organizationId: input.organizationId,
-      audienceKind: input.ownerKind === "member" ? "member" : "workspace",
-      recipientAccountId: input.ownerKind === "member" ? input.ownerAccountId : null,
-      kind: "schedule_digest",
-      sourceKind: "schedule_occurrence",
-      sourceId: input.id,
-      title: digest.totalUnread === 1 ? "1 unread conversation" : `${digest.totalUnread} unread conversations`,
-      body: digest.truncated ? `Showing ${digest.conversations.length} of ${digest.totalUnread}. Open the inbox to review.` : "Open the inbox to review.",
-      data: digest,
-      channels: preferred.length ? preferred : ["in_app"],
-      acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
-      idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
-    });
-    return { status: "completed" as const, notificationId: notification.id,
-      result: { totalUnread: digest.totalUnread, truncated: digest.truncated, query: { channels: input.task.channels ?? null, maxItems: input.task.maxItems, includePreviews: input.task.includePreviews, windowHours: input.task.windowHours ?? null }, digest: createHash("sha256").update(JSON.stringify(digest)).digest("hex") } };
-  }
-
-  private async workspaceDigest(db: PoolClient, input: {
-    id: string; revision: number; scheduledAt: Date; organizationId: string;
-    configuration: StoredSchedule; task: Extract<StoredSchedule["task"], { kind: "workspace_digest" }>;
-  }) {
-    const digest = await this.readState.workspaceDigest(input.organizationId, {
-      states: input.task.states,
-      maxItems: input.task.maxItems,
-      since: input.task.windowHours ? new Date(input.scheduledAt.getTime() - input.task.windowHours * 3_600_000) : undefined,
-    });
-    if (digest.totalUnread === 0) return { status: "completed" as const, result: { noChange: true } };
-    const notification = await this.notifications.createInTransaction(db, {
-      organizationId: input.organizationId,
-      audienceKind: "workspace",
-      recipientAccountId: null,
-      kind: "schedule_digest",
-      sourceKind: "schedule_occurrence",
-      sourceId: input.id,
-      title: digest.totalUnread === 1 ? "1 conversation needs attention" : `${digest.totalUnread} conversations need attention`,
-      body: "Open the inbox to review.",
-      data: { ...digest, link: `/app/${input.organizationId}/inbox` },
-      channels: deliveryChannels(input.configuration.delivery),
-      acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
-      idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
-    });
-    return { status: "completed" as const, notificationId: notification.id,
-      result: { totalUnread: digest.totalUnread, truncated: digest.truncated, query: { states: input.task.states ?? null, maxItems: input.task.maxItems, windowHours: input.task.windowHours ?? null }, digest: createHash("sha256").update(JSON.stringify(digest)).digest("hex") } };
   }
 
   private async withRetry<T>(db: PoolClient, operation: () => Promise<T>, attempts = 3): Promise<T> {
@@ -340,8 +280,10 @@ export class ScheduleRuntime {
       const key = occurrenceKey(revision, scheduledAt.getTime());
       const prior = (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [id, key])).rows[0];
       if (prior) return prior;
-      return this.record(db, { id, revision, key, scheduledAt, status: "skipped_stale", errorCode: "SCHEDULE_CATCH_UP_STALE", configuration,
+      const occurrence = await this.record(db, { id, revision, key, scheduledAt, status: "skipped_stale", errorCode: "SCHEDULE_CATCH_UP_STALE", configuration,
         nextAt: nextOccurrence(configuration.rule, Date.now()) });
+      await db.query("UPDATE agents_platform.schedules SET last_occurrence_at=now() WHERE id=$1", [id]);
+      return occurrence;
     });
   }
 
@@ -498,36 +440,53 @@ export class ScheduleRuntime {
   }
 }
 
+export interface ScheduleWorkflowContext {
+  now(): number;
+  run<T>(key: string, operation: () => Promise<T>): Promise<T>;
+  sleep(ms: number): Promise<void>;
+}
+
+export async function runScheduleLoop(
+  runtime: Pick<ScheduleRuntime, "snapshot" | "occur" | "skipStale">,
+  ctx: ScheduleWorkflowContext,
+  input: { id: string; revision: number },
+  options: { maxTicks?: number } = {},
+) {
+  const limit = options.maxTicks ?? 44_000;
+  for (let tick = 0; tick < limit; tick++) {
+    const snapshot = await ctx.run(`snapshot:${tick}`, () => runtime.snapshot(input.id, input.revision));
+    if (!snapshot) return;
+    if (!snapshot.enabled) { await ctx.sleep(60_000); continue; }
+    const now = await ctx.run(`now:${tick}`, async () => ctx.now());
+    const from = Math.max(snapshot.activatedAt, snapshot.lastOccurrenceAt ?? snapshot.activatedAt);
+    const at = nextOccurrence(snapshot.rule, from, snapshot.activatedAt);
+    if (at === null || at >= Date.parse(snapshot.expiresAt)) return;
+    if (at > now) await ctx.sleep(at - now);
+    const wokeAt = await ctx.run(`woke:${tick}`, async () => ctx.now());
+    const live = await ctx.run(`live:${tick}`, () => runtime.snapshot(input.id, input.revision));
+    if (!live) return;
+    if (!live.enabled) { await ctx.sleep(60_000); continue; }
+    const decision = await ctx.run(`catchup:${tick}`, async () => catchUpDecision(snapshot.rule, at, wokeAt));
+    if (decision === "skip") {
+      await ctx.run(`stale:${tick}`, () => runtime.skipStale(input.id, input.revision, new Date(at)));
+      if (snapshot.rule.kind === "once") return;
+      continue;
+    }
+    const due = decision === "coalesce"
+      ? await ctx.run(`due:${tick}`, async () => latestDue(snapshot.rule, at, wokeAt, snapshot.activatedAt))
+      : { at, coalesced: 0 };
+    const result = await ctx.run(`occurrence:${tick}`, () => runtime.occur(input.id, input.revision, new Date(due.at), due.coalesced));
+    if (!result) return;
+    if (snapshot.rule.kind === "once") return;
+  }
+}
+
 export function createScheduleWorkflow(runtime: ScheduleRuntime) {
   return restate.workflow({
     name: restateServiceName(SCHEDULE_WORKFLOW),
     handlers: {
-      run: async (ctx: restate.WorkflowContext, input: { id: string; revision: number }) => {
-        for (let tick = 0; tick < 44_000; tick++) {
-          const snapshot = await ctx.run(`snapshot:${tick}`, () => runtime.snapshot(input.id, input.revision));
-          if (!snapshot) return;
-          if (!snapshot.enabled) { await ctx.sleep(60_000); continue; }
-          const now = Date.now();
-          const at = nextOccurrence(snapshot.rule, Math.max(now, snapshot.activatedAt), snapshot.activatedAt);
-          if (at === null || at >= Date.parse(snapshot.expiresAt)) return;
-          if (at > now) await ctx.sleep(at - now);
-          const live = await ctx.run(`live:${tick}`, () => runtime.snapshot(input.id, input.revision));
-          if (!live) return;
-          if (!live.enabled) { await ctx.sleep(60_000); continue; }
-          const decision = await ctx.run(`catchup:${tick}`, () => catchUpDecision(snapshot.rule, at, Date.now()));
-          if (decision === "skip") {
-            await ctx.run(`stale:${tick}`, () => runtime.skipStale(input.id, input.revision, new Date(at)));
-            if (snapshot.rule.kind === "once") return;
-            continue;
-          }
-          const due = decision === "coalesce"
-            ? await ctx.run(`due:${tick}`, () => latestDue(snapshot.rule, at, Date.now(), snapshot.activatedAt))
-            : { at, coalesced: 0 };
-          const result = await ctx.run(`occurrence:${tick}`, () => runtime.occur(input.id, input.revision, new Date(due.at), due.coalesced));
-          if (!result) return;
-          if (snapshot.rule.kind === "once") return;
-        }
-      },
+      run: async (ctx: restate.WorkflowContext, input: { id: string; revision: number }) =>
+        runScheduleLoop(runtime, { now: () => Date.now(), run: (key, operation) => ctx.run(key, operation), sleep: (ms) => ctx.sleep(ms) }, input),
     },
   });
 }

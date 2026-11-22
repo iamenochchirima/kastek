@@ -28,30 +28,13 @@ import {
   parseLocalTime,
   type ScheduleRule,
 } from "./rules";
+import { scheduleTaskSchema } from "./task-kinds";
+export { scheduleTaskSchema } from "./task-kinds";
+export type { ScheduleTask } from "./task-kinds";
 
 const DAY = 86_400_000;
-const digestChannelSchema = z.enum(["website", "whatsapp", "telegram", "facebook", "instagram"]);
 const deliveryChannelSchema = z.enum(["in_app", "email", "whatsapp", "telegram"]);
 const localTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a valid time");
-
-export const scheduleTaskSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("agent_prompt"), version: z.literal(1).default(1), instruction: z.string().trim().min(1).max(8192) }),
-  z.strictObject({
-    kind: z.literal("unread_digest"),
-    version: z.literal(1).default(1),
-    channels: z.array(digestChannelSchema).min(1).max(5).optional(),
-    maxItems: z.number().int().min(1).max(50).default(20),
-    includePreviews: z.boolean().default(false),
-    windowHours: z.number().int().min(1).max(168).optional(),
-  }),
-  z.strictObject({
-    kind: z.literal("workspace_digest"),
-    version: z.literal(1).default(1),
-    states: z.array(z.enum(["automation_active", "handoff_pending", "human_owned"])).min(1).max(3).optional(),
-    maxItems: z.number().int().min(1).max(50).default(20),
-    windowHours: z.number().int().min(1).max(168).optional(),
-  }),
-]);
 
 export const scheduleRuleSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("once"), at: z.iso.datetime({ offset: true }) }),
