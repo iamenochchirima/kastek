@@ -37,6 +37,28 @@ export class ScheduleRuntime {
     return { ...configuration, activatedAt: new Date(row.activated_at).getTime() };
   }
 
+  async dryRun(id: string) {
+    const row = (await this.pool.query(`SELECT s.organization_id,s.owner_kind,s.owner_account_id,r.configuration
+      FROM agents_platform.schedules s JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
+      WHERE s.id=$1`, [id])).rows[0];
+    if (!row) throw missing();
+    const configuration = storedScheduleSchema.parse(row.configuration);
+    if (configuration.task.kind === "unread_digest") {
+      const accountId = row.owner_kind === "member" ? String(row.owner_account_id) : configuration.authority.creatorAccountId;
+      const result = await this.readState.digest({ accountId, organizationId: row.organization_id }, {
+        channels: configuration.task.channels, maxItems: configuration.task.maxItems, includePreviews: true,
+      });
+      return { supported: true, taskKind: configuration.task.kind, result, wouldNotify: result.totalUnread > 0 };
+    }
+    if (configuration.task.kind === "workspace_digest") {
+      const result = await this.readState.workspaceDigest(row.organization_id, {
+        states: configuration.task.states, maxItems: configuration.task.maxItems,
+      });
+      return { supported: true, taskKind: configuration.task.kind, result, wouldNotify: result.totalUnread > 0 };
+    }
+    return { supported: false, taskKind: configuration.task.kind, result: null, wouldNotify: false };
+  }
+
   async occur(id: string, revision: number, scheduledAt: Date) {
     return transaction(this.pool, async (db) => {
       const organization = (await db.query("SELECT organization_id FROM agents_platform.schedules WHERE id=$1", [id])).rows[0];

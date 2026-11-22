@@ -164,6 +164,17 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await notifications.list({ accountId: member.id, organizationId: f.org.id }))[0].acknowledgedByMe).toBe(true);
   });
 
+  it("previews a digest without creating an occurrence or notification", async () => {
+    const f = await fixture();
+    await visitorMessage(f, "Hello");
+    const preview = await runtime.dryRun(f.schedule.id) as { supported: boolean; taskKind: string; result: { totalUnread: number; conversations: unknown[] }; wouldNotify: boolean };
+    expect(preview).toMatchObject({ supported: true, taskKind: "unread_digest", wouldNotify: true });
+    expect(preview.result.totalUnread).toBe(1);
+    expect(preview.result.conversations).toHaveLength(1);
+    expect(await notifications.list(f.scope)).toHaveLength(0);
+    expect((await pool.query("SELECT count(*) FROM agents_platform.schedule_occurrences WHERE schedule_id=$1", [f.schedule.id])).rows[0].count).toBe("0");
+  });
+
   it("blocks a removed owner and a deleted agent version", async () => {
     const removed = await fixture();
     await pool.query("UPDATE agents_platform.memberships SET revoked_at=now() WHERE organization_id=$1 AND account_id=$2", [removed.org.id, removed.account.id]);

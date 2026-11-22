@@ -36,6 +36,7 @@ export function SchedulesPage() {
   const [selected, setSelected] = useState<Schedule | null>(null);
   const [occurrences, setOccurrences] = useState<ScheduleOccurrence[] | null>(null);
   const [preview, setPreview] = useState<{ schedule: Schedule; runs: string[] } | null>(null);
+  const [dryRun, setDryRun] = useState<{ schedule: Schedule; supported: boolean; taskKind: string; wouldNotify: boolean; conversations: Array<{ id: string; displayName: string; unreadCount: number; link: string }> } | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -82,6 +83,14 @@ export function SchedulesPage() {
     catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
 
+  async function openDryRun(schedule: Schedule) {
+    setError("");
+    try {
+      const result = await api<{ supported: boolean; taskKind: string; wouldNotify: boolean; result: { conversations?: Array<{ id: string; displayName: string; unreadCount: number; link: string }> } | null }>(`${path}/${encodeURIComponent(schedule.id)}/dry-run`, {});
+      setDryRun({ schedule, supported: result.supported, taskKind: result.taskKind, wouldNotify: result.wouldNotify, conversations: result.result?.conversations ?? [] });
+    } catch (e) { setError(message(e)); }
+  }
+
   async function openOccurrences(schedule: Schedule) {
     setSelected(schedule); setOccurrences(null); setError("");
     try {
@@ -125,6 +134,7 @@ export function SchedulesPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => void openPreview(schedule)}>Preview</Button>
+              <Button variant="outline" size="sm" onClick={() => void openDryRun(schedule)}>Dry run</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void runNow(schedule)}>Run now</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void skipNext(schedule)}>Skip next</Button>
               <Button variant="outline" size="sm" onClick={() => void openOccurrences(schedule)}>Runs</Button>
@@ -170,6 +180,13 @@ export function SchedulesPage() {
           <div className="space-y-1"><p>{new Date(occurrence.scheduledAt).toLocaleString()}</p><p className="text-xs text-muted-foreground">{occurrence.status.replaceAll("_", " ")}{occurrence.errorCode ? ` · ${occurrence.errorCode.replaceAll("_", " ").toLowerCase()}` : ""}</p></div>
           {occurrence.taskId ? <Link className="underline underline-offset-4" to={`/app/tasks/${encodeURIComponent(occurrence.taskId)}`} onClick={() => setSelected(null)}>Open task</Link> : null}
         </li>)}</ul> : occurrences ? <p className="text-sm text-muted-foreground">No runs yet.</p> : null}
+      </DialogContent>
+    </Dialog>
+    <Dialog open={Boolean(dryRun)} onOpenChange={(value) => { if (!value) setDryRun(null); }}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader><DialogTitle>Dry run</DialogTitle><DialogDescription>Reads only. Nothing is sent or recorded.</DialogDescription></DialogHeader>
+        {dryRun?.supported ? dryRun.conversations.length ? <ul className="space-y-2 text-sm">{dryRun.conversations.map((conversation) => <li key={conversation.id}><Link className="underline underline-offset-4" to={conversation.link} onClick={() => setDryRun(null)}>{conversation.displayName}</Link> <span className="text-muted-foreground">· {conversation.unreadCount} unread</span></li>)}</ul> : <p className="text-sm text-muted-foreground">Nothing to report. The run would be silent.</p> : <p className="text-sm text-muted-foreground">Dry run is available for digest schedules. This is an {dryRun?.taskKind?.replaceAll("_", " ")} schedule.</p>}
+        <div className="flex justify-end"><Button onClick={() => setDryRun(null)}>Done</Button></div>
       </DialogContent>
     </Dialog>
     <Dialog open={Boolean(preview)} onOpenChange={(value) => { if (!value) setPreview(null); }}>
