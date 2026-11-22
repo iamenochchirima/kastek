@@ -89,7 +89,7 @@ export class ScheduleRuntime {
         ? Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL FOR SHARE", [row.organization_id, ownerAccountId])).rowCount)
         : Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL AND role='owner' FOR SHARE", [row.organization_id, ownerAccountId])).rowCount);
       if (!ownerAllowed) {
-        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='authority_lost',updated_at=now() WHERE id=$1 AND owner_kind='workspace'", [id]);
+        if (row.owner_kind === "workspace") await this.autoPause(db, id, "authority_lost");
         return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration });
       }
 
@@ -97,12 +97,12 @@ export class ScheduleRuntime {
         JOIN agents_platform.agents a ON a.id=v.agent_id AND a.organization_id=v.organization_id AND a.deleted_at IS NULL
         WHERE v.organization_id=$1 AND v.id=$2 FOR SHARE OF v,a`, [row.organization_id, row.version_id])).rows[0];
       if (!version) {
-        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='version_unavailable',updated_at=now() WHERE id=$1", [id]);
+        await this.autoPause(db, id, "version_unavailable");
         return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
       }
       const agentConfiguration = agentConfigurationSchema.parse(version.configuration);
       if (!agentConfiguration.capabilities.schedules?.enabled || !agentConfiguration.capabilities.schedules.taskKinds.includes(configuration.task.kind)) {
-        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='capability_disabled',updated_at=now() WHERE id=$1", [id]);
+        await this.autoPause(db, id, "capability_disabled");
         return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_CAPABILITY_DISABLED", configuration });
       }
       if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration });
@@ -165,12 +165,14 @@ export class ScheduleRuntime {
             [grant.id, grant.product, grant.organizationId, grant.resourceId, grant.callerClientId, grant.principal, grant.versionId,
               JSON.stringify(grant.operations), grant.maxInputBytes, grant.maxOutputTokens, grant.maxContextTokens, grant.rootTokenLimit,
               grant.expiresAt, grant.sourceRevisionIds, grant.connectedToolBindingIds]);
+          const previous = (await db.query(`SELECT status,error_code FROM agents_platform.schedule_occurrences
+            WHERE schedule_id=$1 AND scheduled_at<$2 ORDER BY scheduled_at DESC,id DESC LIMIT 1`, [id, scheduledAt])).rows[0];
           const accepted = await new PlatformStore(this.pool).admitTaskInTransaction(db, {
             authority,
             grantId: grant.id,
             versionId: row.version_id,
             requestKey: key,
-            input: `${configuration.task.instruction}\n\nSchedule: ${configuration.name}\nTask: agent_prompt\nScheduled run at ${scheduledAt.toISOString()}.\nReturn the deliverable as the final answer; do not ask a question.`,
+            input: `${configuration.task.instruction}\n\nSchedule: ${configuration.name}\nTask: agent_prompt\nPrevious run: ${previous ? `${previous.status}${previous.error_code ? ` (${previous.error_code})` : ""}` : "none"}\nScheduled run at ${scheduledAt.toISOString()}.\nReturn the deliverable as the final answer; do not ask a question.`,
           });
           await db.query("RELEASE SAVEPOINT schedule_admission");
           return this.record(db, { id, revision, key, scheduledAt, status: "accepted", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
@@ -243,6 +245,12 @@ export class ScheduleRuntime {
       result: { totalUnread: digest.totalUnread, truncated: digest.truncated, query: { states: input.task.states ?? null, maxItems: input.task.maxItems }, digest: createHash("sha256").update(JSON.stringify(digest)).digest("hex") } };
   }
 
+  private async autoPause(db: PoolClient, id: string, reason: string) {
+    const row = (await db.query(`UPDATE agents_platform.schedules SET state='paused',auto_paused_reason=$2,next_occurrence_at=NULL,updated_at=now()
+      WHERE id=$1 AND state='active' RETURNING organization_id,revision`, [id, reason])).rows[0];
+    if (row) scheduleEvent("schedule.auto_paused", { scheduleId: id, organizationId: row.organization_id, revision: row.revision, reason });
+  }
+
   private async record(db: PoolClient, input: {
     id: string;
     revision: number;
@@ -263,24 +271,28 @@ export class ScheduleRuntime {
       VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now())
       ON CONFLICT(schedule_id,occurrence_key) DO NOTHING RETURNING *`,
       [input.id, input.revision, input.key, input.scheduledAt, input.status, input.taskId ?? null, input.notificationId ?? null, input.result ?? null, input.errorCode ?? null])).rows[0];
-    scheduleEvent("schedule.occurrence", { scheduleId: input.id, revision: input.revision, status: input.status,
+    const event = input.status === "completed" ? "occurrence.completed" : input.status === "failed" ? "occurrence.failed"
+      : input.status === "accepted" ? "occurrence.accepted" : input.status.startsWith("blocked") ? "occurrence.blocked" : "occurrence.skipped";
+    scheduleEvent(event, { scheduleId: input.id, revision: input.revision, status: input.status,
       errorCode: input.errorCode ?? null, notificationId: input.notificationId ?? null, taskId: input.taskId ?? null });
     if (!inserted) return (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [input.id, input.key])).rows[0];
 
     const failure = input.status === "failed" || input.status === "blocked_authority";
     const success = input.status === "completed" || input.status === "accepted";
-    const current = (await db.query("SELECT organization_id,owner_kind,owner_account_id,failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1 FOR UPDATE", [input.id])).rows[0];
+    const current = (await db.query("SELECT organization_id,owner_kind,owner_account_id,state,failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1 FOR UPDATE", [input.id])).rows[0];
     const streak = success ? 0 : failure ? Number(current?.failure_streak ?? 0) + 1 : Number(current?.failure_streak ?? 0);
     const paused = failure && streak >= 5;
     const day = new Date(input.scheduledAt).toISOString().slice(0, 10);
     const incidentKey = failure ? `${input.id}:${input.revision}:${day}` : current?.failure_incident_key ?? null;
 
+    if (paused) scheduleEvent("schedule.auto_paused", { scheduleId: input.id, organizationId: current?.organization_id, revision: input.revision, reason: "repeated_failures" });
     if (state || paused) {
       await db.query("UPDATE agents_platform.schedules SET state=$2,auto_paused_reason=$3,last_occurrence_at=$4,next_occurrence_at=NULL,failure_streak=$5,failure_incident_key=$6,updated_at=now() WHERE id=$1",
         [input.id, paused ? "paused" : state, paused ? "repeated_failures" : null, input.scheduledAt, streak, success ? null : incidentKey]);
     } else {
+      const inactive = current?.state !== "active";
       await db.query("UPDATE agents_platform.schedules SET last_occurrence_at=$2,next_occurrence_at=$3,failure_streak=$4,failure_incident_key=$5,updated_at=now() WHERE id=$1",
-        [input.id, input.scheduledAt, next === null ? null : new Date(next), streak, success ? null : incidentKey]);
+        [input.id, input.scheduledAt, inactive || next === null ? null : new Date(next), streak, success ? null : incidentKey]);
     }
 
     if (failure && current) {
@@ -328,6 +340,16 @@ export function createScheduleWorkflow(runtime: ScheduleRuntime) {
   });
 }
 
+export async function expireSchedules(pool: Pool): Promise<number> {
+  const rows = (await pool.query(`UPDATE agents_platform.schedules s SET state='expired',next_occurrence_at=NULL,updated_at=now()
+    FROM agents_platform.schedule_revisions r
+    WHERE r.schedule_id=s.id AND r.revision=s.revision AND s.state IN ('active','paused')
+      AND (r.configuration->>'expiresAt')::timestamptz <= now()
+    RETURNING s.id,s.organization_id,s.revision`)).rows;
+  for (const row of rows) scheduleEvent("schedule.expired", { scheduleId: row.id, organizationId: row.organization_id, revision: row.revision });
+  return rows.length;
+}
+
 export async function dispatchScheduleTimersOnce(pool: Pool, ingressUrl: string, request: typeof fetch = fetch): Promise<void> {
   const rows = (await pool.query(`SELECT o.* FROM agents_platform.schedule_timer_outbox o
     WHERE dispatched_at IS NULL ORDER BY schedule_id,revision LIMIT 20`)).rows;
@@ -351,6 +373,7 @@ export function startScheduleDispatcher(pool: Pool, runtime: ScheduleRuntime, in
     while (!stopped) {
       try {
         await dispatchScheduleTimersOnce(pool, ingressUrl);
+        await expireSchedules(pool);
         await runtime.notifications.expireDue();
       } catch {
         onError("SCHEDULE_PUBLISHER_FAILED");

@@ -5,7 +5,7 @@ import { ZodError } from "zod";
 import { defaultBusinessConfiguration } from "../src/contracts/contracts";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { PlatformStore } from "../src/product/agents/store";
-import { ScheduleService } from "../src/product/schedules/schedules";
+import { ScheduleService, scheduleTaskSchema } from "../src/product/schedules/schedules";
 import { dropClosedTestDatabase } from "./support/database-cleanup";
 
 const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
@@ -54,6 +54,12 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       ...overrides,
     };
   }
+
+  it("accepts the three typed tasks and rejects an unknown kind", () => {
+    for (const task of [{ kind: "agent_prompt", instruction: "Summarize the day" }, { kind: "unread_digest" }, { kind: "workspace_digest" }])
+      expect(scheduleTaskSchema.safeParse(task).success).toBe(true);
+    expect(scheduleTaskSchema.safeParse({ kind: "report" }).success).toBe(false);
+  });
 
   it("creates a daily digest with a next run, preview and default 90-day expiry", async () => {
     const f = await fixture();
@@ -132,6 +138,8 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const workspace = await service.create(f.scope, randomUUID(), input(f, { scope: "workspace", name: "Team digest", task: { kind: "workspace_digest", maxItems: 20 } }));
     expect((await service.list(memberScope)).map((value) => value.id)).toContain(workspace.id);
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
+    await expect(service.create(memberScope, randomUUID(), input(f, { scope: "workspace", name: "Not allowed", task: { kind: "workspace_digest", maxItems: 20 } })))
+      .rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
   });
 
   it("caps active personal schedules", async () => {
