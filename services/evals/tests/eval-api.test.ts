@@ -18,6 +18,7 @@ import {
   createRun,
   finishRunIfDone,
   insertGrades,
+  setRunError,
 } from "../src/eval-store.js";
 import { migrate } from "../src/migrate.js";
 
@@ -232,6 +233,26 @@ test("serves insights, history and guarded job artifacts", { skip }, async () =>
   assert.equal(
     cancelledArtifacts.json().artifacts.files.some((file: { path: string }) =>
       file.path === "result.json"),
+    true,
+  );
+
+  const failed = await createRun(db(), {
+    datasetVersionId: version.id,
+    sandboxId,
+    agentRefId,
+    k: 1,
+    manifest: { agent: { name: "API agent" }, environment: { kind: "api" } },
+  });
+  await setRunError(db(), failed.id, "test failure");
+  const failedArtifacts = await app!.inject({
+    method: "POST",
+    url: `/v1/eval-runs/${failed.id}/artifacts`,
+    headers: auth,
+  });
+  assert.equal(failedArtifacts.statusCode, 201);
+  assert.equal(
+    failedArtifacts.json().artifacts.files.some((file: { path: string }) =>
+      file.path === "summary.md"),
     true,
   );
 });
