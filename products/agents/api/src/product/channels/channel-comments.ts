@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { metrics } from "@opentelemetry/api";
 import { ChannelAdapterError, type ChannelCommentEvent, type ChannelSendResult } from "../../contracts/channel-adapters";
 import { PlatformError } from "../../contracts/contracts";
 import type { ActionScope } from "../../contracts/connections";
@@ -8,6 +9,12 @@ import { requireActionMember } from "../../infrastructure/action-authority";
 import { transaction } from "../../infrastructure/database";
 import { requirePermission } from "../../platform/access";
 import type { ChannelStore } from "./channel-store";
+
+const meter = metrics.getMeter("kasitek.agents.social-comments");
+const receivedCounter = meter.createCounter("agents.social_comment.received");
+const draftedCounter = meter.createCounter("agents.social_comment.drafted");
+const repliedCounter = meter.createCounter("agents.social_comment.replied");
+const failedCounter = meter.createCounter("agents.social_comment.reply_failed");
 
 type Row = Record<string, any>;
 
@@ -117,6 +124,7 @@ export class ChannelComments {
       event.providerCommentId, event.providerPostId, event.parentProviderCommentId ?? null,
       event.authorProviderId, event.authorName ?? null, event.body, event.permalink ?? null,
       event.occurredAt, event.occurredAt, event.change, state]);
+    if (!existing && result.rowCount) receivedCounter.add(1, { provider: event.provider, change: event.change });
     return existing || !result.rowCount ? 0 : 1;
   }
 
@@ -191,6 +199,7 @@ export class ChannelComments {
         ON CONFLICT(comment_id) WHERE state='draft' DO UPDATE SET body=excluded.body,created_by=excluded.created_by,created_at=now()
         RETURNING *`,
       [randomUUID(), scope.organizationId, commentId, agentId, body, `draft:${randomUUID()}`, scope.accountId])).rows[0]!;
+      draftedCounter.add(1, { provider: current.provider });
       return replyDto(draft);
     });
   }
@@ -205,6 +214,11 @@ export class ChannelComments {
       const existing = (await db.query("SELECT * FROM agents_platform.channel_comment_replies WHERE organization_id=$1 AND comment_id=$2 AND request_key=$3 FOR UPDATE",
         [scope.organizationId, commentId, input.requestKey])).rows[0];
       if (existing) return { kind: "existing" as const, reply: replyDto(existing) };
+      const prior = (await db.query(`SELECT state FROM agents_platform.channel_comment_replies
+        WHERE comment_id=$1 AND state IN ('sending','unknown','sent') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      [commentId])).rows[0];
+      if (prior?.state === "sent" || current.state === "replied") throw new PlatformError("COMMENT_ALREADY_REPLIED", 409, "This comment already has a sent reply");
+      if (prior) throw new PlatformError("COMMENT_REPLY_PENDING", 409, "A previous reply is still pending or its outcome is unknown");
       const connection = (await db.query(`SELECT c.*,d.id AS deployment_id FROM agents_platform.channel_connections c
         JOIN agents_platform.channel_deployments d ON d.organization_id=c.organization_id AND d.connection_id=c.id AND d.agent_id=$3 AND d.state='active'
         WHERE c.organization_id=$1 AND c.id=$2 AND c.state='active' FOR SHARE OF c,d`,
@@ -224,6 +238,7 @@ export class ChannelComments {
     } catch (error) {
       const code = error instanceof ChannelAdapterError || error instanceof PlatformError ? error.code : "COMMENT_REPLY_UNAVAILABLE";
       const state = error instanceof ChannelAdapterError && error.outcome === "rejected" ? "failed" : "unknown";
+      failedCounter.add(1, { provider: current.provider, code, outcome: state });
       await transaction(this.pool, async db => {
         await db.query("UPDATE agents_platform.channel_comment_replies SET state=$2,error_code=$3 WHERE id=$1 AND state='sending'", [reply.id, state, code]);
         await db.query("UPDATE agents_platform.channel_comments SET state=$2,last_error_code=$3,updated_at=now() WHERE id=$1", [commentId, state, code]);
@@ -235,7 +250,9 @@ export class ChannelComments {
         await db.query("UPDATE agents_platform.channel_comment_replies SET state='sent',provider_reply_id=$2,sent_at=now() WHERE id=$1 AND state='sending'", [reply.id, result.providerMessageId]);
         await db.query("UPDATE agents_platform.channel_comments SET state='replied',last_error_code=NULL,updated_at=now() WHERE id=$1", [commentId]);
         await db.query("DELETE FROM agents_platform.channel_comment_replies WHERE comment_id=$1 AND state='draft'", [commentId]);
+        repliedCounter.add(1, { provider: current.provider });
       } else {
+        failedCounter.add(1, { provider: current.provider, code: "provider_acknowledgement_unknown", outcome: "unknown" });
         await db.query("UPDATE agents_platform.channel_comment_replies SET state='unknown',error_code='provider_acknowledgement_unknown' WHERE id=$1 AND state='sending'", [reply.id]);
         await db.query("UPDATE agents_platform.channel_comments SET state='unknown',last_error_code='provider_acknowledgement_unknown',updated_at=now() WHERE id=$1", [commentId]);
       }

@@ -138,14 +138,14 @@ export function AgentComments({ organizationId, agentId }: { organizationId: str
             {detail.lastErrorCode ? <p role="status" className="agent-comment-note">{detail.lastErrorCode === "provider_acknowledgement_unknown" ? "The provider did not confirm the last reply. Check the post before sending again." : "The last reply failed. Review the text and try again."}</p> : null}
             {detail.replies.filter(reply => reply.state !== "draft").length ? <section className="agent-comment-history" aria-label="Reply history"><h3>Replies</h3>{detail.replies.filter(reply => reply.state !== "draft").map(reply => <div key={reply.id} className="agent-comment-history-row"><p>{reply.body}</p><span>{replyLabel(reply)}{reply.sentAt ? ` · ${timeLabel(reply.sentAt)}` : ""}</span></div>)}</section> : null}
             <ErrorMessage value={error} />
-            {canReply && detail.state !== "deleted" ? <form className="agent-comment-composer" onSubmit={send}>
+            {canReply && detail.state !== "deleted" && detail.state !== "replied" ? <form className="agent-comment-composer" onSubmit={send}>
               <label className="sr-only" htmlFor="comment-reply">Reply to comment</label>
               <Textarea id="comment-reply" rows={3} maxLength={8000} value={body} disabled={busy} placeholder="Write a public reply…" onChange={event => setBody(event.target.value)} />
               <div className="agent-comment-composer-actions">
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void draft()}><PiSparkle size={15} />{busy ? "Working…" : "Draft with agent"}</Button>
                 <Button type="submit" size="sm" disabled={busy || !body.trim()}>{busy ? "Sending…" : "Send reply"}<PiPaperPlaneTilt size={15} /></Button>
               </div>
-            </form> : detail.state !== "deleted" ? <p className="agent-comment-note">You need permission to reply to public comments.</p> : null}
+            </form> : detail.state === "replied" ? <p className="agent-comment-note">This comment has a sent reply.</p> : detail.state !== "deleted" ? <p className="agent-comment-note">You need permission to reply to public comments.</p> : null}
           </> : null}
         </> : <div className="agent-comments-placeholder"><span><PiChatCircleDots size={24} /></span><p>Select a comment</p></div>}
       </div>
