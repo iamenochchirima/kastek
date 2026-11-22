@@ -63,6 +63,13 @@ task error. Task failures increment `failure_streak` and can auto-pause the sche
 review task records `waiting_review`. Reconciliation is idempotent and processes at most 50 open
 occurrences per pass.
 
+## Workflow durability
+
+`runScheduleLoop` is a deterministic function over journaled snapshots, times, catch-up decisions
+and occurrences. A journal replay test proves the same timer is not executed twice after restart;
+duplicate dispatch and revision fencing are covered by the occurrence-key and revision tests. A
+live Restate process restart remains a deployment check.
+
 ## Missed runs
 
 When the workflow wakes after downtime, an interval schedule coalesces to the latest due instant and
