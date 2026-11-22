@@ -63,6 +63,13 @@ task error. Task failures increment `failure_streak` and can auto-pause the sche
 review task records `waiting_review`. Reconciliation is idempotent and processes at most 50 open
 occurrences per pass.
 
+## Missed runs
+
+When the workflow wakes after downtime, an interval schedule coalesces to the latest due instant and
+records the skipped count in `coalesced_count` (bounded to 1000 slots). Daily, weekly and one-shot
+runs execute if they are within a six-hour grace window; older runs record one `skipped_stale`
+occurrence and schedule the next future run. A stale skip does not count as a failure.
+
 ## Retries
 
 Transient failures (provider or database, HTTP 5xx, and equivalent platform errors) retry up to

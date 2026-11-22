@@ -17,7 +17,7 @@ import { PlatformStore } from "../agents/store";
 import type { ReadState } from "../inbox/read-state";
 import type { NotificationChannel, NotificationService } from "../notifications/notifications";
 import { scheduleEvent } from "./observability";
-import { localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
+import { catchUpDecision, latestDue, localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
 import { storedScheduleSchema, type StoredSchedule } from "./schedules";
 
 export const SCHEDULE_WORKFLOW = "AgentsScheduleV1";
@@ -88,7 +88,7 @@ export class ScheduleRuntime {
     return { supported: false, taskKind: configuration.task.kind, result: null, wouldNotify: false };
   }
 
-  async occur(id: string, revision: number, scheduledAt: Date) {
+  async occur(id: string, revision: number, scheduledAt: Date, coalescedCount = 0) {
     return transaction(this.pool, async (db) => {
       const organization = (await db.query(`SELECT s.organization_id,o.schedules_enabled FROM agents_platform.schedules s
         JOIN agents_platform.organizations o ON o.id=s.organization_id WHERE s.id=$1`, [id])).rows[0];
@@ -112,7 +112,7 @@ export class ScheduleRuntime {
         : Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL AND role='owner' FOR SHARE", [row.organization_id, ownerAccountId])).rowCount);
       if (!ownerAllowed) {
         if (row.owner_kind === "workspace") await this.autoPause(db, id, "authority_lost");
-        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration });
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration, coalescedCount });
       }
 
       const version = (await db.query(`SELECT v.configuration FROM agents_platform.agent_versions v
@@ -120,32 +120,32 @@ export class ScheduleRuntime {
         WHERE v.organization_id=$1 AND v.id=$2 FOR SHARE OF v,a`, [row.organization_id, row.version_id])).rows[0];
       if (!version) {
         await this.autoPause(db, id, "version_unavailable");
-        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration, coalescedCount });
       }
       const agentConfiguration = agentConfigurationSchema.parse(version.configuration);
       if (!agentConfiguration.capabilities.schedules?.enabled || !agentConfiguration.capabilities.schedules.taskKinds.includes(configuration.task.kind)) {
         await this.autoPause(db, id, "capability_disabled");
-        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_CAPABILITY_DISABLED", configuration });
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_CAPABILITY_DISABLED", configuration, coalescedCount });
       }
-      if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration });
+      if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration, coalescedCount });
       try { await this.withRetry(db, () => this.assertAvailable?.(agentConfiguration) ?? Promise.resolve()); }
       catch (error) {
         if (!(error instanceof ScheduleFailure) || !(error.original instanceof PlatformError)) throw error instanceof ScheduleFailure ? error.original : error;
-        return this.record(db, { id, revision, key, scheduledAt, status: this.failureStatus(error), errorCode: error.original.code, configuration, result: this.failureResult(error) });
+        return this.record(db, { id, revision, key, scheduledAt, status: this.failureStatus(error), errorCode: error.original.code, configuration, result: this.failureResult(error), coalescedCount });
       }
 
       const overlap = await db.query(`SELECT 1 FROM agents_platform.schedule_occurrences o
         LEFT JOIN agents_platform.tasks t ON t.id=o.task_id
         WHERE o.schedule_id=$1 AND (o.status IN ('pending','running') OR t.state IN
           ('accepted','running','waiting_children','waiting_authority','reconciling','cancel_requested')) LIMIT 1`, [id]);
-      if (overlap.rowCount) return this.record(db, { id, revision, key, scheduledAt, status: "skipped_overlap", errorCode: "SCHEDULE_OVERLAP", configuration });
+      if (overlap.rowCount) return this.record(db, { id, revision, key, scheduledAt, status: "skipped_overlap", errorCode: "SCHEDULE_OVERLAP", configuration, coalescedCount });
 
       const zone = configuration.rule.kind === "daily" || configuration.rule.kind === "weekly" ? configuration.rule.timeZone : "UTC";
       const window = localDayWindow(zone, scheduledAt.getTime());
       const daily = (await db.query(`SELECT count(*)::int AS count FROM agents_platform.schedule_occurrences
         WHERE schedule_id=$1 AND created_at >= $2 AND created_at < $3 AND status IN ('pending','accepted','waiting_review','running','completed')`,
         [id, new Date(window.startMs), new Date(window.endMs)])).rows[0].count;
-      if (daily >= (configuration.maxOccurrencesPerDay ?? 1)) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_limit", errorCode: "SCHEDULE_DAILY_LIMIT", configuration });
+      if (daily >= (configuration.maxOccurrencesPerDay ?? 1)) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_limit", errorCode: "SCHEDULE_DAILY_LIMIT", configuration, coalescedCount });
 
       if (configuration.task.kind === "unread_digest" || configuration.task.kind === "workspace_digest") {
         const task = configuration.task;
@@ -153,11 +153,11 @@ export class ScheduleRuntime {
           const outcome = await this.withRetry<{ status: "completed"; notificationId?: string; result: unknown }>(db, () => task.kind === "unread_digest"
             ? this.unreadDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, ownerKind: row.owner_kind, ownerAccountId, configuration, task })
             : this.workspaceDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, configuration, task }));
-          return this.record(db, { id, revision, key, scheduledAt, configuration, ...outcome });
+          return this.record(db, { id, revision, key, scheduledAt, configuration, coalescedCount, ...outcome });
         } catch (error) {
           if (!(error instanceof ScheduleFailure)) throw error;
           if (!(error.original instanceof PlatformError)) throw error.original;
-          return this.record(db, { id, revision, key, scheduledAt, status: "failed", errorCode: error.original.code, configuration, result: this.failureResult(error) });
+          return this.record(db, { id, revision, key, scheduledAt, status: "failed", errorCode: error.original.code, configuration, result: this.failureResult(error), coalescedCount });
         }
       }
 
@@ -199,18 +199,18 @@ export class ScheduleRuntime {
               input: `${instruction}\n\nSchedule: ${configuration.name}\nTask: agent_prompt\nPrevious run: ${previous ? `${previous.status}${previous.error_code ? ` (${previous.error_code})` : ""}` : "none"}\nScheduled run at ${scheduledAt.toISOString()}.\nReturn the deliverable as the final answer; do not ask a question.`,
             });
           });
-          return this.record(db, { id, revision, key, scheduledAt, status: "accepted", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
+          return this.record(db, { id, revision, key, scheduledAt, status: "accepted", configuration, coalescedCount, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
         } catch (error) {
           if (!(error instanceof ScheduleFailure)) throw error;
           if (!(error.original instanceof PlatformError)) throw error.original;
           if (error.original.code === "CONCURRENCY_LIMIT" && (await db.query("SELECT 1 FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND status='waiting_review' LIMIT 1", [id])).rowCount) {
             await this.pauseForReviews(db, { id, organizationId: row.organization_id, ownerKind: row.owner_kind, ownerAccountId: row.owner_account_id, revision, configuration });
           }
-          return this.record(db, { id, revision, key, scheduledAt, status: this.failureStatus(error), errorCode: error.original.code, configuration, result: this.failureResult(error) });
+          return this.record(db, { id, revision, key, scheduledAt, status: this.failureStatus(error), errorCode: error.original.code, configuration, result: this.failureResult(error), coalescedCount });
         }
       }
 
-      return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_TASK_UNAVAILABLE", configuration });
+      return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_TASK_UNAVAILABLE", configuration, coalescedCount });
     });
   }
 
@@ -329,6 +329,22 @@ export class ScheduleRuntime {
     });
   }
 
+  /** Record one stale catch-up slot without executing it, then schedule the next future run. */
+  async skipStale(id: string, revision: number, scheduledAt: Date) {
+    return transaction(this.pool, async (db) => {
+      const row = (await db.query(`SELECT s.*,r.configuration FROM agents_platform.schedules s
+        JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
+        WHERE s.id=$1 FOR UPDATE OF s`, [id])).rows[0];
+      if (!row || row.state !== "active" || row.revision !== revision) return null;
+      const configuration = storedScheduleSchema.parse(row.configuration);
+      const key = occurrenceKey(revision, scheduledAt.getTime());
+      const prior = (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [id, key])).rows[0];
+      if (prior) return prior;
+      return this.record(db, { id, revision, key, scheduledAt, status: "skipped_stale", errorCode: "SCHEDULE_CATCH_UP_STALE", configuration,
+        nextAt: nextOccurrence(configuration.rule, Date.now()) });
+    });
+  }
+
   /**
    * Settle accepted agent tasks into their schedule occurrence. This is the only place task
    * outcomes become schedule failures, so a failed task affects the streak and owner notices.
@@ -435,15 +451,17 @@ export class ScheduleRuntime {
     taskId?: string;
     notificationId?: string;
     result?: unknown;
+    coalescedCount?: number;
+    nextAt?: number | null;
   }) {
-    const next = nextOccurrence(input.configuration.rule, input.scheduledAt.getTime());
+    const next = input.nextAt === undefined ? nextOccurrence(input.configuration.rule, input.scheduledAt.getTime()) : input.nextAt;
     const once = input.configuration.rule.kind === "once";
     const state = once && ["completed", "blocked_authority", "blocked_limit"].includes(input.status) ? "completed" : undefined;
     const inserted = (await db.query(`INSERT INTO agents_platform.schedule_occurrences
-      (id,schedule_id,revision,occurrence_key,scheduled_at,status,task_id,notification_id,result,error_code,started_at,completed_at)
-      VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now())
+      (id,schedule_id,revision,occurrence_key,scheduled_at,status,task_id,notification_id,result,error_code,coalesced_count,started_at,completed_at)
+      VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),now())
       ON CONFLICT(schedule_id,occurrence_key) DO NOTHING RETURNING *`,
-      [input.id, input.revision, input.key, input.scheduledAt, input.status, input.taskId ?? null, input.notificationId ?? null, input.result ?? null, input.errorCode ?? null])).rows[0];
+      [input.id, input.revision, input.key, input.scheduledAt, input.status, input.taskId ?? null, input.notificationId ?? null, input.result ?? null, input.errorCode ?? null, input.coalescedCount ?? 0])).rows[0];
     const event = input.status === "completed" ? "occurrence.completed" : input.status === "failed" ? "occurrence.failed"
       : input.status === "accepted" ? "occurrence.accepted" : input.status.startsWith("blocked") ? "occurrence.blocked" : "occurrence.skipped";
     scheduleEvent(event, { scheduleId: input.id, revision: input.revision, status: input.status,
@@ -492,7 +510,16 @@ export function createScheduleWorkflow(runtime: ScheduleRuntime) {
           const at = nextOccurrence(snapshot.rule, Math.max(now, snapshot.activatedAt), snapshot.activatedAt);
           if (at === null || at >= Date.parse(snapshot.expiresAt)) return;
           if (at > now) await ctx.sleep(at - now);
-          const result = await ctx.run(`occurrence:${tick}`, () => runtime.occur(input.id, input.revision, new Date(at)));
+          const decision = await ctx.run(`catchup:${tick}`, () => catchUpDecision(snapshot.rule, at, Date.now()));
+          if (decision === "skip") {
+            await ctx.run(`stale:${tick}`, () => runtime.skipStale(input.id, input.revision, new Date(at)));
+            if (snapshot.rule.kind === "once") return;
+            continue;
+          }
+          const due = decision === "coalesce"
+            ? await ctx.run(`due:${tick}`, () => latestDue(snapshot.rule, at, Date.now(), snapshot.activatedAt))
+            : { at, coalesced: 0 };
+          const result = await ctx.run(`occurrence:${tick}`, () => runtime.occur(input.id, input.revision, new Date(due.at), due.coalesced));
           if (!result) return;
           if (snapshot.rule.kind === "once") return;
         }

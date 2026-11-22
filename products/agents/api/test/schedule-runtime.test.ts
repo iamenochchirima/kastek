@@ -424,6 +424,21 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await runtime.occur(prompt.id, 1, new Date(start + 120_000))).status).toBe("accepted");
   });
 
+  it("records a stale catch-up skip and schedules the next future run", async () => {
+    const f = await fixture();
+    const stale = await runtime.skipStale(f.schedule.id, 1, new Date(Date.now() - 48 * 3_600_000));
+    expect(stale).toMatchObject({ status: "skipped_stale", error_code: "SCHEDULE_CATCH_UP_STALE" });
+    expect((await pool.query("SELECT state,failure_streak,next_occurrence_at FROM agents_platform.schedules WHERE id=$1", [f.schedule.id])).rows[0])
+      .toMatchObject({ state: "active", failure_streak: 0 });
+    expect((await pool.query("SELECT next_occurrence_at FROM agents_platform.schedules WHERE id=$1", [f.schedule.id])).rows[0].next_occurrence_at.getTime())
+      .toBeGreaterThan(Date.now());
+  });
+
+  it("records coalesced occurrences", async () => {
+    const f = await fixture();
+    expect((await runtime.occur(f.schedule.id, 1, new Date(), 2)).coalesced_count).toBe(2);
+  });
+
   it("completes a one-shot schedule after its task settles", async () => {
     const f = await fixture();
     await connectFixtureModel(pool, f.account.id, f.org.id);
