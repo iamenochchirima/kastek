@@ -59,4 +59,4 @@ Post-release review date: after the owner approves a production rollout
 - Per-member notification preferences, workspace defaults, ordered channel fallback, private-channel settlement, notification history, metrics and documented alert conditions are implemented. Long-term dashboards remain open.
 - WhatsApp utility-template approval and provider acceptance remain open before enabling WhatsApp in production. Deep links are implemented; template handling is external.
 - The worker must register `AgentsScheduleV1` before a schedule timer is dispatched, and the dispatcher must run outcome reconciliation and the expiry sweep.
-- The organization flag is the rollout control. Backfill and legacy-dispatcher rollback are not applicable because the legacy scheduler was removed.
+- The organization flag is the rollout control. Interval catch-up coalesces; stale daily, weekly and one-shot runs are skipped without a failure. Backfill and legacy-dispatcher rollback are not applicable because the legacy scheduler was removed.

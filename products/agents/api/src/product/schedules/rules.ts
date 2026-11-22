@@ -113,6 +113,18 @@ export function nextOccurrence(rule: ScheduleRule, from: number, activatedAt?: n
   return nextWeekly(rule, start);
 }
 
+/** Coalesce missed runs to the latest due instant, bounded to 1000 skipped slots. */
+export function latestDue(rule: ScheduleRule, first: number, now: number, activatedAt?: number): { at: number; coalesced: number } {
+  let at = first, coalesced = 0;
+  for (let index = 0; index < 1000; index++) {
+    const next = nextOccurrence(rule, at, activatedAt);
+    if (next === null || next > now) break;
+    at = next;
+    coalesced++;
+  }
+  return { at, coalesced };
+}
+
 export function nextOccurrences(rule: ScheduleRule, from: number, count: number, activatedAt?: number): number[] {
   const values: number[] = [];
   let cursor = from;

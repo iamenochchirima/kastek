@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   catchUpDecision,
   isTimeZone,
+  latestDue,
   localDayKey,
   localDayWindow,
   nextOccurrence,
@@ -89,6 +90,8 @@ describe("schedule rules", () => {
     expect(catchUpDecision(interval, 0, 60_000)).toBe("coalesce");
     expect(catchUpDecision(daily, at("2026-11-22T06:00:00Z"), at("2026-11-22T09:00:00Z"))).toBe("run");
     expect(catchUpDecision(daily, at("2026-11-22T06:00:00Z"), at("2026-11-22T13:00:00Z"))).toBe("skip");
+    const coalesced = latestDue(interval, at("2026-11-22T06:00:00Z"), at("2026-11-22T09:00:00Z"));
+    expect(coalesced).toEqual({ at: at("2026-11-22T09:00:00Z"), coalesced: 3 });
   });
 
   it("validates local times and zones", () => {
