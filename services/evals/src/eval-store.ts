@@ -657,6 +657,13 @@ export async function claimAttempts(pool: Pool, limit = 2): Promise<EvalAttempt[
          FROM evals.eval_attempts a
          JOIN evals.eval_runs r ON r.id=a.run_id
          WHERE a.status='pending' AND r.status IN ('pending','running')
+           AND NOT EXISTS (
+             SELECT 1 FROM evals.eval_attempts busy
+             JOIN evals.eval_runs br ON br.id=busy.run_id
+             WHERE busy.status='running'
+               AND br.agent_ref_id=r.agent_ref_id
+               AND busy.started_at > now() - interval '10 minutes'
+           )
          ORDER BY a.started_at NULLS FIRST, a.id
          FOR UPDATE OF a SKIP LOCKED
          LIMIT $1
