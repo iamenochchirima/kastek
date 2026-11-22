@@ -7,6 +7,7 @@ import {
   connectedToolAuthorityIds,
   executionGrantSchema,
   sourceAuthorityIds,
+  type AgentConfiguration,
 } from "../../contracts/contracts";
 import { restateServiceName } from "../../contracts/restate-names";
 import { contextGrantCeiling } from "../../execution/models/settings";
@@ -25,7 +26,7 @@ export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number }
 const missing = () => new PlatformError("SCHEDULE_NOT_FOUND", 404, "Schedule not found");
 
 export class ScheduleRuntime {
-  constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService) {}
+  constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService, readonly assertAvailable?: (configuration: AgentConfiguration) => Promise<void>) {}
 
   async snapshot(id: string, revision: number): Promise<ScheduleSnapshot | null> {
     const row = (await this.pool.query(`SELECT s.state,r.configuration,r.created_at AS activated_at
@@ -91,6 +92,8 @@ export class ScheduleRuntime {
         return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_CAPABILITY_DISABLED", configuration });
       }
       if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration });
+      try { await this.assertAvailable?.(agentConfiguration); }
+      catch (error) { if (error instanceof PlatformError) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: error.code, configuration }); throw error; }
 
       const overlap = await db.query(`SELECT 1 FROM agents_platform.schedule_occurrences o
         LEFT JOIN agents_platform.tasks t ON t.id=o.task_id
@@ -188,7 +191,7 @@ export class ScheduleRuntime {
             input: `${configuration.task.instruction}\n\nScheduled run at ${scheduledAt.toISOString()}. Return the deliverable as the final answer; do not ask a question.`,
           });
           await db.query("RELEASE SAVEPOINT schedule_admission");
-          return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
+          return this.record(db, { id, revision, key, scheduledAt, status: "accepted", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
         } catch (error) {
           await db.query("ROLLBACK TO SAVEPOINT schedule_admission");
           if (error instanceof PlatformError) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: error.code, configuration });

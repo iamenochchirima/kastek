@@ -216,7 +216,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       maxOccurrencesPerDay: 20,
     });
     const occurrence = await runtime.occur(prompt.id, 1, new Date());
-    expect(occurrence.status).toBe("completed");
+    expect(occurrence.status).toBe("accepted");
     expect(occurrence.task_id).toBeTruthy();
     const task = (await pool.query("SELECT principal,caller_client_id,version_id FROM agents_platform.tasks WHERE id=$1", [occurrence.task_id])).rows[0];
     expect(task.principal).toEqual({ kind: "schedule", id: prompt.id, ownerAccountId: f.account.id });

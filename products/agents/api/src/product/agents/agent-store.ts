@@ -113,8 +113,9 @@ export class AgentStore extends AuthorityStore {
       if ((await db.query(`SELECT 1 FROM agents_platform.channel_outbound o JOIN agents_platform.channel_deployments d ON d.id=o.deployment_id
         WHERE d.organization_id=$1 AND d.agent_id=$2 AND o.state='sending' LIMIT 1`,[organizationId,agent.id])).rowCount)
         throw new PlatformError("AGENT_DELIVERY_ACTIVE",409,"Wait for active message delivery to finish before deleting");
-      await db.query(`UPDATE agents_platform.automations a SET state='paused',updated_at=now() FROM agents_platform.automation_revisions r JOIN agents_platform.agent_versions v ON v.id=r.version_id
-        WHERE a.organization_id=$1 AND a.id=r.automation_id AND a.revision=r.revision AND v.agent_id=$2 AND a.state='active'`,[organizationId,agent.id]);
+      await db.query(`UPDATE agents_platform.schedules s SET state='paused',auto_paused_reason='agent_deleted',updated_at=now()
+        FROM agents_platform.schedule_revisions r JOIN agents_platform.agent_versions v ON v.id=r.version_id
+        WHERE s.organization_id=$1 AND s.id=r.schedule_id AND s.revision=r.revision AND v.agent_id=$2 AND s.state='active'`,[organizationId,agent.id]);
       await db.query(`UPDATE agents_platform.execution_grants SET revoked_at=now() WHERE organization_id=$1 AND revoked_at IS NULL
         AND version_id IN (SELECT id FROM agents_platform.agent_versions WHERE organization_id=$1 AND agent_id=$2)`,[organizationId,agent.id]);
       await db.query("UPDATE agents_platform.agents SET deleted_at=now(),updated_at=now() WHERE organization_id=$1 AND id=$2",[organizationId,agent.id]);

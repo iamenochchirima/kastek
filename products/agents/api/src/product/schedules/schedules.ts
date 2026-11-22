@@ -8,6 +8,7 @@ import {
   executionGrantSchema,
   requestDigest,
   sourceAuthorityIds,
+  type AgentConfiguration,
 } from "../../contracts/contracts";
 import type { VersionRecord } from "../../contracts/records";
 import { requestTreeCancellation } from "../../execution/lifecycle/execution";
@@ -87,6 +88,7 @@ const scheduleBaseSchema = z.strictObject({
   maxOccurrencesPerDay: z.number().int().min(1).max(20).optional(),
   overlapPolicy: z.enum(["skip", "queue"]).default("skip"),
   catchUpPolicy: z.enum(["coalesce", "skip_stale"]).default("coalesce"),
+  reviewerAccountId: z.uuid().optional(),
   expiresAt: z.iso.datetime({ offset: true }),
 });
 
@@ -135,6 +137,7 @@ function dto(row: Record<string, any>, configuration: StoredSchedule) {
     task: configuration.task,
     rule: configuration.rule,
     delivery: configuration.delivery,
+    reviewerAccountId: configuration.reviewerAccountId ?? null,
     maxOccurrencesPerDay: configuration.maxOccurrencesPerDay,
     overlapPolicy: configuration.overlapPolicy,
     catchUpPolicy: configuration.catchUpPolicy,
@@ -145,7 +148,7 @@ function dto(row: Record<string, any>, configuration: StoredSchedule) {
 }
 
 export class ScheduleService {
-  constructor(readonly pool: Pool) {}
+  constructor(readonly pool: Pool, readonly assertAvailable?: (configuration: AgentConfiguration) => Promise<void>) {}
 
   private async member(db: Pool | PoolClient, scope: ScheduleScope, ownerOnly = false) {
     const row = await db.query(`SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2
@@ -179,10 +182,10 @@ export class ScheduleService {
       [scope.organizationId, parsed.versionId, parsed.agentId])).rows[0];
     if (!version) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Choose a published agent version");
     const configuration = agentConfigurationSchema.parse(version.configuration);
+    await this.assertAvailable?.(configuration);
     if (configuration.executionKind !== "business") throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Schedules require a business agent");
     if (!configuration.capabilities.schedules?.enabled) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Enable Schedules on this agent version");
     if (!configuration.capabilities.schedules.taskKinds.includes(parsed.task.kind)) throw new PlatformError("SCHEDULE_TASK_DENIED", 403, "This agent does not allow this schedule task");
-    if (configuration.capabilities.workflows.enabled && parsed.task.kind === "agent_prompt") throw new PlatformError("SCHEDULE_TASK_DENIED", 403, "Use Automations for report delivery until schedules migrate reports");
     if (configuration.memory.enabled) throw new PlatformError("SCHEDULE_VERSION_DENIED", 403, "Schedules cannot use personal memory");
 
     const rule = parsed.rule;
@@ -229,11 +232,14 @@ export class ScheduleService {
     if (organizationCount >= 250) throw new PlatformError("SCHEDULE_LIMIT", 429, "This workspace has reached its schedule limit");
 
     const maxOccurrencesPerDay = parsed.maxOccurrencesPerDay ?? (parsed.task.kind === "agent_prompt" ? 20 : 1);
+    const reviewerAccountId = parsed.reviewerAccountId ?? scope.accountId;
+    if (!(await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL FOR SHARE", [scope.organizationId, reviewerAccountId])).rowCount) throw deny();
     const operations = operationsForConfiguration(configuration);
     return storedScheduleSchema.parse({
       ...parsed,
       expiresAt,
       maxOccurrencesPerDay,
+      reviewerAccountId,
       authority: {
         creatorAccountId: scope.accountId,
         agentId: parsed.agentId,
@@ -353,7 +359,7 @@ export class ScheduleService {
         [id, revision, state, configuration.name, next === null ? null : new Date(next)]);
       await db.query("INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision) VALUES($1,$2) ON CONFLICT DO NOTHING", [id, revision]);
       if (kind === "revoke") {
-        await db.query(`UPDATE agents_platform.execution_grants SET revoked_at=now() WHERE principal->>'kind'='automation' AND principal->>'id'=$1`, [id]);
+        await db.query(`UPDATE agents_platform.execution_grants SET revoked_at=now() WHERE principal->>'kind'='schedule' AND principal->>'id'=$1`, [id]);
       }
       const result = dto({ ...row, revision, state, name: configuration.name, next_occurrence_at: next === null ? null : new Date(next), updated_at: new Date() }, configuration);
       await db.query("INSERT INTO agents_platform.schedule_mutations VALUES($1,$2,$3,$4)", [id, operationId, digest, result]);

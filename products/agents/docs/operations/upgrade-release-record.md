@@ -48,13 +48,13 @@ Analytics events and success metrics: schedule.created, edited, paused, resumed,
 Logs, metrics, dashboards, and alerts: structured schedule lifecycle logs without message content; metrics and dashboards remain open
 User, API, internal, and operational documentation: application-api.md, platform-inventory.md, README.md, ADR 0006, operations/schedules.md
 Validation evidence: 39 focused schedule and notification tests; Agents API typecheck (one pre-existing application detail error); Agents web typecheck and production build; 2,637-file product boundary check; 86 of 96 selected existing tests pass with the same 10 failures as base 8f0b20e56
-Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; the legacy Automations report path remains available
+Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; reports also use schedules and pause with them
 Post-release review date: after the owner approves a production rollout
 ```
 
 ## Schedules release decisions
 
 - No production release, production migration or push is authorized by this record.
-- Legacy report Automations remain a separate path until the report task kind and review authority are migrated.
+- Reports use the same schedule path. The report delivery tool keeps its reviewed delivery step.
 - Per-member notification preferences, ordered channel fallback, metrics and dashboards remain open.
 - The worker must register `AgentsScheduleV1` before a schedule timer is dispatched.

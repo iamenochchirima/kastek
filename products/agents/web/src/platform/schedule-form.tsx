@@ -43,6 +43,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
   const [expiresAt, setExpiresAt] = useState(localDateTime(schedule?.expiresAt ?? new Date(Date.now() + 90 * 86_400_000).toISOString()));
   const [maxOccurrencesPerDay, setMaxOccurrencesPerDay] = useState(schedule?.maxOccurrencesPerDay ?? (taskKind === "agent_prompt" ? 20 : 1));
   const [scope, setScope] = useState<"member" | "workspace">(schedule?.scope ?? "member");
+  const [reviewerAccountId, setReviewerAccountId] = useState(schedule?.reviewerAccountId ?? "");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
 
   function toggleChannel(channel: (typeof channels)[number]) {
@@ -83,6 +84,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
         delivery: { channels: selectedChannels },
         expiresAt: new Date(expiresAt).toISOString(),
         maxOccurrencesPerDay,
+        ...(reviewerAccountId.trim() ? { reviewerAccountId: reviewerAccountId.trim() } : {}),
         ...(schedule ? { expectedRevision: schedule.revision } : {}),
       }, schedule ? "PATCH" : "POST");
       await onSaved();
@@ -137,6 +139,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
           <label className="block space-y-2 text-sm">First run<Input required type="datetime-local" value={anchor} onChange={(event) => setAnchor(event.target.value)} /></label>
           <label className="block space-y-2 text-sm">Interval in seconds<Input required type="number" min={900} value={everySeconds} onChange={(event) => setEverySeconds(Number(event.target.value))} /></label>
         </div> : null}
+        {versions.find((item) => item.version.id === versionId)?.version.configuration.capabilities.workflows.enabled ? <label className="block space-y-2 text-sm">Report reviewer account<Input value={reviewerAccountId} onChange={(event) => setReviewerAccountId(event.target.value)} placeholder="Defaults to the schedule owner" /></label> : null}
         <fieldset className="space-y-2 text-sm"><legend>Deliver to</legend><div className="flex flex-wrap gap-3">{channels.map((channel) => <label key={channel} className="flex items-center gap-2"><input type="checkbox" checked={selectedChannels.includes(channel)} onChange={() => toggleChannel(channel)} />{channel === "in_app" ? "In app" : channel === "email" ? "Email" : channel === "whatsapp" ? "WhatsApp" : "Telegram"}</label>)}</div></fieldset>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-2 text-sm">Expires at<Input required type="datetime-local" value={expiresAt} max={localDateTime(new Date(Date.now() + 365 * 86_400_000).toISOString())} onChange={(event) => setExpiresAt(event.target.value)} /></label>

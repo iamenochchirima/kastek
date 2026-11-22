@@ -28,6 +28,16 @@ export async function resolveScheduleOwner(db: Db, organizationId: string, princ
   return principal.ownerAccountId;
 }
 
+export async function resolveScheduleReviewer(db: Db, organizationId: string, rootTaskId: string): Promise<string> {
+  const row = (await db.query(`SELECT r.configuration->>'reviewerAccountId' AS reviewer
+    FROM agents_platform.schedule_occurrences o
+    JOIN agents_platform.schedules a ON a.id=o.schedule_id
+    JOIN agents_platform.schedule_revisions r ON r.schedule_id=o.schedule_id AND r.revision=o.revision
+    WHERE o.task_id=$1 AND a.organization_id=$2`, [rootTaskId, organizationId])).rows[0];
+  if (!row?.reviewer) return denied();
+  return row.reviewer;
+}
+
 export async function assertScheduleAdmission(db: Db, authority: AdmissionAuthority, version: VersionRecord): Promise<void> {
   const principal = authority.principal;
   if (principal.kind !== "schedule" || authority.product !== "agents" || authority.callerClientId !== "agents-schedule" ||

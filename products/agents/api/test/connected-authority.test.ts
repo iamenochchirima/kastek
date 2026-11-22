@@ -6,7 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentConfigurationSchema, assertGrantAuthority, connectedToolAuthorityIds, defaultBusinessConfiguration,
   executionGrantSchema, type AgentConfiguration } from "../src/contracts/contracts";
 import { contextGrantCeiling } from "../src/execution/models/settings";
-import { AutomationService } from "../src/product/automations/automations";
+import { ScheduleService } from "../src/product/schedules/schedules";
+import { ScheduleRuntime } from "../src/product/schedules/schedule-runtime";
+import { ReadState } from "../src/product/inbox/read-state";
+import { NotificationService } from "../src/product/notifications/notifications";
 import { operationsForConfiguration } from "../src/platform/access/grant-operations";
 import { PlatformStore } from "../src/product/agents/store";
 import { setupPlatformSchema } from "../src/composition/setup";
@@ -101,6 +104,7 @@ const dbUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const bindings = await catalogs.selectBindings(scope, { operationId: randomUUID(), connectionId: connection.id, expectedRevision: 1,
       catalogId: catalog.id, selections: names.map(providerOperation => ({ providerOperation, resources: connection.resources })) });
     const config = defaultBusinessConfiguration(); config.tools = ["agents.delegate"];
+    config.capabilities.schedules = { enabled: true, maxActive: 10, taskKinds: ["agent_prompt"] };
     config.capabilities.delegation = { enabled: true, maxChildren: 2, maxDepth: 1, bindings: [] };
     for (let index = 0; index < 2; index++) {
       const ids = bindings.slice(index * 2, index * 2 + 2).map(binding => binding.id);
@@ -130,10 +134,13 @@ const dbUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await store.createGrant({ accountId: f.account.id, grant });
     const { task } = await store.admitTask({ authority, versionId: version.id, grantId: grant.id, requestKey: randomUUID(), input: "Delegate research and compare the evidence." });
     expect((await loadExecution(pool, task.id)).connectedBindings).toEqual([]);
-    const service = new AutomationService(pool);
-    const automation = await service.create(f.scope, randomUUID(), { name: "Research", versionId: version.id, input: "Research the approved repository",
-      expiresAt: new Date(Date.now() + 86400_000).toISOString(), schedule: { kind: "interval", anchor: new Date().toISOString(), everySeconds: 60 } });
-    const occurrence = await service.occur(automation.id, 1, randomUUID(), new Date());
+    const service = new ScheduleService(pool);
+    const schedule = await service.create(f.scope, randomUUID(), { name: "Research", scope: "member", agentId: f.root.id, versionId: version.id,
+      task: { kind: "agent_prompt", instruction: "Research the approved repository" },
+      rule: { kind: "interval", anchor: new Date().toISOString(), everySeconds: 3600 }, delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20, expiresAt: new Date(Date.now() + 86400_000).toISOString() });
+    const runtime = new ScheduleRuntime(pool, new ReadState(pool), new NotificationService(pool));
+    const occurrence = await runtime.occur(schedule.id, 1, new Date());
     expect(occurrence.status).toBe("accepted");
     const saved = (await pool.query("SELECT g.connected_tool_binding_ids,g.operations FROM agents_platform.execution_grants g JOIN agents_platform.tasks t ON t.grant_id=g.id WHERE t.id=$1", [occurrence.task_id])).rows[0];
     expect([...saved.connected_tool_binding_ids].sort()).toEqual([...ids].sort());

@@ -35,12 +35,12 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
   it("lists actual agent/default/schedule dependencies and paginates without credential material", async () => {
     const f = await fixture(); await models.setDefault(f.scope, { connectionId: f.connection.id, modelId: "model-one", expectedRevision: null });
     const version = await platform.createVersion({ ...f.scope, agentId: f.agent.id, expectedRevision: 1 });
-    const automation = randomUUID();
-    await pool.query("INSERT INTO agents_platform.automations(id,organization_id,owner_account_id,name) VALUES($1,$2,$3,'Daily support')", [automation, f.scope.organizationId, f.scope.accountId]);
-    await pool.query("INSERT INTO agents_platform.automation_revisions(automation_id,revision,version_id,configuration) VALUES($1,1,$2,'{}')", [automation, version.id]);
+    const schedule = randomUUID();
+    await pool.query("INSERT INTO agents_platform.schedules(id,organization_id,owner_kind,owner_account_id,created_by_account_id,name,state,revision) VALUES($1,$2,'member',$3,$3,'Daily support','active',1)", [schedule, f.scope.organizationId, f.scope.accountId]);
+    await pool.query("INSERT INTO agents_platform.schedule_revisions(schedule_id,revision,agent_id,version_id,configuration,created_by_account_id) VALUES($1,1,$2,$3,'{}',$4)", [schedule, f.agent.id, version.id, f.scope.accountId]);
     const scheduledRoutes = { primary: { binding: { connectionId: f.connection.id } } };
-    await pool.query("INSERT INTO agents_platform.automation_model_routes(automation_id,revision,organization_id,version_id,routes,snapshot_digest) VALUES($1,1,$2,$3,$4,$5)",
-      [automation, f.scope.organizationId, version.id, scheduledRoutes, requestDigest(scheduledRoutes)]);
+    await pool.query("INSERT INTO agents_platform.schedule_model_routes(schedule_id,revision,organization_id,version_id,routes,snapshot_digest) VALUES($1,1,$2,$3,$4,$5)",
+      [schedule, f.scope.organizationId, version.id, scheduledRoutes, requestDigest(scheduledRoutes)]);
     const grant = randomUUID(), conversation = randomUUID(), principal = { kind: "human", issuer: "https://identity.example.test", subject: "fixture" };
     await pool.query(`INSERT INTO agents_platform.execution_grants(id,product,organization_id,resource_id,caller_client_id,principal,version_id,operations,max_input_bytes,max_output_tokens,expires_at)
       VALUES($1,'agents',$2,$3,'agents-execution',$4,$5,'["model.reply"]',8192,1024,now()+interval '1 hour')`, [grant, f.scope.organizationId, f.agent.id, principal, version.id]);
@@ -52,13 +52,13 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       await pool.query("INSERT INTO agents_platform.task_model_routes(task_id,organization_id,routes,snapshot_digest) VALUES($1,$2,$3,$4)", [task, f.scope.organizationId, { primary: { binding: { connectionId: f.connection.id } } }, "a".repeat(64)]);
     }
     const first = await f.app.inject({ url: `/api/organizations/${f.scope.organizationId}/model-providers/${f.connection.id}/dependencies` });
-    expect(first.statusCode, first.body).toBe(200); expect(first.json()).toMatchObject({ total: 2, defaultModel: { modelId: "model-one" }, activeTasks: 1, uncertainTasks: 1 });
-    expect(first.json().entries.map((entry: { kind: string }) => entry.kind)).toEqual(["agent", "schedule"]); expect(first.body).not.toContain("fixture-key");
+    expect(first.statusCode, first.body).toBe(200); expect(first.json()).toMatchObject({ total: 3, defaultModel: { modelId: "model-one" }, activeTasks: 1, uncertainTasks: 1 });
+    expect(first.json().entries.map((entry: { kind: string }) => entry.kind)).toEqual(["agent", "agent", "schedule"]); expect(first.body).not.toContain("fixture-key");
     for (let i = 0; i < 51; i++) await platform.createAgent({ ...f.scope, name: `Additional ${i}`, configuration: f.configuration });
     const page = (await f.app.inject({ url: `/api/organizations/${f.scope.organizationId}/model-providers/${f.connection.id}/dependencies` })).json();
-    expect(page.entries).toHaveLength(50); expect(page.total).toBe(53); expect(page.nextCursor).toBeTruthy();
+    expect(page.entries).toHaveLength(50); expect(page.total).toBe(54); expect(page.nextCursor).toBeTruthy();
     const next = (await f.app.inject({ url: `/api/organizations/${f.scope.organizationId}/model-providers/${f.connection.id}/dependencies?cursor=${encodeURIComponent(page.nextCursor)}` })).json();
-    expect(next.entries).toHaveLength(3); expect(next.nextCursor).toBeNull(); await f.app.close();
+    expect(next.entries).toHaveLength(4); expect(next.nextCursor).toBeNull(); await f.app.close();
   });
   it("reconnect alone never restores use; explicit authorization binds current connection and agent revisions", async () => {
     const f = await fixture(); await platform.createVersion({ ...f.scope, agentId: f.agent.id, expectedRevision: 1 });

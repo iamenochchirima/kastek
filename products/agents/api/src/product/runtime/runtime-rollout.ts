@@ -28,7 +28,7 @@ type Agent = {
   draft_revision: number;
 };
 type Target = {
-  kind: "definition" | "website" | "channel" | "product" | "automation";
+  kind: "definition" | "website" | "channel" | "product" | "schedule";
   id: string;
   versionId: string;
   revision?: number;
@@ -126,8 +126,8 @@ async function plan(db: PoolClient, lock: boolean): Promise<Plan> {
   targets.push(...channels.map(row => ({ kind: "channel" as const, id: row.id, versionId: row.version_id, revision: row.revision })));
   const products = (await db.query(`SELECT f.product,f.tenant_id,f.feature_id,f.version_id,f.revision,f.managed_configuration_digest,f.managed_capability_baseline FROM agents_platform.product_execution_features f JOIN agents_platform.agents a ON a.id=f.agent_id AND a.organization_id=f.organization_id JOIN agents_platform.product_execution_tenants t ON t.product=f.product AND t.tenant_id=f.tenant_id WHERE a.deleted_at IS NULL AND f.enabled AND t.revoked_at IS NULL ORDER BY f.product,f.tenant_id,f.feature_id${lock ? " FOR UPDATE OF f" : ""}`)).rows;
   targets.push(...products.map(row => ({ kind: "product" as const, id: row.feature_id, product: row.product, tenantId: row.tenant_id, versionId: row.version_id, revision: row.revision, managedDigest: row.managed_configuration_digest, managedBaseline: row.managed_capability_baseline })));
-  const automations = (await db.query(`SELECT a.id,a.revision,r.version_id,r.configuration FROM agents_platform.automations a JOIN agents_platform.automation_revisions r ON r.automation_id=a.id AND r.revision=a.revision JOIN agents_platform.agent_versions v ON v.id=r.version_id JOIN agents_platform.agents g ON g.id=v.agent_id AND g.organization_id=v.organization_id WHERE a.state='active' AND g.deleted_at IS NULL ORDER BY a.id${lock ? " FOR UPDATE OF a" : ""}`)).rows;
-  targets.push(...automations.map(row => ({ kind: "automation" as const, id: row.id, versionId: row.version_id, revision: row.revision, configuration: row.configuration })));
+  const schedules = (await db.query(`SELECT s.id,s.revision,r.version_id,r.configuration FROM agents_platform.schedules s JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision JOIN agents_platform.agent_versions v ON v.id=r.version_id JOIN agents_platform.agents g ON g.id=v.agent_id AND g.organization_id=v.organization_id WHERE s.state='active' AND g.deleted_at IS NULL ORDER BY s.id${lock ? " FOR UPDATE OF s" : ""}`)).rows;
+  targets.push(...schedules.map(row => ({ kind: "schedule" as const, id: row.id, versionId: row.version_id, revision: row.revision, configuration: row.configuration })));
   const needed = new Set<string>();
   function include(id: string, path = new Set<string>()) {
     if (path.has(id))
@@ -195,7 +195,7 @@ async function plan(db: PoolClient, lock: boolean): Promise<Plan> {
   (SELECT count(*)::int FROM agents_platform.website_deployments WHERE revoked_at IS NOT NULL OR paused) AS inactive_websites,
   (SELECT count(*)::int FROM agents_platform.channel_deployments WHERE state<>'active') AS inactive_channels,
   (SELECT count(*)::int FROM agents_platform.product_execution_features WHERE NOT enabled) AS disabled_features,
-  (SELECT count(*)::int FROM agents_platform.automations WHERE state<>'active') AS inactive_automations,
+  (SELECT count(*)::int FROM agents_platform.schedules WHERE state<>'active') AS inactive_schedules,
   (SELECT count(*)::int FROM agents_platform.evaluation_trial_channels) AS evaluation_websites`)).rows[0] as Record<string, number>;
   const digest = requestDigest({ revision: runtimeRolloutRevision, currentRuntime, agents: agents.map(agent => [agent.id, agent.draft_revision, requestDigest(agent.draft)]), targets, changes: changes.map(change => [change.previous.id, change.id, change.number, change.draftRevision, change.composition.digest]) });
   return { agents, targets, changes, digest, busyTasks, excluded };
@@ -251,10 +251,10 @@ export async function applyRuntimeRollout(pool: Pool, expectedDigest: string): P
         result = await db.query("UPDATE agents_platform.product_execution_features SET version_id=$4,revision=greatest(revision+1,$7),managed_configuration_digest=$8,managed_capability_baseline=$9,updated_at=now() WHERE product=$1 AND tenant_id=$2 AND feature_id=$3 AND version_id=$5 AND revision=$6 AND enabled", [target.product, target.tenantId, target.id, change.id, target.versionId, target.revision, Math.max(...value.changes.filter(item => item.previous.agent_id === change.previous.agent_id).flatMap(item => [item.number, item.draftRevision + 1])), target.managedDigest === requestDigest(change.previous.configuration) ? requestDigest(change.configuration) : target.managedDigest ?? null, remapBaseline(target.managedBaseline, mapped)]);
       else {
         const revision = target.revision! + 1, configuration = { ...target.configuration, versionId: change.id };
-        await db.query("INSERT INTO agents_platform.automation_revisions(automation_id,revision,version_id,configuration) VALUES($1,$2,$3,$4)", [target.id, revision, change.id, configuration]);
-        await db.query("INSERT INTO agents_platform.automation_model_routes(automation_id,revision,organization_id,version_id,routes,snapshot_digest) SELECT automation_id,$3,organization_id,$4,routes,snapshot_digest FROM agents_platform.automation_model_routes WHERE automation_id=$1 AND revision=$2", [target.id, target.revision, revision, change.id]);
-        result = await db.query("UPDATE agents_platform.automations SET revision=$3,updated_at=now() WHERE id=$1 AND revision=$2 AND state='active'", [target.id, target.revision, revision]);
-        await db.query("INSERT INTO agents_platform.automation_timer_outbox(automation_id,revision) VALUES($1,$2)", [target.id, revision]);
+        await db.query("INSERT INTO agents_platform.schedule_revisions(schedule_id,revision,agent_id,version_id,configuration,created_by_account_id) SELECT schedule_id,$3,agent_id,$4::uuid,jsonb_set(jsonb_set(configuration,'{versionId}',to_jsonb($4::text)),'{authority,versionId}',to_jsonb($4::text)),created_by_account_id FROM agents_platform.schedule_revisions WHERE schedule_id=$1 AND revision=$2", [target.id, target.revision, revision, change.id]);
+        await db.query("INSERT INTO agents_platform.schedule_model_routes(schedule_id,revision,organization_id,version_id,routes,snapshot_digest) SELECT schedule_id,$3,organization_id,$4,routes,snapshot_digest FROM agents_platform.schedule_model_routes WHERE schedule_id=$1 AND revision=$2", [target.id, target.revision, revision, change.id]);
+        result = await db.query("UPDATE agents_platform.schedules SET revision=$3,updated_at=now() WHERE id=$1 AND revision=$2 AND state='active'", [target.id, target.revision, revision]);
+        await db.query("INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision) VALUES($1,$2)", [target.id, revision]);
       }
       if (!result.rowCount)
         changed();
