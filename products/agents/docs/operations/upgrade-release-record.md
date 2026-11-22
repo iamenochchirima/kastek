@@ -33,3 +33,28 @@ Post-release review date: after the owner approves and completes a production ro
   in this inventory.
 - Consumer cutover and deletion of retired routes are follow-on work; see
   `architecture/consumer-retirement.md`.
+
+## Schedules follow-on release record (draft)
+
+```text
+Change: Schedules capability and typed unread/workspace digests
+Owner: iamenochchirima
+Risk: high
+Affected services and user surfaces: Agents API, worker, standalone web UI, agent schedule tools
+Platform release version or release ID: branch feat/agents-schedules; no production release
+API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox and model routes (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); all additive
+Feature flag or rollout method: the Schedules capability per agent version; no production rollout without owner approval
+Analytics events and success metrics: schedule.created, edited, paused, resumed, revoked, run_now, skip_next and occurrence lifecycle logs; no product analytics events or dashboards yet
+Logs, metrics, dashboards, and alerts: structured schedule lifecycle logs without message content; metrics and dashboards remain open
+User, API, internal, and operational documentation: application-api.md, platform-inventory.md, README.md, ADR 0006, operations/schedules.md
+Validation evidence: 39 focused schedule and notification tests; Agents API typecheck (one pre-existing application detail error); Agents web typecheck and production build; 2,637-file product boundary check; 86 of 96 selected existing tests pass with the same 10 failures as base 8f0b20e56
+Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; the legacy Automations report path remains available
+Post-release review date: after the owner approves a production rollout
+```
+
+## Schedules release decisions
+
+- No production release, production migration or push is authorized by this record.
+- Legacy report Automations remain a separate path until the report task kind and review authority are migrated.
+- Per-member notification preferences, ordered channel fallback, metrics and dashboards remain open.
+- The worker must register `AgentsScheduleV1` before a schedule timer is dispatched.
