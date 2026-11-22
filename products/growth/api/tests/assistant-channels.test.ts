@@ -5,14 +5,17 @@ import { readConfig } from "../src/config.js";
 import type { CoreContext } from "../src/context.js";
 import { ApiError } from "../src/error.js";
 import {
+  createSocialAgent,
   draftSocialComment,
   linkAssistantChannel,
   listAssistantChannels,
+  listSocialAgents,
   listSocialComments,
   replySocialComment,
   socialChannelViews,
   telegramChannelViews,
   unlinkAssistantChannel,
+  unlinkSocialAgent,
   whatsappChannelViews,
   type ChannelAdminClient,
 } from "../src/agents/assistant-channels.js";
@@ -463,4 +466,56 @@ test("drafting and replying to a comment use signed admin operations and the rev
   assert.equal(replyRequest.commentId, commentId);
   assert.equal(replyRequest.text, "Yes, we deliver.");
   assert.equal(replyRequest.requestKey, requestKey);
+});
+
+test("creating a dedicated Growth social agent creates the Agents agent and stores a non-assistant grant", async () => {
+  const requests: GrowthChannelAdminRequest[] = [];
+  const admin: ChannelAdminClient = async (_config, request) => {
+    requests.push(request);
+    if (request.operation === "social.create")
+      return { version: "1", requestId: request.requestId, operation: request.operation, targetAgentId: agentId,
+        connection: { id: connectionId, organizationId: agentId, kind: "facebook", name: "Sandwich Baron Page",
+          assetId: "page-1", mode: "growth_managed", state: "active", revision: 2, credentialRevision: 0, metadata: {},
+          createdAt: "2026-11-22T10:00:00.000Z", updatedAt: "2026-11-22T10:00:01.000Z" },
+        deployment: { id: connectionId, organizationId: agentId, connectionId, agentId, versionId: connectionId,
+          state: "active", revision: 1, createdAt: "2026-11-22T10:00:00.000Z", updatedAt: "2026-11-22T10:00:01.000Z" } } as GrowthChannelAdminResponse;
+    if (request.operation === "social.list")
+      return { version: "1", requestId: request.requestId, operation: request.operation, agents: [{
+        agentId, name: "Sandwich Baron support", provider: "facebook", connectionId, providerAssetId: "page-1",
+        state: "active", comments: true, messages: true, grantId: "99999999-9999-4999-8999-999999999999",
+      }] } as GrowthChannelAdminResponse;
+    if (request.operation === "growth.unlink")
+      return { version: "1", requestId: request.requestId, operation: request.operation, status: "revoked" } as GrowthChannelAdminResponse;
+    throw Error(`unexpected ${request.operation}`);
+  };
+  const inserts: Array<{ sql: string; values: unknown[] }> = [];
+  const pool = {
+    async query(sql: string, values?: unknown[]) {
+      if (sql.includes("provider IN ('FACEBOOK','INSTAGRAM')") || sql.includes('"sourceType"=\'SOCIAL\'')) return { rows: [socialRow()] };
+      if (sql.includes('FROM "GrowthAgentChannelGrant"')) return { rows: [{ id: "99999999-9999-4999-8999-999999999999", agentsConnectionId: connectionId }] };
+      inserts.push({ sql, values: values ?? [] });
+      return { rows: [] };
+    },
+  };
+  const core = { config: config(), pool } as unknown as CoreContext;
+  const created = await createSocialAgent(core, {
+    actor, orgId, userId: "growth-user-1", provider: "facebook", connectionId: "growth-facebook-1",
+    name: "Sandwich Baron support", instructions: "Help with orders and delivery.", scope: "both",
+  }, admin);
+  assert.equal(created.agentId, agentId);
+  assert.equal(created.comments, true);
+  assert.equal(created.messages, true);
+  const create = requests.find((request) => request.operation === "social.create") as Extract<GrowthChannelAdminRequest, { operation: "social.create" }>;
+  assert.equal(create.scope, "both");
+  assert.equal(create.providerAssetId, "page-1");
+  const insert = inserts.find((item) => item.sql.includes('INSERT INTO "GrowthAgentChannelGrant"'));
+  assert.ok(insert);
+  assert.deepEqual(JSON.parse(String(insert!.values[10])), ["comments.manage", "messaging.inbound", "messaging.outbound"]);
+
+  const listed = await listSocialAgents(core, actor, orgId, admin);
+  assert.equal(listed.agents.length, 1);
+  assert.equal(listed.agents[0]!.name, "Sandwich Baron support");
+
+  assert.deepEqual(await unlinkSocialAgent(core, { actor, orgId, grantId: "99999999-9999-4999-8999-999999999999" }, admin), { status: "revoked" });
+  assert.equal(requests.at(-1)?.operation, "growth.unlink");
 });

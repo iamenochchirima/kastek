@@ -11,6 +11,8 @@ import { PlatformError, requestDigest } from "../../contracts/contracts";
 import type { ActionScope } from "../../contracts/connections";
 import { transaction } from "../../infrastructure/database";
 import type { ChannelStore } from "../channels/channel-store";
+import { PlatformStore } from "../agents/store";
+import { customerConfiguration } from "../offerings/offerings";
 import type { ChannelComments, CommentReplyDto, CommentSummary } from "../channels/channel-comments";
 import type { TelegramSetupService } from "../channels/telegram-setup";
 import { recordProductServiceAssertion } from "./product-service-receipt";
@@ -271,6 +273,8 @@ export function registerGrowthChannelAdminRoutes(
         let status: string | undefined;
         let comments: CommentSummary[] | undefined;
         let reply: CommentReplyDto | undefined;
+        let agents: Array<{ agentId: string; name: string; provider: "facebook" | "instagram"; connectionId: string;
+          providerAssetId: string; state: string; comments: boolean; messages: boolean; grantId: string }> | undefined;
         let nextCursor: string | null | undefined;
 
         switch (input.operation) {
@@ -470,6 +474,52 @@ export function registerGrowthChannelAdminRoutes(
             targetAgentId = agentId;
             break;
           }
+          case "social.create": {
+            if (input.provider !== "facebook" && input.provider !== "instagram")
+              throw new PlatformError("CHANNEL_UNSUPPORTED", 400, "Social agent creation is unavailable for this provider");
+            const created = await new PlatformStore(options.pool).createConfiguredAgent({
+              accountId: scope.accountId, organizationId: scope.organizationId,
+              name: input.name, offering: "customer-service",
+              configuration: { ...customerConfiguration("customer-service"), instructions: input.instructions },
+              operationId: input.intentId,
+            });
+            const pending = await options.store.beginGrowthManaged(scope, {
+              kind: input.provider, name: input.connectionName, providerMode: input.providerMode,
+              assetId: input.providerAssetId, growthOrganizationId: input.growthOrganizationId,
+              growthConnectionId: input.connectionId, permissionRevision: input.permissionRevision,
+              agentId: created.agent.id, intentId: input.intentId, requestId: input.growthRequestId,
+              exchangeRequestId: input.exchangeRequestId,
+              actor: { issuer: input.actor.issuer, subject: input.actor.subject },
+            });
+            const active = await options.store.completeGrowthManaged(scope, pending.id, {
+              expectedRevision: pending.revision, grantId: input.grantId,
+              growthActor: { issuer: input.actor.issuer, subject: input.actor.subject },
+              permissionRevision: input.permissionRevision,
+            });
+            const bound = await options.store.bind(scope, active.id, { expectedRevision: active.revision, agentId: created.agent.id });
+            connection = connectionDto(active);
+            deployment = deploymentDto(bound);
+            targetAgentId = created.agent.id;
+            break;
+          }
+          case "social.list": {
+            const rows = (await options.pool.query(`SELECT g.id AS grant_id,g.agent_id,g.connection_id,g.provider,
+                g.provider_asset_id,g.state,a.name,c.metadata
+              FROM agents_platform.growth_channel_grants g
+              JOIN agents_platform.agents a ON a.organization_id=g.organization_id AND a.id=g.agent_id
+              JOIN agents_platform.channel_connections c ON c.organization_id=g.organization_id AND c.id=g.connection_id
+              WHERE g.organization_id=$1 AND g.state IN ('active','needs_attention')
+              ORDER BY a.name,g.id`, [scope.organizationId])).rows;
+            agents = rows.filter((row: Record<string, any>) => row.provider === "facebook" || row.provider === "instagram")
+              .map((row: Record<string, any>) => {
+                const fields = Array.isArray(row.metadata?.subscribedFields) ? row.metadata.subscribedFields.map(String) : [];
+                return { agentId: row.agent_id, name: row.name, provider: row.provider as "facebook" | "instagram",
+                  connectionId: row.connection_id, providerAssetId: row.provider_asset_id, state: row.state,
+                  comments: row.provider === "facebook" ? fields.includes("feed") : fields.includes("comments"),
+                  messages: true, grantId: row.grant_id };
+              });
+            break;
+          }
           case "comment.draft": {
             if (!options.comments) throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE", 503, "Comment drafting is unavailable");
             const agentId = await requiredGrowthAssistantTarget(options.pool, scope.organizationId);
@@ -511,6 +561,7 @@ export function registerGrowthChannelAdminRoutes(
           ...(deployment ? { deployment } : {}),
           ...(deployments ? { deployments } : {}),
           ...(comments ? { comments } : {}),
+          ...(agents ? { agents } : {}),
           ...(reply ? { reply } : {}),
           ...(nextCursor !== undefined ? { nextCursor } : {}),
           ...(targetAgentId ? { targetAgentId } : {}),

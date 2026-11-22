@@ -432,7 +432,10 @@ Enable the subscriptions in `AGENTS_META_CHANNEL_PROFILES`:
 Existing connections created before these fields were added show **Messages only · reconnect to
 enable comments** in Agent → Deploy and must be reconnected. Growth-managed connections forward
 comment events and reviewed replies through Growth's signed grant bridge when the connection has
-comment access. The reply state remains in the agent's comment queue. Ads, mentions, tags, hiding
+comment access. The reply state remains in the agent's comment queue. A Growth admin can create a
+dedicated customer-service agent for a connected Page or Instagram account from Inbox → Connect
+agent; the agent is created in the linked Agents workspace with its own name and instructions.
+Unlinking revokes the route and keeps the agent and its history. Ads, mentions, tags, hiding
 and automatic replies are not part of this capability.
 
 ### Business workflows

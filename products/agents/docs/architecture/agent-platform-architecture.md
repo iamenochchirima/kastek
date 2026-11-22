@@ -207,7 +207,9 @@ member with `comments.reply` reviews the draft and sends it. Replies are idempot
 rejected sends are recorded as failed and unknown provider outcomes are never resent. Ads, mentions,
 tags, hiding and automatic public replies are outside this capability. Growth-managed connections
 use the signed grant bridge for ingestion and reviewed replies; reply state remains in the agent's
-comment queue.
+comment queue. Growth can create a dedicated customer-service agent in the linked Agents workspace
+for a Page or Instagram account, with its own name and instructions. Unlinking revokes the route,
+not the agent or its history.
 
 Account setup uses server-held credentials, explicit eligible-asset selection and revision checks.
 Setup claims serialize mutations and preserve uncertainty. Definitions select installed adapters;

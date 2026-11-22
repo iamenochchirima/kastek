@@ -5,12 +5,15 @@ import type { CoreContext } from "../context.js";
 import { extractUser, resolveActiveOrgId } from "../identity/session.js";
 import { requireAdmin, requireMember } from "../services/orgs.js";
 import {
+  createSocialAgent,
   draftSocialComment,
   linkAssistantChannel,
   listAssistantChannels,
+  listSocialAgents,
   listSocialComments,
   replySocialComment,
   unlinkAssistantChannel,
+  unlinkSocialAgent,
 } from "../agents/assistant-channels.js";
 import { growthAgentActor } from "../agents/security.js";
 
@@ -20,6 +23,13 @@ const linkBody = z.strictObject({
   expectedRevision: z.number().int().positive().optional(),
 });
 const unlinkBody = z.strictObject({ provider });
+const socialAgentBody = z.strictObject({
+  provider: z.enum(["facebook", "instagram"]),
+  connectionId: z.string().trim().min(1).max(128),
+  name: z.string().trim().min(1).max(120),
+  instructions: z.string().trim().min(1).max(4000),
+  scope: z.enum(["comments", "messages", "both"]),
+});
 const commentQuery = z.strictObject({
   provider: z.enum(["facebook", "instagram"]).optional(),
   state: z.enum(["received", "drafting", "awaiting_review", "replied", "failed", "unknown", "hidden", "deleted"]).optional(),
@@ -60,6 +70,23 @@ export function registerAssistantChannelRoutes(
     const query = commentQuery.parse(request.query ?? {});
     const canManage = await requireAdmin(core.pool, orgId, user.id).then(() => true, () => false);
     return { ...(await listSocialComments(core, actor(core.config, user), orgId, query)), canManage };
+  });
+
+  app.get("/api/social-agents", async (request) => {
+    const { user, orgId } = await scope(request, core, false);
+    return listSocialAgents(core, actor(core.config, user), orgId);
+  });
+
+  app.post("/api/social-agents", async (request) => {
+    const { user, orgId } = await scope(request, core);
+    const body = socialAgentBody.parse(request.body ?? {});
+    return createSocialAgent(core, { actor: actor(core.config, user), orgId, userId: user.id, ...body });
+  });
+
+  app.delete<{ Params: { grantId: string } }>("/api/social-agents/:grantId", async (request) => {
+    const { user, orgId } = await scope(request, core);
+    const { grantId } = z.strictObject({ grantId: z.string().uuid() }).parse(request.params);
+    return unlinkSocialAgent(core, { actor: actor(core.config, user), orgId, grantId });
   });
 
   app.post<{ Params: { commentId: string } }>("/api/comments/:commentId/draft", async (request) => {

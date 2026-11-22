@@ -575,3 +575,133 @@ export async function replySocialComment(
   if (!result.reply) throw new ApiError(502, "agent_channel_response_invalid", "Agents returned an invalid comment reply");
   return { targetAgentId: result.targetAgentId ?? null, reply: result.reply };
 }
+
+export type SocialAgentView = NonNullable<
+  Awaited<ReturnType<ChannelAdminClient>>["agents"]
+>[number];
+
+export async function listSocialAgents(
+  core: CoreContext,
+  actor: GrowthAgentActor,
+  orgId: string,
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<{ agents: SocialAgentView[] }> {
+  const [listed, grants] = await Promise.all([
+    admin(core.config, {
+      version: "1", requestId: randomUUID(), operation: "social.list", actor, growthOrganizationId: orgId,
+    }),
+    core.pool.query<{ id: string }>(
+      `SELECT id FROM "GrowthAgentChannelGrant"
+        WHERE "orgId"=$1 AND "assistantTarget"=false AND state IN ('active','needs_attention')`,
+      [orgId],
+    ),
+  ]);
+  const active = new Set(grants.rows.map((row) => row.id));
+  return { agents: (listed.agents ?? []).filter((agent) => active.has(agent.grantId)) };
+}
+
+export async function createSocialAgent(
+  core: CoreContext,
+  input: {
+    actor: GrowthAgentActor;
+    orgId: string;
+    userId: string;
+    provider: "facebook" | "instagram";
+    connectionId: string;
+    name: string;
+    instructions: string;
+    scope: "comments" | "messages" | "both";
+  },
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<SocialAgentView> {
+  const connection = (
+    await core.pool.query<GrowthSocialConnection>(
+      `SELECT id,"displayName","externalAccountId",provider,"sourceType",metadata,handle
+         FROM "ExternalConnection"
+        WHERE id=$1 AND "orgId"=$2 AND provider=$3 AND "sourceType"='SOCIAL'
+          AND status='CONNECTED' AND "credentialStatus"='ACTIVE'`,
+      [input.connectionId, input.orgId, input.provider === "facebook" ? "FACEBOOK" : "INSTAGRAM"],
+    )
+  ).rows[0];
+  if (!connection) throw new ApiError(404, "connection_not_found", "Social connection not found");
+  const eligibility = growthManagedConnectionEligibility(connection);
+  const messaging = eligibility.access.inbound && eligibility.access.outbound;
+  const comments = permissionSnapshots(connection.provider, connection.metadata ?? {}).some(
+    (snapshot) => snapshot.definition.key === "COMMENTS_MANAGE" && snapshot.definition.state === "GRANTED",
+  );
+  if (input.scope !== "comments" && !messaging)
+    throw new ApiError(409, "agent_channel_permission_missing", "Confirm messaging permissions in Growth Connections");
+  if (input.scope !== "messages" && !comments)
+    throw new ApiError(409, "agent_channel_comment_permission_missing", "Confirm comment permissions in Growth Connections");
+  const providerAssetId = connection.externalAccountId;
+  if (!providerAssetId)
+    throw new ApiError(409, "provider_asset_missing", "The social connection is missing its provider account ID");
+  const providerMode = input.provider === "instagram" && connection.metadata?.authMethod === "instagram_login"
+    ? "instagram_login" as const : "meta" as const;
+  const grantId = randomUUID();
+  const intentId = randomUUID();
+  const growthRequestId = randomUUID();
+  const exchangeRequestId = randomUUID();
+  const result = await admin(core.config, {
+    version: "1", requestId: randomUUID(), operation: "social.create", actor: input.actor,
+    growthOrganizationId: input.orgId, provider: input.provider, connectionId: connection.id,
+    providerAssetId, providerMode, name: input.name, connectionName: connection.displayName,
+    instructions: input.instructions, scope: input.scope,
+    permissionRevision: eligibility.permissionRevision, grantId, intentId, growthRequestId, exchangeRequestId,
+  });
+  if (!result.connection || !result.deployment || !result.targetAgentId)
+    throw new ApiError(502, "agent_channel_response_invalid", "Agents returned an invalid social agent result");
+  const capabilities = [
+    ...(input.scope === "comments" || input.scope === "both" ? ["comments.manage"] : []),
+    ...(input.scope === "messages" || input.scope === "both" ? ["messaging.inbound", "messaging.outbound"] : []),
+  ];
+  try {
+    await core.pool.query(
+      `INSERT INTO "GrowthAgentChannelGrant"(
+         id,"orgId","connectionId",provider,"providerAssetId","agentsWorkspaceId","agentsAgentId",
+         "agentsConnectionId","intentId","actorId",capabilities,"permissionRevision","assistantTarget",state,"routeOwner",
+         "requestId","requestDigest","expiresAt"
+       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,false,'active','agents',$13,$14,NULL)`,
+      [grantId, input.orgId, connection.id, input.provider, providerAssetId, result.connection.organizationId,
+        result.deployment.agentId, result.connection.id, intentId, input.userId, JSON.stringify(capabilities),
+        eligibility.permissionRevision, growthRequestId, growthAgentDigest({ grantId, connectionId: connection.id, providerAssetId })],
+    );
+  } catch (error) {
+    await admin(core.config, {
+      version: "1", requestId: randomUUID(), operation: "growth.unlink", actor: input.actor,
+      growthOrganizationId: input.orgId, connectionId: result.connection.id,
+    }).catch(() => undefined);
+    throw error;
+  }
+  return {
+    agentId: result.targetAgentId, name: input.name, provider: input.provider, connectionId: result.connection.id,
+    providerAssetId, state: "active", comments: input.scope !== "messages", messages: input.scope !== "comments", grantId,
+  };
+}
+
+export async function unlinkSocialAgent(
+  core: CoreContext,
+  input: { actor: GrowthAgentActor; orgId: string; grantId: string },
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<{ status: string }> {
+  const grant = (
+    await core.pool.query<{ id: string; agentsConnectionId: string }>(
+      `SELECT id,"agentsConnectionId" FROM "GrowthAgentChannelGrant"
+        WHERE id=$1 AND "orgId"=$2 AND "assistantTarget"=false
+          AND state IN ('active','needs_attention') LIMIT 1`,
+      [input.grantId, input.orgId],
+    )
+  ).rows[0];
+  if (!grant) return { status: "not_linked" };
+  await admin(core.config, {
+    version: "1", requestId: randomUUID(), operation: "growth.unlink", actor: input.actor,
+    growthOrganizationId: input.orgId, connectionId: grant.agentsConnectionId,
+  });
+  await core.pool.query(
+    `UPDATE "GrowthAgentChannelGrant"
+        SET state='revoked',"routeOwner"='growth',"revokedAt"=now(),"expiresAt"=NULL,"updatedAt"=now()
+      WHERE id=$1`,
+    [grant.id],
+  );
+  return { status: "revoked" };
+}
