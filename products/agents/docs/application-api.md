@@ -80,8 +80,9 @@ Schedules are workspace-member operations. Application credentials cannot create
 this release, and `schedule.*` is not part of the application run contract. The cookie-authenticated
 workspace API exposes `/api/organizations/:organizationId/schedules`, its `run-now`, `skip-next`,
 `preview`, `rule-preview`, `dry-run`, `occurrences`, `health` and `settings` routes, plus
-`/notifications`, `/notification-preferences`, `/notification-defaults`, the notification
-`acknowledge` route and the customer-conversation `read` routes. See the [Schedules operations runbook](operations/schedules.md).
+`/notifications`, `/notification-preferences`, `/notification-defaults`,
+`/member-notification-templates`, the notification `acknowledge` route and the
+customer-conversation `read` routes. See the [Schedules operations runbook](operations/schedules.md).
 
 ## Entitlement
 

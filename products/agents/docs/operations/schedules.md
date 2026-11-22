@@ -135,8 +135,8 @@ Common codes:
   and stay unavailable when the member assistant gate is off.
 - `uncertain` is terminal. Do not replay an ambiguous send.
 - WhatsApp and Telegram attempts stay `sent` until the outbound record settles; a delivered
-  outbound marks the attempt and notification delivered. A failed outbound marks it failed and the
-  next configured channel is used.
+  outbound marks the attempt and notification delivered. Later channels wait while a private
+  attempt is in flight. A failed outbound marks it failed and releases the next configured channel.
 - The dispatcher expires pending and delivered notifications after their acknowledgement window.
 - Acknowledging a digest does not advance any conversation read cursor.
 - Expired and acknowledged notifications remain available in the bell's History section.
@@ -154,10 +154,22 @@ Common codes:
 ## WhatsApp and Telegram
 
 WhatsApp business-initiated notices outside the 24-hour customer window require an approved
-utility template. The member-channel outbound authority rejects an unapproved send with
-`CHANNEL_TEMPLATE_REQUIRED`; notification delivery records the failed attempt and continues to the
-next configured channel. Telegram does not use this template rule. No WhatsApp template is
-configured in the repository, so production WhatsApp enablement is blocked on owner approval.
+utility template. Inside the window the member notice is plain text. Outside the window the
+member-notification sender looks up a template for the connection and notification kind:
+
+```http
+PUT /api/organizations/:organizationId/member-notification-templates
+{ "connectionId": "<whatsapp connection>", "kind": "schedule_digest",
+  "name": "schedule_digest_v1", "language": "en", "parameters": ["title", "link"] }
+```
+
+The parameters map to the notification title, body and deep link. The approved template must have
+the same number of body placeholders in the same order. An active member channel link is the
+opt-in. If no approved template is configured, delivery records
+`WHATSAPP_TEMPLATE_REQUIRED` and continues to the next channel. Telegram does not use this rule.
+
+The template path is implemented; production WhatsApp enablement still needs the approved Meta
+template, the provider connection and one live acceptance send.
 
 ## Metrics and alerts
 

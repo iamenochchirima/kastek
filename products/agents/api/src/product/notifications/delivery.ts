@@ -55,16 +55,27 @@ export class NotificationDelivery {
       LIMIT $1`, [limit])).rows;
     for (const row of rows) {
       if (Number(row.pending) > 0) continue;
+      let failed = false;
       if (Number(row.uncertain) > 0) await this.attempt(row.id, "uncertain", "CHANNEL_OUTCOME_UNCERTAIN");
-      else if (Number(row.segments) === 0) await this.attempt(row.id, "failed", "CHANNEL_DELIVERY_MISSING");
-      else if (Number(row.failed) > 0) await this.attempt(row.id, "failed", Number(row.delivered) > 0 ? "CHANNEL_DELIVERY_PARTIAL" : "CHANNEL_DELIVERY_FAILED");
+      else if (Number(row.segments) === 0) { await this.attempt(row.id, "failed", "CHANNEL_DELIVERY_MISSING"); failed = true; }
+      else if (Number(row.failed) > 0) { await this.attempt(row.id, "failed", Number(row.delivered) > 0 ? "CHANNEL_DELIVERY_PARTIAL" : "CHANNEL_DELIVERY_FAILED"); failed = true; }
       else if (Number(row.delivered) === Number(row.segments)) await this.attempt(row.id, "delivered");
+      if (failed) {
+        const requested: string[] = Array.isArray(row.channels_requested) ? row.channels_requested : [];
+        const rank = requested.indexOf(row.channel);
+        const attempts = (await this.pool.query("SELECT id,channel,state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1", [row.notification_id])).rows;
+        for (const later of attempts) {
+          if (later.channel !== "in_app" && later.state === "failed" && later.error_code === "NOTIFICATION_FALLBACK_NOT_USED" && requested.indexOf(later.channel) > rank) {
+            await this.pool.query("UPDATE agents_platform.notification_attempts SET state='pending',error_code=NULL,settled_at=NULL WHERE id=$1", [later.id]);
+          }
+        }
+      }
       await this.settle(row.notification_id);
     }
     return rows.length;
   }
 
-  private async deliverOne(notification: Record<string, any>, attempt: Record<string, any>): Promise<"delivered" | "failed" | "uncertain"> {
+  private async deliverOne(notification: Record<string, any>, attempt: Record<string, any>): Promise<"delivered" | "sent" | "failed" | "uncertain"> {
     try {
       if (attempt.channel === "email") {
         if (notification.audience_kind !== "member" || !notification.recipient_account_id) { await this.attempt(attempt.id, "failed", "WORKSPACE_EMAIL_UNAVAILABLE"); return "failed"; }
@@ -81,11 +92,12 @@ export class NotificationDelivery {
       }
       if (notification.audience_kind !== "member" || !notification.recipient_account_id) { await this.attempt(attempt.id, "failed", "WORKSPACE_CHANNEL_UNAVAILABLE"); return "failed"; }
       if (!this.members) { await this.attempt(attempt.id, "failed", "CHANNEL_UNAVAILABLE"); return "failed"; }
-      const link = notification.link ? `\n${this.absoluteLink(notification.link)}` : "";
+      const absolute = notification.link ? this.absoluteLink(notification.link) : undefined;
       const result = await this.members.notify({ organizationId: notification.organization_id, accountId: notification.recipient_account_id,
-        channel: attempt.channel, key: `notification:${notification.id}:${attempt.channel}`, body: `${notification.title}\n${notification.body}${link}` });
-      if (result.delivered) { await this.attempt(attempt.id, "sent"); return "delivered"; }
-      await this.attempt(attempt.id, "failed", "LINK_UNAVAILABLE");
+        channel: attempt.channel, key: `notification:${notification.id}:${attempt.channel}`, title: notification.title,
+        body: `${notification.title}\n${notification.body}${absolute ? `\n${absolute}` : ""}`, link: absolute, kind: notification.kind });
+      if (result.delivered) { await this.attempt(attempt.id, "sent"); return "sent"; }
+      await this.attempt(attempt.id, "failed", result.reason === "approved_template_required" ? "WHATSAPP_TEMPLATE_REQUIRED" : "LINK_UNAVAILABLE");
       return "failed";
     } catch {
       await this.attempt(attempt.id, "uncertain", "DELIVERY_UNCERTAIN");
@@ -104,13 +116,15 @@ export class NotificationDelivery {
       const attempts = (await this.pool.query("SELECT * FROM agents_platform.notification_attempts WHERE notification_id=$1", [notification.id])).rows;
       const requested: string[] = Array.isArray(notification.channels_requested) ? notification.channels_requested : [];
       const rank = (channel: string) => { const index = requested.indexOf(channel); return index < 0 ? requested.length : index; };
+      if (attempts.some((attempt) => attempt.channel !== "in_app" && attempt.state === "sent")) continue;
       const pending = attempts.filter((attempt) => attempt.channel !== "in_app" && attempt.state === "pending")
         .sort((left, right) => rank(left.channel) - rank(right.channel));
-      let settled = attempts.some((attempt) => attempt.channel !== "in_app" && ["delivered", "sent", "uncertain"].includes(attempt.state));
+      let settled = attempts.some((attempt) => attempt.channel !== "in_app" && ["delivered", "uncertain"].includes(attempt.state));
       for (const attempt of pending) {
         if (settled) { await this.attempt(attempt.id, "failed", "NOTIFICATION_FALLBACK_NOT_USED"); continue; }
         processed++;
         const outcome = await this.deliverOne(notification, attempt);
+        if (outcome === "sent") { settled = true; break; }
         if (outcome !== "failed") settled = true;
       }
       await this.settle(notification.id);
