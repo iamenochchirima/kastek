@@ -7,6 +7,7 @@ import { ApiError } from "../src/error.js";
 import {
   linkAssistantChannel,
   listAssistantChannels,
+  socialChannelViews,
   telegramChannelViews,
   unlinkAssistantChannel,
   whatsappChannelViews,
@@ -102,6 +103,7 @@ test("listing combines Agents Telegram state with Growth WhatsApp grants", async
   };
   const pool = {
     async query(sql: string) {
+      if (sql.includes('provider IN (\'FACEBOOK\',\'INSTAGRAM\')')) return { rows: [] };
       if (sql.includes('FROM "ExternalConnection"')) return { rows: [whatsappRow()] };
       if (sql.includes('FROM "GrowthAgentChannelGrant"')) return { rows: [{ connectionId: "growth-whatsapp-1" }] };
       return { rows: [] };
@@ -241,8 +243,7 @@ test("WhatsApp linking compensates Agents when the Growth grant cannot be record
   assert.equal(requests.some((request) => request.operation === "growth.unlink"), true);
 });
 
-test("unlinking revokes the Agents deployment or the recorded WhatsApp grant", async () => {
-  const requests: GrowthChannelAdminRequest[] = [];
+test("unlinking revokes the Agents deployment or the recorded WhatsApp grant", async () => {  const requests: GrowthChannelAdminRequest[] = [];
   const admin: ChannelAdminClient = async (_config, request) => {
     requests.push(request);
     if (request.operation === "assistant.target")
@@ -275,4 +276,129 @@ test("unlinking revokes the Agents deployment or the recorded WhatsApp grant", a
   assert.equal(requests.at(-1)?.operation, "growth.unlink");
   assert.match(updates.at(-1)!.sql, /UPDATE "GrowthAgentChannelGrant"/);
   assert.deepEqual(updates.at(-1)!.values, ["grant-1"]);
+});
+
+function socialRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "growth-facebook-1",
+    displayName: "Sandwich Baron Page",
+    externalAccountId: "page-1",
+    provider: "FACEBOOK",
+    sourceType: "SOCIAL",
+    handle: "sandwichbaron",
+    metadata: {
+      permissions: ["pages_messaging", "pages_manage_engagement"],
+      permissionsInspected: true,
+    },
+    ...overrides,
+  };
+}
+
+test("Facebook and Instagram views expose messaging and comment grants", () => {
+  const views = socialChannelViews(
+    [socialRow(), socialRow({ id: "growth-instagram-1", provider: "INSTAGRAM", displayName: "Sandwich Baron", externalAccountId: "ig-1", handle: "sandwichbaron.ig",
+      metadata: { permissions: ["instagram_manage_messages"], permissionsInspected: true } })],
+    new Set(["growth-facebook-1"]),
+  );
+  assert.equal(views[0]!.provider, "facebook");
+  assert.equal(views[0]!.linked, true);
+  assert.equal(views[0]!.comments, true);
+  assert.equal(views[1]!.provider, "instagram");
+  assert.equal(views[1]!.linked, false);
+  assert.equal(views[1]!.comments, false);
+});
+
+test("linking a Growth Facebook Page targets the Growth assistant with a Growth-managed grant", async () => {
+  const requests: GrowthChannelAdminRequest[] = [];
+  const admin: ChannelAdminClient = async (_config, request) => {
+    requests.push(request);
+    if (request.operation === "assistant.target")
+      return { version: "1", requestId: request.requestId, operation: request.operation, targetAgentId: agentId } as GrowthChannelAdminResponse;
+    if (request.operation === "growth.link")
+      return { version: "1", requestId: request.requestId, operation: request.operation,
+        connection: { id: connectionId, organizationId: agentId, kind: "facebook", name: "Sandwich Baron Page",
+          assetId: "page-1", mode: "growth_managed", state: "active", revision: 2, credentialRevision: 0,
+          metadata: {}, createdAt: "2026-11-15T10:00:00.000Z", updatedAt: "2026-11-15T10:00:01.000Z" },
+        deployment: { id: connectionId, organizationId: agentId, connectionId, agentId, versionId: connectionId,
+          state: "active", revision: 1, createdAt: "2026-11-15T10:00:00.000Z", updatedAt: "2026-11-15T10:00:01.000Z" } } as GrowthChannelAdminResponse;
+    if (request.operation === "growth.unlink")
+      return { version: "1", requestId: request.requestId, operation: request.operation, status: "revoked" } as GrowthChannelAdminResponse;
+    throw Error(`unexpected ${request.operation}`);
+  };
+  const inserts: Array<{ sql: string; values: unknown[] }> = [];
+  const pool = {
+    async query(sql: string, values?: unknown[]) {
+      if (sql.includes("provider IN ('FACEBOOK','INSTAGRAM')")) return { rows: [socialRow()] };
+      if (sql.includes('"sourceType"=\'SOCIAL\'')) return { rows: [socialRow()] };
+      if (sql.includes('FROM "GrowthAgentChannelGrant"')) return { rows: [] };
+      inserts.push({ sql, values: values ?? [] });
+      return { rows: [] };
+    },
+  };
+  const result = await linkAssistantChannel(
+    { config: config(), pool } as unknown as CoreContext,
+    { actor, orgId, userId: "growth-user-1", provider: "facebook", connectionId: "growth-facebook-1" },
+    admin,
+  );
+  assert.equal(result.targetAgentId, agentId);
+  const link = requests.find((request) => request.operation === "growth.link") as Extract<GrowthChannelAdminRequest, { operation: "growth.link" }>;
+  assert.equal(link.provider, "facebook");
+  assert.equal(link.providerMode, "meta");
+  assert.equal(link.providerAssetId, "page-1");
+  const insert = inserts.find((item) => item.sql.includes('INSERT INTO "GrowthAgentChannelGrant"'));
+  assert.ok(insert);
+  assert.equal(insert!.values[3], "facebook");
+});
+
+test("direct Instagram linking records the direct login mode and rejects missing messaging access", async () => {
+  const requests: GrowthChannelAdminRequest[] = [];
+  const admin: ChannelAdminClient = async (_config, request) => {
+    requests.push(request);
+    if (request.operation === "assistant.target")
+      return { version: "1", requestId: request.requestId, operation: request.operation, targetAgentId: agentId } as GrowthChannelAdminResponse;
+    if (request.operation === "growth.link")
+      return { version: "1", requestId: request.requestId, operation: request.operation,
+        connection: { id: connectionId, organizationId: agentId, kind: "instagram", name: "Sandwich Baron IG",
+          assetId: "ig-1", mode: "growth_managed", state: "active", revision: 2, credentialRevision: 0,
+          metadata: {}, createdAt: "2026-11-15T10:00:00.000Z", updatedAt: "2026-11-15T10:00:01.000Z" },
+        deployment: { id: connectionId, organizationId: agentId, connectionId, agentId, versionId: connectionId,
+          state: "active", revision: 1, createdAt: "2026-11-15T10:00:00.000Z", updatedAt: "2026-11-15T10:00:01.000Z" } } as GrowthChannelAdminResponse;
+    throw Error(`unexpected ${request.operation}`);
+  };
+  const direct = socialRow({ id: "growth-instagram-1", provider: "INSTAGRAM", externalAccountId: "ig-1",
+    metadata: { authMethod: "instagram_login", permissions: ["instagram_business_manage_messages", "instagram_business_manage_comments"], permissionsInspected: true } });
+  const pool = {
+    async query(sql: string) {
+      if (sql.includes("provider IN ('FACEBOOK','INSTAGRAM')")) return { rows: [direct] };
+      if (sql.includes('"sourceType"=\'SOCIAL\'')) return { rows: [direct] };
+      if (sql.includes('FROM "GrowthAgentChannelGrant"')) return { rows: [] };
+      return { rows: [] };
+    },
+  };
+  await linkAssistantChannel(
+    { config: config(), pool } as unknown as CoreContext,
+    { actor, orgId, userId: "growth-user-1", provider: "instagram", connectionId: "growth-instagram-1" },
+    admin,
+  );
+  const link = requests.find((request) => request.operation === "growth.link") as Extract<GrowthChannelAdminRequest, { operation: "growth.link" }>;
+  assert.equal(link.provider, "instagram");
+  assert.equal(link.providerMode, "instagram_login");
+
+  const denied = {
+    async query(sql: string) {
+      if (sql.includes("provider IN ('FACEBOOK','INSTAGRAM')"))
+        return { rows: [socialRow({ metadata: { permissions: ["pages_manage_engagement"], permissionsInspected: true } })] };
+      if (sql.includes('"sourceType"=\'SOCIAL\''))
+        return { rows: [socialRow({ metadata: { permissions: ["pages_manage_engagement"], permissionsInspected: true } })] };
+      return { rows: [] };
+    },
+  };
+  await assert.rejects(
+    linkAssistantChannel(
+      { config: config(), pool: denied } as unknown as CoreContext,
+      { actor, orgId, userId: "growth-user-1", provider: "facebook", connectionId: "growth-facebook-1" },
+      admin,
+    ),
+    (error: unknown) => error instanceof ApiError && error.code === "agent_channel_permission_missing",
+  );
 });

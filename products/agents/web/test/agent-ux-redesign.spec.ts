@@ -61,18 +61,18 @@ test("agent menu exposes the job-based sections with Overview by default", async
   await fixture(page);
   await page.goto(`/app/agents/${agentId}`);
   const menu = page.getByRole("navigation", { name: "Agent sections" });
-  for (const name of ["Overview", "Conversations", "Capabilities", "Training data", "Behaviour", "Chat widget", "Deploy", "Settings"]) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
+  for (const name of ["Overview", "Inbox", "Chats", "Capabilities", "Training data", "Behaviour", "Chat widget", "Deploy", "Settings"]) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await expect(page.getByText("Conversations", { exact: true }).first()).toBeVisible();
   await expect(page.locator(".overview-metric", { hasText: "Conversations" })).toContainText("12");
   await expect(page.locator(".overview-metric", { hasText: "Messages" })).toContainText("34");
   await expect(page.locator(".overview-metric", { hasText: "Knowledge sources" })).toContainText("3");
-  await menu.getByRole("link", { name: "Conversations", exact: true }).click();
+  await menu.getByRole("link", { name: "Chats", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /Delivery options/ })).toBeVisible();
   await menu.getByRole("link", { name: "Capabilities", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Capabilities", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What it does", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Answer questions", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeDisabled();
   await menu.getByRole("link", { name: "Training data", exact: true }).click();
@@ -122,7 +122,7 @@ test("agent menu and sections work at desktop, tablet and mobile widths", async 
     } else {
       await page.getByRole("navigation", { name: "Agent sections" }).getByRole("link", { name: "Capabilities", exact: true }).click();
     }
-    await expect(page.getByRole("heading", { name: "Capabilities", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "What it does", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`agent-ux-${width}.png`), fullPage: true });
   }

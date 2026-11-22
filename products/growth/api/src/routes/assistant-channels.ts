@@ -11,7 +11,7 @@ import {
 } from "../agents/assistant-channels.js";
 import { growthAgentActor } from "../agents/security.js";
 
-const provider = z.enum(["telegram", "whatsapp"]);
+const provider = z.enum(["telegram", "whatsapp", "facebook", "instagram"]);
 const linkBody = z.strictObject({
   provider,
   expectedRevision: z.number().int().positive().optional(),

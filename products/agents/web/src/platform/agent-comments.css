@@ -1,0 +1,59 @@
+.agent-inbox-page { max-width: 1180px; }
+.agent-comments-page { min-width: 0; }
+.agent-comments-layout { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); min-height: 460px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: var(--background); }
+.agent-comments-queue { min-width: 0; border-right: 1px solid var(--border); background: var(--card); }
+.agent-comments-heading { padding: 18px 16px 10px; }
+.agent-comments-heading h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.agent-comments-heading p { margin-top: 3px; color: var(--muted-foreground); font-size: 12px; }
+.agent-comments-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+.agent-comments-filters select { min-height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font-size: 12px; }
+.agent-comments-list { border-top: 1px solid var(--border); }
+.agent-comment-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; width: 100%; padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: left; background: transparent; }
+.agent-comment-row:hover { background: var(--muted); }
+.agent-comment-row.is-active { background: var(--brand-soft); }
+.agent-comment-row:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.agent-comment-provider { padding: 3px 7px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.agent-comment-provider[data-provider="facebook"] { color: #1d4ed8; background: color-mix(in srgb, #1d4ed8 10%, var(--card)); }
+.agent-comment-provider[data-provider="instagram"] { color: #b4237c; background: color-mix(in srgb, #b4237c 10%, var(--card)); }
+.agent-comment-row-main { display: grid; gap: 3px; min-width: 0; }
+.agent-comment-author { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.agent-comment-preview { display: -webkit-box; overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.agent-comment-meta { color: var(--muted-foreground); font-size: 11px; }
+.agent-comment-state { padding: 3px 7px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 10px; font-weight: 500; white-space: nowrap; }
+.agent-comment-state[data-state="received"] { color: var(--brand); background: var(--brand-soft); }
+.agent-comment-state[data-state="awaiting_review"] { color: var(--warning); background: var(--status-attention-soft); }
+.agent-comment-state[data-state="replied"] { color: var(--success); background: var(--status-success-soft); }
+.agent-comment-state[data-state="failed"], .agent-comment-state[data-state="unknown"] { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 10%, var(--card)); }
+.agent-comments-empty, .agent-comments-placeholder { display: grid; place-items: center; gap: 8px; padding: 44px 20px; color: var(--muted-foreground); text-align: center; font-size: 13px; }
+.agent-comments-placeholder { min-height: 360px; }
+.agent-comments-detail { min-width: 0; padding: 20px 22px; }
+.agent-comments-back { margin-bottom: 12px; }
+.agent-comment-detail-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.agent-comment-detail-provider { color: var(--muted-foreground); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.agent-comment-detail-head h2 { margin: 3px 0 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.agent-comment-detail-time { margin-top: 3px; color: var(--muted-foreground); font-size: 11px; }
+.agent-comment-body { margin: 16px 0 0; padding: 14px 16px; border-left: 3px solid var(--brand); border-radius: 0 7px 7px 0; background: var(--muted); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-comment-post { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; color: var(--muted-foreground); font-size: 12px; }
+.agent-comment-post a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.agent-comment-note { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+.agent-comment-history { margin-top: 20px; }
+.agent-comment-history h3 { margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.agent-comment-history-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px; }
+.agent-comment-history-row + .agent-comment-history-row { margin-top: 8px; }
+.agent-comment-history-row p { font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-comment-history-row span { display: block; margin-top: 6px; color: var(--muted-foreground); font-size: 11px; }
+.agent-comment-composer { display: grid; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.agent-comment-composer-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.agent-comment-composer-actions svg { margin-left: 6px; }
+@media (max-width: 900px) {
+  .agent-comments-layout { grid-template-columns: minmax(0, 1fr); }
+  .agent-comments-queue { border-right: 0; border-bottom: 1px solid var(--border); }
+  .agent-comments-detail { padding: 18px 16px; }
+}
+@media (max-width: 640px) {
+  .agent-comment-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .agent-comment-provider { grid-column: 1 / -1; justify-self: start; }
+  .agent-comments-layout { min-height: 0; }
+  .agent-comments-layout.has-selection .agent-comments-queue { display: none; }
+  .agent-comments-layout:not(.has-selection) .agent-comments-detail { display: none; }
+}

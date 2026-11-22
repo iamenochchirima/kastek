@@ -413,6 +413,27 @@ or subscription loss. Setup uncertainty requires explicit native-state reconcili
 time alone never proves success. Quarantined ingress is visible in connection details and can be
 retried deliberately after correcting the displayed failure. Repeated ingress retains its identity.
 
+### Public comments
+
+Facebook Page and Instagram comments are public interaction records, not private conversations.
+Connect a Page or Instagram professional account, then open **Agent → Inbox → Comments**. Each
+agent sees only comments on assets routed to it. Comments are deduplicated by provider comment ID,
+kept current across edits and retained when a comment is deleted. The agent drafts from public post
+and comment context only; it has no knowledge tools, memory, customer records or Growth business
+data in this path. A member with `comments.reply` reviews and sends the reply. Sending is idempotent
+per request key, and an unknown provider outcome is never retried automatically.
+
+Enable the subscriptions in `AGENTS_META_CHANNEL_PROFILES`:
+
+- Facebook Page: add `feed` to `subscribedFields` and grant `pages_manage_engagement`.
+- Instagram: add `comments` to `subscribedFields` and grant the reviewed Instagram comment
+  permission for the selected login mode.
+
+Existing connections created before these fields were added show **Messages only · reconnect to
+enable comments** in Agent → Deploy and must be reconnected. Public comment replies are unavailable
+for Growth-managed connections until Growth exposes its reviewed comment reply operation. Ads,
+mentions, tags, hiding and automatic replies are not part of this capability.
+
 ### Business workflows
 
 Behaviour → Tools → Workflows enables versioned playbooks per agent. **After-hours support**

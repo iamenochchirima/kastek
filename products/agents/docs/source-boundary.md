@@ -812,6 +812,22 @@ setup, durable ingress/delivery, approved WhatsApp templates and private staff a
 The Connections channel catalogue is separate from model providers and business-system tools.
 An installed adapter is not evidence that a live account passed provider acceptance.
 
+Facebook Page `feed` comments and Instagram `comments` are public interaction records. They are
+stored in `channel_comments` and `channel_comment_replies` beside private conversations, never as
+customer conversations or agent tasks. Ingestion verifies the current asset route, deduplicates
+by provider comment ID, applies edits and retains deletion state. Drafting uses only the public
+post/comment text and the agent's saved identity; the comment path exposes no knowledge tools,
+memory, customer records, analytics or Growth business data. A member with `comments.reply`
+reviews and sends one reply, recorded idempotently by request key. Rejected sends are recorded as
+failed; unknown outcomes remain unknown and are never resent automatically. A per-agent policy
+supports draft, shadow and automatic modes. Automatic replies require `comments.auto_reply`, are
+off by default, and send only allowed-intent comments that pass link, length, sensitive-topic,
+blocked-phrase and hourly-limit guardrails. Everything else becomes an agent draft for review. Growth-managed
+connections forward comment events and reviewed comment replies through the signed grant bridge;
+reply state remains in Agents. Growth can create a dedicated customer-service agent for a social
+connection through the signed `social.create` admin operation and list it with `social.list`.
+Unlinking revokes the route and keeps the agent.
+
 Schemas052–061 add encrypted connection revisions, selected assets and agent deployments;
 channel-neutral customer identity; ingress/outbound receipts; setup/session claims; website
 appearance/pause; consent; and isolated external-runner fixture mappings. No Growth tables,
@@ -1520,11 +1536,11 @@ membership, permissions, and domain records. Embedded execution remains unavaila
 | --- | --- | --- |
 | `/` | Restored public landing with provider-backed signup and sign-in. | Public-entry browser tests and isolated actual identity signup/verification. |
 | `/pricing` | Public plan cards and comparison from `GET /api/public/plans`, which returns only active customer-visible plans; paid plan calls to action route through signup to `/app/upgrade`. Canonical host is `https://agents.kasitek.co.za/pricing` and card selection supports mouse and keyboard. | Public pricing route plus plan-catalog response and browser checks. |
-| `/app/inbox` | Searchable conversation queue with safe previews, a collapsed filter control with an active count, and a message workspace with customer, agent, channel, ownership, enquiry and appointment details. Authorized staff can assign, take over, reply, resolve and return conversations to the agent; appointment recovery remains status-only. | `customer-inbox.test.ts`, `inbox-queue.spec.ts`, `inbox-layout.spec.ts`, `inbox-handoff-states.spec.ts`, `inbox-bookings.spec.ts`, and durable takeover/status acceptance. |
+| `/app/inbox` | Compatibility destination for the workspace-wide conversation queue. The primary Agents navigation now opens conversations under their agent. Searchable queue, safe previews, collapsed filters and the message workspace remain available. Authorized staff can assign, take over, reply, resolve and return conversations to automation. | `customer-inbox.test.ts`, `inbox-queue.spec.ts`, `inbox-layout.spec.ts`, `inbox-handoff-states.spec.ts`, `inbox-bookings.spec.ts`, and durable takeover/status acceptance. |
 | `/app/analytics` | Inbox handoff and response performance for the current plan period: handoffs requested, median first human response, resolved conversations, unassigned conversations, handoff trend and channel breakdown. Requires `agents.feature.analytics`; the basic overview remains free. | Analytics route checks, Free/Starter denial and Growth+ browser acceptance. |
 | `/app/overview` | Workspace-scoped customer conversation totals and daily activity, new enquiries, current pending handoffs, recent conversations and channel totals. Seven- and 30-day periods use UTC calendar dates; pending handoffs and recently updated conversations are current rather than period-limited. Evaluation-trial conversations are excluded. | `agents-overview.spec.ts`, `customer-inbox.test.ts`. |
 | `/app/agents` | Searchable, paginated agent directory with configuration-status filters, selected-agent responsibilities, connected channels and latest customer-conversation update. Chat and configuration open from the selected agent; conversation history appears in its chat workspace. | `agent-entry-directory.spec.ts`, chat workspace and discovery regression suites. |
-| `/app/agents/:agentId` | Chat, Activity, General/Tools/Skills/Channels setup, Website publication, Growth-managed Facebook Page/Messenger, Instagram and WhatsApp account selection, immutable skill selection, exact-revision requirement repair, contextual compatible Analysis access and optional pinned booking policy. Social channels reuse Growth account authorization and credential custody; Agents stores only a selected asset and revocable grant. | `catalogue.spec.ts`, `skill-requirements.spec.ts`, `bookings.spec.ts`, focused Growth grant/webhook checks, and actual API `catalogue-live.spec.ts` / `catalogue-execution-live.spec.ts`. |
+| `/app/agents/:agentId` | Agent-scoped Inbox with Conversations and Comments, chat history, capabilities, training data, behaviour, website publication, Growth-managed Facebook/Messenger, Instagram and WhatsApp account selection, immutable skill selection, exact-revision requirement repair, contextual Analysis access and optional pinned booking policy. Comments draft from public context and require `comments.reply` to send. Social channels reuse Growth account authorization and credential custody; Agents stores only a selected asset and revocable grant. | `agent-ux-redesign.spec.ts`, `agent-inbox-comments.spec.ts`, `channel-comments.test.ts`, `channel-meta-adapters.test.ts`, focused Growth grant/webhook checks, and actual API `catalogue-live.spec.ts` / `catalogue-execution-live.spec.ts`. |
 | `/app/agents/:agentId/conversations/:conversationId` | Authorized history scoped to its original agent and principal, per-turn configuration snapshots, current-policy output and inline report review. | Scope/recovery browser regressions and PostgreSQL history tests. |
 | `/app/customers` | Enquiry, contact and support follow-up lists with activity and authorized Inbox links. Desktop can show a selected record beside the list; smaller screens open the detail view. | `customer-records.spec.ts` and native record database checks. |
 | `/app/tasks` | Paginated authorized root tasks, filters and conversation/review links. | Actual PostgreSQL collection tests and browser navigation checks. |

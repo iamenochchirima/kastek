@@ -3,14 +3,16 @@ import type { CoreContext } from "../context.js";
 import { ApiError } from "../error.js";
 import { requestGrowthChannelAdmin } from "./channel-admin-client.js";
 import { growthManagedConnectionEligibility } from "./channel-links.js";
+import { permissionSnapshots } from "../integrations/connection-permissions.js";
 import { growthAgentDigest } from "./security.js";
 import { syncTelegramProjection } from "./telegram-projection.js";
 
 export type GrowthAgentActor = { issuer: string; subject: string };
 export type ChannelAdminClient = typeof requestGrowthChannelAdmin;
 
+export type AssistantChannelProvider = "whatsapp" | "telegram" | "facebook" | "instagram";
 export type AssistantChannelView = {
-  provider: "whatsapp" | "telegram";
+  provider: AssistantChannelProvider;
   connectionId: string;
   name: string;
   identity: string | null;
@@ -18,6 +20,7 @@ export type AssistantChannelView = {
   expectedRevision: number | null;
   linked: boolean;
   available: boolean;
+  comments?: boolean;
 };
 
 type TelegramConnection = {
@@ -38,6 +41,8 @@ export type GrowthWhatsAppConnection = {
   sourceType: string;
   metadata: Record<string, unknown> | null;
 };
+
+export type GrowthSocialConnection = GrowthWhatsAppConnection & { handle: string | null };
 
 export function telegramChannelViews(
   connections: TelegramConnection[],
@@ -88,6 +93,32 @@ export function whatsappChannelViews(
   });
 }
 
+export function socialChannelViews(
+  connections: GrowthSocialConnection[],
+  linkedIds: ReadonlySet<string>,
+): AssistantChannelView[] {
+  return connections.map((connection) => {
+    const eligibility = growthManagedConnectionEligibility(connection);
+    const granted = eligibility.access.inbound && eligibility.access.outbound;
+    const linked = linkedIds.has(connection.id);
+    const provider = connection.provider === "INSTAGRAM" ? "instagram" as const : "facebook" as const;
+    const comments = permissionSnapshots(connection.provider, connection.metadata ?? {}).some(
+      (item) => item.definition.key === "COMMENTS_MANAGE" && item.definition.state === "GRANTED",
+    );
+    return {
+      provider,
+      connectionId: connection.id,
+      name: connection.displayName,
+      identity: connection.handle ?? connection.externalAccountId,
+      state: !granted ? "permission_missing" : linked ? "linked" : "active",
+      expectedRevision: null,
+      linked,
+      available: granted,
+      comments,
+    };
+  });
+}
+
 async function targetAgent(
   core: CoreContext,
   admin: ChannelAdminClient,
@@ -122,6 +153,19 @@ async function growthWhatsAppRows(core: CoreContext, orgId: string): Promise<Gro
   ).rows;
 }
 
+async function growthSocialRows(core: CoreContext, orgId: string): Promise<GrowthSocialConnection[]> {
+  return (
+    await core.pool.query<GrowthSocialConnection>(
+      `SELECT id,"displayName","externalAccountId",provider,"sourceType",metadata,handle
+         FROM "ExternalConnection"
+        WHERE "orgId"=$1 AND provider IN ('FACEBOOK','INSTAGRAM') AND "sourceType"='SOCIAL'
+          AND status='CONNECTED' AND "credentialStatus"='ACTIVE'
+        ORDER BY "displayName"`,
+      [orgId],
+    )
+  ).rows;
+}
+
 export async function listAssistantChannels(
   core: CoreContext,
   actor: GrowthAgentActor,
@@ -150,7 +194,8 @@ export async function listAssistantChannels(
     { prune: true },
   );
   const whatsapp = await growthWhatsAppRows(core, orgId);
-  const linkedWhatsAppIds = new Set(
+  const social = await growthSocialRows(core, orgId);
+  const linkedIds = new Set(
     targetAgentId
       ? (
           await core.pool.query<{ connectionId: string }>(
@@ -164,7 +209,8 @@ export async function listAssistantChannels(
   return {
     targetAgentId,
     channels: [
-      ...whatsappChannelViews(whatsapp, linkedWhatsAppIds),
+      ...socialChannelViews(social, linkedIds),
+      ...whatsappChannelViews(whatsapp, linkedIds),
       ...telegramChannelViews(
         (telegram.connections ?? []) as TelegramConnection[],
         (telegram.deployments ?? []) as TelegramDeployment[],
@@ -180,7 +226,7 @@ export async function linkAssistantChannel(
     actor: GrowthAgentActor;
     orgId: string;
     userId: string;
-    provider: "whatsapp" | "telegram";
+    provider: AssistantChannelProvider;
     connectionId: string;
     expectedRevision?: number;
   },
@@ -204,6 +250,108 @@ export async function linkAssistantChannel(
       expectedRevision: input.expectedRevision,
     });
     return { deployment: result.deployment, targetAgentId: agentId };
+  }
+
+  if (input.provider === "facebook" || input.provider === "instagram") {
+    const provider = input.provider;
+    const connection = (
+      await core.pool.query<GrowthSocialConnection>(
+        `SELECT id,"displayName","externalAccountId",provider,"sourceType",metadata,handle
+           FROM "ExternalConnection"
+          WHERE id=$1 AND "orgId"=$2 AND provider=$3 AND "sourceType"='SOCIAL'
+            AND status='CONNECTED' AND "credentialStatus"='ACTIVE'`,
+        [input.connectionId, input.orgId, provider === "facebook" ? "FACEBOOK" : "INSTAGRAM"],
+      )
+    ).rows[0];
+    if (!connection)
+      throw new ApiError(404, "connection_not_found", "Social connection not found");
+    const eligibility = growthManagedConnectionEligibility(connection);
+    if (!eligibility.access.inbound || !eligibility.access.outbound)
+      throw new ApiError(
+        409,
+        "agent_channel_permission_missing",
+        "Confirm messaging permissions in Growth Connections",
+      );
+    const existing = (
+      await core.pool.query<{ id: string }>(
+        `SELECT id FROM "GrowthAgentChannelGrant"
+          WHERE "connectionId"=$1 AND "agentsAgentId"=$2
+            AND state IN ('active','needs_attention') LIMIT 1`,
+        [connection.id, agentId],
+      )
+    ).rows[0];
+    if (existing) return { grantId: existing.id, targetAgentId: agentId };
+    const providerAssetId = connection.externalAccountId;
+    if (!providerAssetId)
+      throw new ApiError(409, "provider_asset_missing", "The social connection is missing its provider account ID");
+    const providerMode = provider === "instagram" && connection.metadata?.authMethod === "instagram_login"
+      ? "instagram_login" as const : "meta" as const;
+    const grantId = randomUUID();
+    const intentId = randomUUID();
+    const growthRequestId = randomUUID();
+    const exchangeRequestId = randomUUID();
+    const requestDigest = growthAgentDigest({
+      grantId,
+      connectionId: connection.id,
+      providerAssetId,
+      agentId,
+      permissionRevision: eligibility.permissionRevision,
+    });
+    const result = await admin(core.config, {
+      version: "1",
+      requestId: randomUUID(),
+      operation: "growth.link",
+      actor: input.actor,
+      growthOrganizationId: input.orgId,
+      provider,
+      connectionId: connection.id,
+      providerAssetId,
+      permissionRevision: eligibility.permissionRevision,
+      name: connection.displayName,
+      providerMode,
+      grantId,
+      intentId,
+      growthRequestId,
+      exchangeRequestId,
+    });
+    if (!result.connection || !result.deployment)
+      throw new ApiError(502, "agent_channel_response_invalid", "Agents returned an invalid channel result");
+    try {
+      await core.pool.query(
+        `INSERT INTO "GrowthAgentChannelGrant"(
+           id,"orgId","connectionId",provider,"providerAssetId","agentsWorkspaceId","agentsAgentId",
+           "agentsConnectionId","intentId","actorId",capabilities,"permissionRevision","assistantTarget",state,"routeOwner",
+           "requestId","requestDigest","expiresAt"
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,true,'active','agents',$13,$14,NULL)`,
+        [
+          grantId,
+          input.orgId,
+          connection.id,
+          provider,
+          providerAssetId,
+          result.connection.organizationId,
+          result.deployment.agentId,
+          result.connection.id,
+          intentId,
+          input.userId,
+          JSON.stringify(["messaging.inbound", "messaging.outbound"]),
+          eligibility.permissionRevision,
+          growthRequestId,
+          requestDigest,
+        ],
+      );
+    } catch (error) {
+      await admin(core.config, {
+        version: "1",
+        requestId: randomUUID(),
+        operation: "growth.unlink",
+        actor: input.actor,
+        growthOrganizationId: input.orgId,
+        connectionId: result.connection.id,
+      }).catch(() => undefined);
+      throw error;
+    }
+    return { grantId, deployment: result.deployment, targetAgentId: agentId };
   }
 
   const connection = (
@@ -316,7 +464,7 @@ export async function unlinkAssistantChannel(
   input: {
     actor: GrowthAgentActor;
     orgId: string;
-    provider: "whatsapp" | "telegram";
+    provider: AssistantChannelProvider;
     connectionId: string;
   },
   admin: ChannelAdminClient = requestGrowthChannelAdmin,

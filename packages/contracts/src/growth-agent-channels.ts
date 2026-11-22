@@ -23,7 +23,7 @@ const channelAttachment = z.strictObject({
   fileName: z.string().max(256).optional(),
 });
 export const growthAgentChannelEventSchema = z.strictObject({
-  kind: z.enum(["message", "receipt", "interaction"]),
+  kind: z.enum(["message", "receipt", "interaction", "comment"]),
   assetId: z.string().trim().min(1).max(512),
   eventId: z.string().trim().min(1).max(512),
   externalConversationId: z.string().trim().min(1).max(512),
@@ -41,6 +41,14 @@ export const growthAgentChannelEventSchema = z.strictObject({
   errorCode: z.string().max(128).optional(),
   interaction: z.string().max(4096).optional(),
   callbackQueryId: z.string().trim().min(1).max(512).optional(),
+  /** Public post/media comment. Never routed into the private Inbox task path. */
+  providerCommentId: z.string().trim().min(1).max(512).optional(),
+  providerPostId: z.string().trim().min(1).max(512).optional(),
+  parentProviderCommentId: z.string().trim().min(1).max(512).optional(),
+  authorProviderId: z.string().trim().min(1).max(512).optional(),
+  authorName: z.string().trim().min(1).max(256).optional(),
+  permalink: z.string().max(2048).optional(),
+  change: z.enum(["created", "edited", "deleted"]).optional(),
 });
 export type GrowthAgentChannelEvent = z.infer<typeof growthAgentChannelEventSchema>;
 

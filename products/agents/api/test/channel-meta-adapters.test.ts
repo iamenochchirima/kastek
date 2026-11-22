@@ -147,3 +147,48 @@ describe("Meta media and cancellation distinctions", () => {
     await expect(facebookChannelAdapter.send(request, { ...f.context, signal: AbortSignal.abort() })).rejects.toMatchObject({ code: "CHANNEL_CANCELLED_BEFORE_DISPATCH", outcome: "rejected" }); expect(f.fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("Meta public comment boundary", () => {
+  const facebook = (value: object) => ({ object: "page", entry: [{ id: "asset", changes: [{ field: "feed", value: { item: "comment", ...value } }] }] });
+  const instagram = (value: object) => ({ object: "instagram", entry: [{ id: "asset", changes: [{ field: "comments", value }] }] });
+  it("normalizes Page comment add, edit and removal with public context only", () => {
+    const base = { comment_id: "comment-1", post_id: "post-1", from: { id: "customer", name: "Nomsa" }, message: "Do you deliver?", created_time: 1700000000 };
+    const [created] = facebookChannelAdapter.normalizeComments!(facebook({ verb: "add", ...base }));
+    expect(created).toMatchObject({ provider: "facebook", assetId: "asset", providerCommentId: "comment-1", providerPostId: "post-1",
+      authorProviderId: "customer", authorName: "Nomsa", body: "Do you deliver?", change: "created", occurredAt: "2023-11-14T22:13:20.000Z" });
+    const [edited] = facebookChannelAdapter.normalizeComments!(facebook({ verb: "edited", ...base, message: "Do you deliver to Soweto?" }));
+    expect(edited).toMatchObject({ change: "edited", body: "Do you deliver to Soweto?" });
+    const [removed] = facebookChannelAdapter.normalizeComments!(facebook({ verb: "remove", ...base }));
+    expect(removed).toMatchObject({ change: "deleted", body: "Do you deliver?" });
+    expect(created!.eventId).not.toBe(edited!.eventId);
+  });
+  it("normalizes Instagram comments and ignores the professional account's own comments", () => {
+    const [comment] = instagramChannelAdapter.normalizeComments!(instagram({ id: "comment-2", text: "Price?", from: { id: "customer", username: "nomsa" }, media: { id: "media-1" } }));
+    expect(comment).toMatchObject({ provider: "instagram", providerCommentId: "comment-2", providerPostId: "media-1",
+      authorProviderId: "customer", authorName: "nomsa", body: "Price?", change: "created" });
+    expect(instagramChannelAdapter.normalizeComments!(instagram({ id: "comment-3", text: "Thanks!", from: { id: "asset", username: "business" }, media: { id: "media-1" } }))).toEqual([]);
+    expect(facebookChannelAdapter.normalizeComments!(facebook({ verb: "add", comment_id: "comment-4", post_id: "post-1", from: { id: "asset", name: "Business" }, message: "Our reply" }))).toEqual([]);
+    expect(facebookChannelAdapter.normalizeComments!(instagram({ id: "comment-5", text: "wrong provider", from: { id: "customer" }, media: { id: "media-1" } }))).toEqual([]);
+  });
+  it.each([
+    { adapter: facebookChannelAdapter, mode: "meta" as const, expected: "https://graph.facebook.com/v99.0/comment-1/comments" },
+    { adapter: instagramChannelAdapter, mode: "meta" as const, expected: "https://graph.facebook.com/v99.0/comment-1/replies" },
+    { adapter: instagramChannelAdapter, mode: "instagram_login" as const, expected: "https://graph.instagram.com/v99.0/comment-1/replies" },
+  ])("sends one reviewed comment reply through $expected", async route => {
+    const f = context({ mode: route.mode }, Response.json({ id: "reply-1" }));
+    expect(await route.adapter.sendComment!({ assetId: "asset", commentId: "comment-1", text: "Yes, we deliver." }, f.context))
+      .toEqual({ status: "accepted", providerMessageId: "reply-1" });
+    expect(f.fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = f.fetch.mock.calls[0]! as unknown as [string, RequestInit];
+    expect(url).toBe(route.expected); expect(JSON.parse(String(init.body))).toEqual({ message: "Yes, we deliver." });
+  });
+  it("treats comment reply ambiguity as unknown and permission loss as rejected without retry", async () => {
+    const ambiguous = context({ mode: "meta" }, Response.json({}));
+    expect(await facebookChannelAdapter.sendComment!({ assetId: "asset", commentId: "comment-1", text: "Hello" }, ambiguous.context))
+      .toEqual({ status: "unknown", providerMessageId: null });
+    const denied = context({ mode: "meta" }, new Response(JSON.stringify({ error: { code: 10 } }), { status: 403 }));
+    await expect(facebookChannelAdapter.sendComment!({ assetId: "asset", commentId: "comment-1", text: "Hello" }, denied.context))
+      .rejects.toMatchObject({ code: "CHANNEL_PERMISSION_DENIED", outcome: "rejected" });
+    expect(denied.fetch).toHaveBeenCalledTimes(1);
+  });
+});

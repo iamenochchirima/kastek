@@ -65,6 +65,30 @@ function safeUrl(value: unknown): string | undefined {
 
 function normalizeMeta(provider: "facebook" | "instagram", assetId: string, rawEntry: unknown): GrowthAgentChannelEvent[] {
   const entry = obj(rawEntry), events: GrowthAgentChannelEvent[] = [];
+  for (const rawChange of arr(entry.changes)) {
+    const change = obj(rawChange), field = str(change.field), value = obj(change.value);
+    if (provider === "facebook" && field !== "feed") continue;
+    if (provider === "instagram" && field !== "comments") continue;
+    if (provider === "facebook" && str(value.item) !== "comment") continue;
+    const providerCommentId = str(value.comment_id) ?? str(value.id);
+    const providerPostId = provider === "facebook" ? str(value.post_id) : str(obj(value.media).id);
+    const from = obj(value.from), authorProviderId = str(from.id);
+    if (!providerCommentId || !providerPostId || !authorProviderId || authorProviderId === assetId) continue;
+    const verb = str(value.verb);
+    if (provider === "facebook" && !["add", "edited", "remove"].includes(verb ?? "")) continue;
+    const commentChange = verb === "edited" ? "edited" as const : verb === "remove" ? "deleted" as const : "created" as const;
+    const body = str(value.message) ?? str(value.text) ?? "";
+    if (commentChange === "created" && !body) continue;
+    const authorName = str(from.name) ?? str(from.username), permalink = safeUrl(value.permalink_url);
+    events.push(growthAgentChannelEventSchema.parse({
+      kind: "comment", assetId, eventId: eventHash(`comment:${commentChange}`, assetId, { providerCommentId, providerPostId, verb: verb ?? null }),
+      externalConversationId: `comment:${providerPostId}:${providerCommentId}`, senderId: authorProviderId,
+      occurredAt: timestamp(value.created_time, true), providerMessageId: providerCommentId, text: body,
+      attachments: [], echo: false, providerCommentId, providerPostId, authorProviderId,
+      ...(str(value.parent_id) ? { parentProviderCommentId: str(value.parent_id) } : {}),
+      ...(authorName ? { authorName } : {}), ...(permalink ? { permalink } : {}), change: commentChange,
+    }));
+  }
   for (const rawEvent of arr(entry.messaging)) {
     const event = obj(rawEvent), senderId = str(obj(event.sender).id), recipientId = str(obj(event.recipient).id);
     if (!senderId || !recipientId || senderId !== assetId && recipientId !== assetId) continue;
@@ -226,8 +250,13 @@ export async function routeGrowthManagedMetaPayload(core: CoreContext, payloadRa
     if (!assetId) { output.entry.push(entry); continue; }
     const events = normalizeMeta(provider, assetId, entry);
     const routed = await enqueueForAgent(core.pool, provider, assetId, events, logger);
-    if (routed) output.entry.push({ ...entry, messaging: [] });
-    else output.entry.push(entry);
+    if (routed) {
+      const remainingChanges = arr(entry.changes).filter(rawChange => {
+        const change = obj(rawChange), field = str(change.field);
+        return !(provider === "facebook" ? field === "feed" && str(obj(change.value).item) === "comment" : field === "comments");
+      });
+      output.entry.push({ ...entry, messaging: [], changes: remainingChanges });
+    } else output.entry.push(entry);
   }
   return output;
 }
@@ -289,7 +318,7 @@ export async function processGrowthAgentChannelEvents(
       processed++;
       continue;
     }
-    if (row.assistantTarget) {
+    if (row.assistantTarget && row.payload.kind !== "comment") {
       try {
         await runGrowthAssistantChannelEvent(core, {
           grantId: row.grantId,

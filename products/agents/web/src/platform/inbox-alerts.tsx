@@ -9,7 +9,7 @@ import { api, message, organizationPath } from "./api";
 import "./inbox-alerts.css";
 
 type SupportAlert = {
-  id: string; conversationId: string; kind: string; createdAt: string; acknowledgedAt: string | null;
+  id: string; conversationId: string; agentId: string; kind: string; createdAt: string; acknowledgedAt: string | null;
   state: string; assigneeAccountId: string | null; firstHumanReplyAt: string | null; href: string;
 };
 type AlertPage = { unread: number; alerts: SupportAlert[] };
@@ -68,7 +68,7 @@ export function InboxAlertsDialog({ open, onOpenChange, controller, restoreFocus
     setBusy(alert.id); setActionError("");
     try {
       if (!alert.acknowledgedAt && !await acknowledge(alert.id)) return;
-      if (visit) { onOpenChange(false); navigate(`/app/inbox?conversation=${encodeURIComponent(alert.conversationId)}`); }
+      if (visit) { onOpenChange(false); navigate(alert.href || `/app/agents/${alert.agentId}?section=inbox&conversation=${encodeURIComponent(alert.conversationId)}`); }
     } catch (error) { setActionError(message(error)); } finally { setBusy(null); }
   }
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="inbox-alert-dialog" onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}><DialogHeader><DialogTitle>Support alerts</DialogTitle><DialogDescription className="sr-only">Human support requests and delayed replies.</DialogDescription></DialogHeader>
