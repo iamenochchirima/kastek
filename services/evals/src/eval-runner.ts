@@ -9,6 +9,7 @@ import {
   finishRunIfDone,
   getAttemptContext,
   insertGrades,
+  recoverRunningAttempts,
 } from "./eval-store.js";
 import { getAgentRef, getSandbox } from "./store.js";
 
@@ -21,7 +22,9 @@ export function startEvalRunner(config: EvalsConfig, pool: Pool): void {
     void processEvalQueue(config, pool).catch(() => undefined);
   }, 1_500);
   timer.unref();
-  void processEvalQueue(config, pool).catch(() => undefined);
+  void recoverRunningAttempts(pool)
+    .catch(() => undefined)
+    .finally(() => void processEvalQueue(config, pool).catch(() => undefined));
 }
 
 export function stopEvalRunner(): void {

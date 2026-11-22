@@ -140,6 +140,10 @@ export function compareRuns(
       status,
     };
   });
+  const order: Record<EvalCaseComparison["status"], number> = {
+    regressed: 0, fixed: 1, missing: 2, new: 3, unchanged: 4,
+  };
+  cases.sort((left, right) => order[left.status] - order[right.status] || left.caseKey.localeCompare(right.caseKey));
   return {
     baselineRunId: baseline.id,
     candidateRunId: candidate.id,

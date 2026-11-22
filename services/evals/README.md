@@ -730,3 +730,57 @@ provisioning-state references. Guard and manifest tests do not need a database.
   and outcome references remain readable.
 - Migration: additive `evals` control-plane schema only; no product data
   migration. Each local sandbox creates a fresh product database.
+
+## Evaluation harness
+
+Datasets are versioned case sets. A case has one or more user turns and a list of graders. A run targets one agent reference and stores every attempt, transcript, trace, latency, tokens and grades.
+
+### Data
+
+Migrations `010`-`012` add `eval_datasets`, `eval_dataset_versions`, `eval_cases`, `eval_runs`, `eval_attempts`, `eval_grades` and `eval_judge_reviews`. A run manifest records the environment, agent version, composition and model-route digests, dataset version, grader set, `k` and judge model. Dataset versions are immutable once a run references them.
+
+### Execution
+
+Runs use the shared `runTurn` path: the sandbox owner session for Agents and Growth, and `/v1/runs` plus `/v1/runs/:taskId/activity` for API environments. Eval runs do not create interactive sessions.
+
+The runner claims pending attempts with `FOR UPDATE SKIP LOCKED`, executes one attempt at a time per agent, and resets interrupted attempts on startup so a restart resumes. `k` attempts per case produce `pass@k` (at least one) and `pass^k` (all attempts).
+
+### Graders
+
+Deterministic graders: `contains`, `not_contains`, `contains_any`, `regex`, `equals`, `tool_called`, `tool_not_called`, `tool_sequence`, `max_latency_ms`, `max_tokens`, `outcome_saved`.
+
+The judge uses OpenRouter. Set `EVALS_JUDGE_API_KEY` (falls back to `OPENROUTER_API_KEY`) and optionally `EVALS_JUDGE_BASE_URL`. The run selects a model from `GET /v1/judge-models`; `deepseek/deepseek-v4.1-flash-1017` is the default. Judge output is validated and must contain an exact evidence quote. A judge error is a failed grade, never a pass. Human reviews measure agreement.
+
+### Routes
+
+```text
+GET  /v1/eval-agents
+GET  /v1/judge-models
+GET/POST /v1/eval-datasets
+GET  /v1/eval-datasets/:id
+POST /v1/eval-datasets/:id/versions
+POST /v1/eval-dataset-versions/:id/cases
+PATCH/DELETE /v1/eval-cases/:id
+POST /v1/eval-runs
+GET  /v1/eval-runs
+GET  /v1/eval-runs/:id
+POST /v1/eval-runs/:id/cancel
+POST /v1/eval-runs/:id/baseline
+GET  /v1/eval-runs/:id/compare?baseline=<runId>
+GET  /v1/eval-runs/:id/calibration
+POST /v1/eval-grades/:id/review
+POST /v1/eval-runs/:id/attempts/:attemptId/case
+```
+
+### CLI
+
+```sh
+pnpm --filter @kasitek/evals-service exec tsx src/eval-cli.ts run \
+  --dataset-version <id> --agent <ref> --k 3 \
+  --judge-model deepseek/deepseek-v4.1-flash-1017 --min-pass 0.8
+
+pnpm --filter @kasitek/evals-service exec tsx src/eval-cli.ts compare <runId> \
+  --baseline <runId>
+```
+
+`run` exits non-zero on failed attempts or a pass rate below `--min-pass`. `compare` exits non-zero when the candidate regresses a case.
