@@ -94,6 +94,14 @@ import {
   upsertJudgeReview,
 } from "./eval-store.js";
 import { compareRuns, summarizeRun } from "./eval-summary.js";
+import { buildRunInsights } from "./eval-insights.js";
+import { getJobHistory } from "./eval-history.js";
+import {
+  artifactDownloadName,
+  listRunArtifacts,
+  readRunArtifact,
+  writeRunArtifacts,
+} from "./eval-artifacts.js";
 import { defaultJudgeModel, JudgeError, listJudgeModels } from "./judge.js";
 
 class HttpError extends Error {
@@ -1149,6 +1157,24 @@ export function buildApi(
     return reply.code(204).send();
   });
 
+async function evalAgentName(
+  config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+  agentRefId: string,
+  fallback: string,
+): Promise<string> {
+  const detail = await getSandbox(pool, sandboxId);
+  if (!detail) return fallback;
+  const runtime = detail.sandbox.runtime as Record<string, unknown>;
+  if (runtime.kind === "api") {
+    const agents = await listApiAgents(config, pool, sandboxId).catch(() => []);
+    return agents.find((agent) => agent.agentRefId === agentRefId)?.name ?? fallback;
+  }
+  const agents = await listProductAgents(config, pool, sandboxId).catch(() => []);
+  return agents.find((agent) => agent.refId === agentRefId)?.name ?? fallback;
+}
+
   app.post("/v1/eval-runs", async (request, reply) => {
     const body = bodyObject(request.body);
     const datasetVersionId = uuid(
@@ -1181,6 +1207,13 @@ export function buildApi(
       const detail = await getSandbox(pool, target.sandboxId);
       if (!detail) throw new HttpError(404, "not_found", "Agent environment not found");
       const runtime = detail.sandbox.runtime as Record<string, unknown>;
+      const agentName = await evalAgentName(
+        config,
+        pool,
+        target.sandboxId,
+        agentRefId,
+        target.productAgentId,
+      );
       const manifest = {
         environment: {
           id: detail.sandbox.id,
@@ -1191,6 +1224,7 @@ export function buildApi(
           schemaVersion: detail.version?.schemaVersion ?? null,
         },
         agent: {
+          name: agentName,
           refId: target.agentRefId,
           productAgentId: target.productAgentId,
           productVersionId: target.productVersionId,
@@ -1262,6 +1296,64 @@ export function buildApi(
     const detail = await getRunDetail(pool, uuid(params.id, "id"));
     if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
     return { calibration: await getJudgeCalibration(pool, detail.id) };
+  });
+
+  app.get("/v1/eval-runs/:id/insights", async (request, reply) => {
+    const params = request.params as { id: string };
+    const detail = await getRunDetail(pool, uuid(params.id, "id"));
+    if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { insights: buildRunInsights(detail) };
+  });
+
+  app.get("/v1/eval-runs/:id/history", async (request, reply) => {
+    const params = request.params as { id: string };
+    const query = request.query as { limit?: string };
+    const history = await getJobHistory(
+      pool,
+      uuid(params.id, "id"),
+      query.limit == null ? 10 : limit(query.limit),
+    );
+    if (!history) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { history };
+  });
+
+  app.get("/v1/eval-runs/:id/artifacts", async (request, reply) => {
+    const params = request.params as { id: string };
+    const artifacts = await listRunArtifacts(config, pool, uuid(params.id, "id"));
+    if (!artifacts) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { artifacts };
+  });
+
+  app.post("/v1/eval-runs/:id/artifacts", async (request, reply) => {
+    const params = request.params as { id: string };
+    const runId = uuid(params.id, "id");
+    const detail = await getRunDetail(pool, runId);
+    if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    if (detail.status === "pending" || detail.status === "running") {
+      return reply.code(409).send({
+        error: "Run is still in progress",
+        code: "run_in_progress",
+      });
+    }
+    const artifacts = await writeRunArtifacts(config, pool, runId);
+    return reply.code(201).send({ artifacts });
+  });
+
+  app.get("/v1/eval-runs/:id/artifacts/file", async (request, reply) => {
+    const params = request.params as { id: string };
+    const query = request.query as { path?: unknown };
+    const path = typeof query.path === "string" ? query.path : "";
+    const file = await readRunArtifact(
+      config,
+      pool,
+      uuid(params.id, "id"),
+      path,
+    );
+    if (!file) return reply.code(404).send({ error: "Artifact not found", code: "not_found" });
+    return reply
+      .type(file.contentType)
+      .header("content-disposition", `attachment; filename="${artifactDownloadName(path)}"`)
+      .send(file.content);
   });
 
   app.post("/v1/eval-grades/:id/review", async (request, reply) => {

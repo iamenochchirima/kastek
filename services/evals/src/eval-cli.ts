@@ -10,6 +10,7 @@ function usage(): never {
   evals run --dataset-version <id> --agent <ref> [--agent <ref>] [--k 1]
             [--judge-model deepseek/deepseek-v4.1-flash-1017] [--min-pass 0.8]
   evals compare <runId> --baseline <runId>
+  evals artifacts <runId> [<runId>...] [--all] [--limit 20]
 
 Environment: EVALS_API_URL, EVALS_OPERATOR_TOKEN`);
   process.exit(2);
@@ -157,11 +158,40 @@ async function compareCommand(positional: string[], flags: Map<string, string[]>
   return Number(comparison.regressed ?? 0) > 0 ? 1 : 0;
 }
 
+async function artifactsCommand(positional: string[], flags: Map<string, string[]>): Promise<number> {
+  const all = flag(flags, "all") === "true";
+  const limit = Number(flag(flags, "limit") ?? 20);
+  if (!all && !positional.length) usage();
+  let targets = positional;
+  if (all) {
+    const value = await request(`/v1/eval-runs?limit=${encodeURIComponent(String(limit))}`);
+    targets = ((value.runs ?? []) as Json[])
+      .filter((run) => ["completed", "failed", "cancelled"].includes(String(run.status)))
+      .map((run) => String(run.id));
+  }
+  let failures = 0;
+  for (const runId of targets) {
+    try {
+      const value = await request(`/v1/eval-runs/${encodeURIComponent(runId)}/artifacts`, {
+        method: "POST",
+      });
+      const artifacts = value.artifacts as Json;
+      console.log(`${runId}  ${artifacts.jobName}  ${(artifacts.files as Json[] | undefined)?.length ?? 0} files`);
+      console.log(`  ${artifacts.directory}`);
+    } catch (error) {
+      failures += 1;
+      console.error(`${runId}  ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return failures ? 1 : 0;
+}
+
 const parsed = parse(process.argv.slice(2));
 try {
   let code: number;
   if (parsed.command === "run") code = await runCommand(parsed.flags);
   else if (parsed.command === "compare") code = await compareCommand(parsed.positional, parsed.flags);
+  else if (parsed.command === "artifacts") code = await artifactsCommand(parsed.positional, parsed.flags);
   else usage();
   process.exit(code);
 } catch (error) {

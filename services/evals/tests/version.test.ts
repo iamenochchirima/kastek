@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvalsConfig } from "../src/config.js";
 import { SandboxGuardError } from "../src/guard.js";
@@ -14,6 +16,7 @@ const config: EvalsConfig = {
   port: 4600,
   operatorToken: "evals-test-operator-token-000000000000",
   repoRoot,
+  jobDir: join(tmpdir(), "evals-job-version-test"),
   codeRevisionOverride: "test-revision",
   imageDigest: "test-image",
   runtimeVersion: "1.7.13",

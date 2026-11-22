@@ -30,6 +30,7 @@ export interface EvalsConfig extends SandboxEnvironment {
   port: number;
   operatorToken: string;
   repoRoot: string;
+  jobDir: string;
   codeRevisionOverride?: string;
   imageDigest: string;
   runtimeVersion: string;
@@ -146,6 +147,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EvalsConfig {
   const repoRoot = env.EVALS_REPO_ROOT?.trim()
     ? resolve(env.EVALS_REPO_ROOT)
     : fileURLToPath(new URL("../../../", import.meta.url));
+  const jobDir = env.EVALS_JOB_DIR?.trim()
+    ? resolve(env.EVALS_JOB_DIR)
+    : resolve(repoRoot, ".runtime/evals/jobs");
   const codeRevisionOverride = env.EVALS_CODE_REVISION?.trim() || undefined;
   if (codeRevisionOverride != null && codeRevisionOverride.length > 200) {
     throw new SandboxGuardError(
@@ -204,6 +208,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EvalsConfig {
     port: integer(env.EVALS_PORT, 4600, "EVALS_PORT"),
     operatorToken,
     repoRoot,
+    jobDir,
     codeRevisionOverride,
     imageDigest,
     runtimeVersion,

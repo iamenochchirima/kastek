@@ -12,9 +12,19 @@ import {
   recoverRunningAttempts,
 } from "./eval-store.js";
 import { getAgentRef, getSandbox } from "./store.js";
+import { writeRunArtifacts } from "./eval-artifacts.js";
 
 let timer: NodeJS.Timeout | undefined;
 let running = false;
+
+async function finishAndExport(config: EvalsConfig, pool: Pool, runId: string): Promise<void> {
+  if (!await finishRunIfDone(pool, runId)) return;
+  try {
+    await writeRunArtifacts(config, pool, runId);
+  } catch (error) {
+    console.error(`eval artifacts failed for ${runId}`, error);
+  }
+}
 
 export function startEvalRunner(config: EvalsConfig, pool: Pool): void {
   if (timer) return;
@@ -64,7 +74,7 @@ export async function executeEvalAttempt(
       status: "skipped",
       error: "Run cancelled",
     });
-    await finishRunIfDone(pool, context.run.id);
+    await finishAndExport(config, pool, context.run.id);
     return;
   }
 
@@ -75,7 +85,7 @@ export async function executeEvalAttempt(
       status: "failed",
       error: !sandbox ? "Environment not found" : "Agent reference not found",
     });
-    await finishRunIfDone(pool, context.run.id);
+    await finishAndExport(config, pool, context.run.id);
     return;
   }
 
@@ -173,7 +183,7 @@ export async function executeEvalAttempt(
       error: value instanceof Error ? value.message : String(value),
     });
   }
-  await finishRunIfDone(pool, context.run.id);
+  await finishAndExport(config, pool, context.run.id);
 }
 
 export async function processEvalQueue(
@@ -191,7 +201,7 @@ export async function processEvalQueue(
       } catch (value) {
         const message = value instanceof Error ? value.message : String(value);
         await completeAttempt(pool, attempt.id, { status: "failed", error: message });
-        await finishRunIfDone(pool, attempt.runId).catch(() => undefined);
+        await finishAndExport(config, pool, attempt.runId).catch(() => undefined);
       }
     }));
     return attempts.length;
