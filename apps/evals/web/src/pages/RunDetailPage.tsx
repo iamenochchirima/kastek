@@ -37,6 +37,7 @@ export default function RunDetailPage() {
   const [caseBusy, setCaseBusy] = useState(false);
   const [caseError, setCaseError] = useState<string | null>(null);
   const [savedCase, setSavedCase] = useState<{ datasetId: string; caseKey: string } | null>(null);
+  const [failuresOnly, setFailuresOnly] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
@@ -90,6 +91,11 @@ export default function RunDetailPage() {
   const attempt = useMemo(
     () => run?.attempts.find((item) => item.id === selected) ?? null,
     [run, selected],
+  );
+  const visibleAttempts = useMemo(
+    () => (run?.attempts ?? []).filter((item) =>
+      !failuresOnly || item.status === "failed" || item.grades.some((grade) => !grade.passed)),
+    [run, failuresOnly],
   );
   const activity = useMemo((): ProductActivity | null => {
     const turns = attempt?.trace?.turns ?? [];
@@ -277,13 +283,18 @@ export default function RunDetailPage() {
         )}
       </section>
       <section className="panel">
-        <div className="panel-head"><div><h2>Attempts</h2><p className="muted">Select an attempt to inspect its transcript and grades.</p></div></div>
-        {run.attempts.length === 0 ? <EmptyState title="No attempts yet" /> : (
+        <div className="panel-head">
+          <div><h2>Attempts</h2><p className="muted">Select an attempt to inspect its transcript and grades.</p></div>
+          <button className={`button ghost${failuresOnly ? " active" : ""}`} onClick={() => setFailuresOnly((value) => !value)}>
+            Failures only
+          </button>
+        </div>
+        {visibleAttempts.length === 0 ? <EmptyState title={failuresOnly ? "No failing attempts" : "No attempts yet"} /> : (
           <div className="table-wrap">
             <table className="table">
               <thead><tr><th>Case</th><th>Try</th><th>State</th><th>Latency</th><th>Tokens</th><th>Grades</th><th>Error</th></tr></thead>
               <tbody>
-                {run.attempts.map((item) => {
+                {visibleAttempts.map((item) => {
                   const passed = item.grades.filter((grade) => grade.passed).length;
                   return (
                     <tr

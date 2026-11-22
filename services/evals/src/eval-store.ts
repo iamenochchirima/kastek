@@ -1003,3 +1003,13 @@ export async function createCaseFromAttempt(
   });
   return { dataset, versionId: nextVersion.id, case: evalCase };
 }
+
+/** Reset attempts left running by a stopped runner so they can be claimed again. */
+export async function recoverRunningAttempts(pool: Pool): Promise<number> {
+  const result = await pool.query(
+    `UPDATE evals.eval_attempts
+     SET status='pending', started_at=NULL, error='Runner restarted before completion'
+     WHERE status='running'`,
+  );
+  return result.rowCount ?? 0;
+}
