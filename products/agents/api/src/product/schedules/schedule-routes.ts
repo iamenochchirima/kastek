@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
 import { scheduleEvent } from "./observability";
-import { ScheduleService, scheduleInputSchema, type ScheduleScope } from "./schedules";
+import { ScheduleService, scheduleInputSchema, scheduleRuleSchema, type ScheduleScope } from "./schedules";
 import type { ScheduleRuntime } from "./schedule-runtime";
 
 export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleService, runtime: ScheduleRuntime, scope: (request: FastifyRequest) => Promise<ScheduleScope>) {
@@ -11,6 +11,8 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
   const mutation = z.strictObject({ operationId: z.uuid(), expectedRevision: z.number().int().positive() });
 
   app.get(base, async (request) => ({ schedules: await service.list(await scope(request)) }));
+
+  app.post(`${base}/rule-preview`, async (request) => service.previewRule(await scope(request), z.strictObject({ rule: scheduleRuleSchema }).parse(request.body).rule));
 
   app.get(`${base}/health`, async (request) => {
     const current = await scope(request);

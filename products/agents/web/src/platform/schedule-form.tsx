@@ -45,6 +45,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
   const [scope, setScope] = useState<"member" | "workspace">(schedule?.scope ?? "member");
   const [reviewerAccountId, setReviewerAccountId] = useState(schedule?.reviewerAccountId ?? "");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [nextRuns, setNextRuns] = useState<string[] | null>(null);
 
   function toggleChannel(channel: (typeof channels)[number]) {
     setSelectedChannels((current) => current.includes(channel) ? current.filter((value) => value !== channel) : [...current, channel]);
@@ -52,6 +53,24 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
 
   function toggleDay(day: number) {
     setSelectedDays((current) => current.includes(day) ? current.filter((value) => value !== day) : [...current, day].sort());
+  }
+
+  function buildRule(): ScheduleRule {
+    return ruleKind === "once"
+      ? { kind: "once", at: new Date(at).toISOString() }
+      : ruleKind === "interval"
+        ? { kind: "interval", anchor: new Date(anchor).toISOString(), everySeconds }
+        : ruleKind === "weekly"
+          ? { kind: "weekly", timeZone, localTime, weekdays: selectedDays }
+          : { kind: "daily", timeZone, localTime };
+  }
+
+  async function previewRuns() {
+    setError("");
+    try {
+      const result = await api<{ nextRuns: string[] }>(`${path}/rule-preview`, { rule: buildRule() });
+      setNextRuns(result.nextRuns);
+    } catch (e) { setError(message(e)); }
   }
 
   async function save(event: FormEvent) {
@@ -64,13 +83,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
         : taskKind === "workspace_digest"
           ? { kind: "workspace_digest", maxItems }
           : { kind: "unread_digest", maxItems };
-      const rule: ScheduleRule = ruleKind === "once"
-        ? { kind: "once", at: new Date(at).toISOString() }
-        : ruleKind === "interval"
-          ? { kind: "interval", anchor: new Date(anchor).toISOString(), everySeconds }
-          : ruleKind === "weekly"
-            ? { kind: "weekly", timeZone, localTime, weekdays: selectedDays }
-            : { kind: "daily", timeZone, localTime };
+      const rule = buildRule();
       const agent = versions.find((item) => item.version.id === versionId);
       if (!agent) throw new Error("Choose an agent");
       await api(schedule ? `${path}/${encodeURIComponent(schedule.id)}` : path, {
@@ -102,7 +115,7 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
         <DialogTitle>{schedule ? "Edit schedule" : "Create schedule"}</DialogTitle>
         <DialogDescription>{schedule ? "Changes apply to future runs. A run that already started keeps its version." : "A schedule runs a fixed task and delivers the result to you."}</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={(event) => void save(event)}>
+      <form className="space-y-4" onSubmit={(event) => void save(event)} onChange={() => setNextRuns(null)}>
         <ErrorMessage value={error} />
         <label className="block space-y-2 text-sm">Name<Input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} autoFocus /></label>
         <label className="block space-y-2 text-sm">Agent<select required className="w-full min-w-0 rounded-md border border-border bg-background p-2" value={versionId} onChange={(event) => setVersionId(event.target.value)}>
@@ -145,7 +158,9 @@ export function ScheduleForm({ open, schedule, operationId, versions, path, onCl
           <label className="block space-y-2 text-sm">Expires at<Input required type="datetime-local" value={expiresAt} max={localDateTime(new Date(Date.now() + 365 * 86_400_000).toISOString())} onChange={(event) => setExpiresAt(event.target.value)} /></label>
           <label className="block space-y-2 text-sm">Runs per day<Input required type="number" min={1} max={20} value={maxOccurrencesPerDay} onChange={(event) => setMaxOccurrencesPerDay(Number(event.target.value))} /></label>
         </div>
+        {nextRuns ? <div className="rounded-md border border-border p-3 text-sm"><p className="font-medium">Next three runs</p>{nextRuns.length ? <ol className="mt-2 space-y-1 text-muted-foreground">{nextRuns.map((run) => <li key={run}>{new Date(run).toLocaleString()}</li>)}</ol> : <p className="mt-2 text-muted-foreground">No future runs.</p>}</div> : null}
         <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void previewRuns()}>Preview runs</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" disabled={busy || !versionId || !selectedChannels.length}>{busy ? "Saving…" : schedule ? "Save changes" : "Create schedule"}</Button>
         </div>

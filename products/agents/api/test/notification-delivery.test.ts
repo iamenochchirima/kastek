@@ -130,6 +130,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(await delivery.deliverPending()).toBe(2);
     expect(sender.send).toHaveBeenCalledOnce();
     expect(members.notify).toHaveBeenCalledOnce();
+    expect(members.notify.mock.calls[0]![0]).toMatchObject({ body: "Unread messages\nOpen the inbox." });
     const attempts = (await pool.query("SELECT channel,state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
     expect(attempts).toEqual([
       { channel: "email", state: "failed", error_code: "EMAIL_REJECTED" },

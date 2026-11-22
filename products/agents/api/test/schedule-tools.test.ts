@@ -63,6 +63,8 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       delivery: { channels: ["in_app"] },
     }) as { schedule: { id: string; revision: number; state: string } };
     expect(created.schedule).toMatchObject({ state: "active", revision: 1 });
+    expect((await pool.query("SELECT created_by_agent_id,created_by_task_id FROM agents_platform.schedules WHERE id=$1", [created.schedule.id])).rows[0])
+      .toEqual({ created_by_agent_id: f.agent.id, created_by_task_id: null });
     const listed = await executeScheduleTool(pool, f.execution, randomUUID(), "schedule.list", {}) as { schedules: Array<{ id: string }> };
     expect(listed.schedules.map((value) => value.id)).toContain(created.schedule.id);
     const read = await executeScheduleTool(pool, f.execution, randomUUID(), "schedule.get", { scheduleId: created.schedule.id }) as { schedule: { id: string } };

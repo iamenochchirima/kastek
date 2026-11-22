@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as restate from "@restatedev/restate-sdk";
 import type { Pool, PoolClient } from "pg";
 import {
@@ -170,7 +170,7 @@ export class ScheduleRuntime {
             grantId: grant.id,
             versionId: row.version_id,
             requestKey: key,
-            input: `${configuration.task.instruction}\n\nScheduled run at ${scheduledAt.toISOString()}. Return the deliverable as the final answer; do not ask a question.`,
+            input: `${configuration.task.instruction}\n\nSchedule: ${configuration.name}\nTask: agent_prompt\nScheduled run at ${scheduledAt.toISOString()}.\nReturn the deliverable as the final answer; do not ask a question.`,
           });
           await db.query("RELEASE SAVEPOINT schedule_admission");
           return this.record(db, { id, revision, key, scheduledAt, status: "accepted", configuration, taskId: accepted.task.id, result: { taskId: accepted.task.id } });
@@ -212,7 +212,8 @@ export class ScheduleRuntime {
       acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
       idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
     });
-    return { status: "completed" as const, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } };
+    return { status: "completed" as const, notificationId: notification.id,
+      result: { totalUnread: digest.totalUnread, truncated: digest.truncated, query: { channels: input.task.channels ?? null, maxItems: input.task.maxItems, includePreviews: input.task.includePreviews }, digest: createHash("sha256").update(JSON.stringify(digest)).digest("hex") } };
   }
 
   private async workspaceDigest(db: PoolClient, input: {
@@ -238,7 +239,8 @@ export class ScheduleRuntime {
       acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
       idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
     });
-    return { status: "completed" as const, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } };
+    return { status: "completed" as const, notificationId: notification.id,
+      result: { totalUnread: digest.totalUnread, truncated: digest.truncated, query: { states: input.task.states ?? null, maxItems: input.task.maxItems }, digest: createHash("sha256").update(JSON.stringify(digest)).digest("hex") } };
   }
 
   private async record(db: PoolClient, input: {

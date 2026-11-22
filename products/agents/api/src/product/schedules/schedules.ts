@@ -295,7 +295,7 @@ export class ScheduleService {
     return dto(row, storedScheduleSchema.parse(row.configuration));
   }
 
-  async create(scope: ScheduleScope, operationId: string, input: unknown) {
+  async create(scope: ScheduleScope, operationId: string, input: unknown, origin: { agentId?: string; taskId?: string } = {}) {
     z.uuid().parse(operationId);
     return transaction(this.pool, async (db) => {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
@@ -313,10 +313,10 @@ export class ScheduleService {
       const next = nextOccurrence(configuration.rule as ScheduleRule, Date.now());
       if (next === null) throw invalid("This schedule has no future run");
       const row = (await db.query(`INSERT INTO agents_platform.schedules
-        (id,organization_id,owner_kind,owner_account_id,created_by_account_id,name,state,revision,next_occurrence_at)
-        VALUES($1,$2,$3,$4,$5,$6,'active',1,$7) RETURNING *`,
+        (id,organization_id,owner_kind,owner_account_id,created_by_account_id,created_by_agent_id,created_by_task_id,name,state,revision,next_occurrence_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',1,$9) RETURNING *`,
         [operationId, scope.organizationId, configuration.scope, configuration.scope === "member" ? scope.accountId : null,
-          scope.accountId, configuration.name, new Date(next)])).rows[0];
+          scope.accountId, origin.agentId ?? null, origin.taskId ?? null, configuration.name, new Date(next)])).rows[0];
       await db.query(`INSERT INTO agents_platform.schedule_revisions
         (schedule_id,revision,agent_id,version_id,configuration,created_by_account_id) VALUES($1,1,$2,$3,$4,$5)`,
         [operationId, configuration.agentId, configuration.versionId, configuration, scope.accountId]);
@@ -382,8 +382,11 @@ export class ScheduleService {
       revision: row.revision,
       status: row.status,
       scheduledAt: row.scheduled_at,
+      startedAt: row.started_at,
+      completedAt: row.completed_at,
       taskId: row.task_id,
       notificationId: row.notification_id,
+      result: row.result,
       errorCode: row.error_code,
       coalescedCount: row.coalesced_count,
       createdAt: row.created_at,
@@ -420,5 +423,11 @@ export class ScheduleService {
   async preview(scope: ScheduleScope, id: string) {
     const schedule = await this.get(scope, id);
     return { nextRuns: nextOccurrences(schedule.rule as ScheduleRule, Date.now(), 3).map((value) => new Date(value).toISOString()) };
+  }
+
+  async previewRule(scope: ScheduleScope, rule: unknown) {
+    await this.member(this.pool, scope);
+    const parsed = scheduleRuleSchema.parse(rule);
+    return { nextRuns: nextOccurrences(parsed, Date.now(), 3).map((value) => new Date(value).toISOString()) };
   }
 }
