@@ -680,8 +680,12 @@ export async function getAttemptContext(
 export async function claimAttempts(pool: Pool, limit = 2): Promise<EvalAttempt[]> {
   return transaction(pool, async (client) => {
     const claimed = await client.query(
-      `WITH due AS (
-         SELECT a.id
+      `WITH ranked AS (
+         SELECT a.id, r.agent_ref_id,
+           row_number() OVER (
+             PARTITION BY r.agent_ref_id
+             ORDER BY a.started_at NULLS FIRST, a.id
+           ) AS position
          FROM evals.eval_attempts a
          JOIN evals.eval_runs r ON r.id=a.run_id
          WHERE a.status='pending' AND r.status IN ('pending','running')
@@ -692,13 +696,12 @@ export async function claimAttempts(pool: Pool, limit = 2): Promise<EvalAttempt[
                AND br.agent_ref_id=r.agent_ref_id
                AND busy.started_at > now() - interval '10 minutes'
            )
-         ORDER BY a.started_at NULLS FIRST, a.id
-         FOR UPDATE OF a SKIP LOCKED
-         LIMIT $1
+       ), due AS (
+         SELECT id FROM ranked WHERE position=1 ORDER BY id LIMIT $1
        )
        UPDATE evals.eval_attempts a
        SET status='running', started_at=now()
-       FROM due WHERE a.id=due.id
+       FROM due WHERE a.id=due.id AND a.status='pending'
        RETURNING a.*`,
       [limit],
     );
