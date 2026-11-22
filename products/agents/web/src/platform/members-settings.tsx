@@ -78,6 +78,7 @@ const permissionGroups = [
       ["conversations.manage", "Reply and resolve conversations"],
       ["conversations.assign", "Assign conversations"],
       ["comments.reply", "Reply to public comments"],
+      ["comments.auto_reply", "Manage automatic comment replies"],
     ],
   },
   {

@@ -5,28 +5,33 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, hasPermission, message, organizationPath } from "./api";
 import { ErrorMessage, Loading, useWorkspace } from "./shell";
+import { CommentPolicyDialog, type CommentPolicy } from "./comment-policy-dialog";
 import "./agent-comments.css";
 
 type ReplyState = "draft" | "pending" | "sending" | "sent" | "failed" | "unknown" | "suppressed";
 type CommentState = "received" | "drafting" | "awaiting_review" | "replied" | "failed" | "unknown" | "hidden" | "deleted";
-type CommentReply = { id: string; body: string; state: ReplyState; providerReplyId: string | null; createdBy: string; reviewedBy: string | null; createdAt: string; sentAt: string | null; errorCode: string | null };
+type ReplyOrigin = "human" | "agent" | "auto" | "shadow";
+type CommentReply = { id: string; body: string; state: ReplyState; origin: ReplyOrigin; providerReplyId: string | null; createdBy: string | null; reviewedBy: string | null; createdAt: string; sentAt: string | null; errorCode: string | null };
 type CommentSummary = { id: string; connectionId: string; connectionName: string; agentId: string; provider: "facebook" | "instagram"; providerPostId: string; parentProviderCommentId: string | null; authorName: string | null; body: string; permalink: string | null; occurredAt: string | null; updatedAt: string; state: CommentState; lastErrorCode: string | null; draft: CommentReply | null; lastReply: CommentReply | null };
 type CommentDetail = Omit<CommentSummary, "draft" | "lastReply"> & { replies: CommentReply[] };
 
 const stateLabels: Record<CommentState, string> = { received: "New", drafting: "Drafting", awaiting_review: "Needs review", replied: "Replied", failed: "Failed", unknown: "Outcome unknown", hidden: "Hidden", deleted: "Deleted" };
 const providerLabels = { facebook: "Facebook", instagram: "Instagram" } as const;
 const timeLabel = (value: string | null) => value ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Time unavailable";
-const replyLabel = (reply: CommentReply) => reply.state === "sent" ? "Sent" : reply.state === "failed" ? "Failed" : reply.state === "unknown" ? "Outcome unknown" : reply.state === "draft" ? "Draft" : "Sending";
+const replyLabel = (reply: CommentReply) => reply.state === "sent" ? (reply.origin === "auto" ? "Sent automatically" : "Sent") : reply.state === "failed" ? "Failed" : reply.state === "unknown" ? "Outcome unknown" : reply.state === "draft" ? (reply.origin === "shadow" ? "Shadow draft" : reply.origin === "agent" ? "Agent draft" : "Draft") : "Sending";
 
 export function AgentComments({ organizationId, agentId }: { organizationId: string; agentId: string }) {
   const { session } = useWorkspace();
   const base = `${organizationPath(organizationId)}/agents/${encodeURIComponent(agentId)}/comments`;
-  const canReply = hasPermission(session.organizations.find(organization => organization.id === organizationId), "comments.reply");
+  const workspace = session.organizations.find(organization => organization.id === organizationId);
+  const canReply = hasPermission(workspace, "comments.reply");
+  const canManagePolicy = hasPermission(workspace, "comments.auto_reply");
   const [items, setItems] = useState<CommentSummary[] | null>(null), [cursor, setCursor] = useState<string | null>(null);
   const [provider, setProvider] = useState(""), [state, setState] = useState("");
   const [selected, setSelected] = useState(""), [detail, setDetail] = useState<CommentDetail | null>(null);
   const [error, setError] = useState(""), [listError, setListError] = useState(""), [detailError, setDetailError] = useState("");
   const [busy, setBusy] = useState(false), [body, setBody] = useState(""), [requestKey, setRequestKey] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<CommentPolicy | null>(null), [policyOpen, setPolicyOpen] = useState(false);
   const selectedRef = useRef(selected); selectedRef.current = selected;
 
   async function loadList(cursorValue?: string) {
@@ -47,6 +52,11 @@ export function AgentComments({ organizationId, agentId }: { organizationId: str
     return () => { live = false; window.clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, provider, state]);
+  useEffect(() => {
+    let live = true;
+    api<{ policy: CommentPolicy }>(`${base}/policy`).then(result => { if (live) setPolicy(result.policy); }).catch(() => { if (live) setPolicy(null); });
+    return () => { live = false; };
+  }, [base]);
   useEffect(() => {
     if (!selected) { setDetail(null); return; }
     let live = true, running = false;
@@ -103,7 +113,7 @@ export function AgentComments({ organizationId, agentId }: { organizationId: str
   return <section className="agent-comments-page">
     <div className={`agent-comments-layout ${selected ? "has-selection" : ""}`}>
       <div className="agent-comments-queue">
-        <header className="agent-comments-heading"><div><h2>Comments</h2><p>Public comments on connected posts.</p></div></header>
+        <header className="agent-comments-heading agent-comments-heading-row"><div><h2>Comments</h2><p>Public comments on connected posts.</p></div><div className="agent-comments-policy"><span className="agent-comment-policy-state" data-mode={policy?.mode ?? "draft"}>{policy?.mode === "auto" ? "Automatic" : policy?.mode === "shadow" ? "Shadow" : "Draft only"}</span><Button size="sm" variant="outline" onClick={() => setPolicyOpen(true)}>Policy</Button></div></header>
         <div className="agent-comments-filters">
           <select aria-label="Filter comments by provider" value={provider} onChange={event => setProvider(event.target.value)}>
             <option value="">All channels</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option>
@@ -139,6 +149,7 @@ export function AgentComments({ organizationId, agentId }: { organizationId: str
             {detail.replies.filter(reply => reply.state !== "draft").length ? <section className="agent-comment-history" aria-label="Reply history"><h3>Replies</h3>{detail.replies.filter(reply => reply.state !== "draft").map(reply => <div key={reply.id} className="agent-comment-history-row"><p>{reply.body}</p><span>{replyLabel(reply)}{reply.sentAt ? ` · ${timeLabel(reply.sentAt)}` : ""}</span></div>)}</section> : null}
             <ErrorMessage value={error} />
             {canReply && detail.state !== "deleted" && detail.state !== "replied" ? <form className="agent-comment-composer" onSubmit={send}>
+              {detail.replies.find(reply => reply.state === "draft")?.origin === "shadow" ? <p className="agent-comment-note">Shadow reply. This was not posted.</p> : detail.replies.find(reply => reply.state === "draft")?.origin === "agent" ? <p className="agent-comment-note">Agent draft. Review before sending.</p> : null}
               <label className="sr-only" htmlFor="comment-reply">Reply to comment</label>
               <Textarea id="comment-reply" rows={3} maxLength={8000} value={body} disabled={busy} placeholder="Write a public reply…" onChange={event => setBody(event.target.value)} />
               <div className="agent-comment-composer-actions">
@@ -150,5 +161,7 @@ export function AgentComments({ organizationId, agentId }: { organizationId: str
         </> : <div className="agent-comments-placeholder"><span><PiChatCircleDots size={24} /></span><p>Select a comment</p></div>}
       </div>
     </div>
+    <CommentPolicyDialog open={policyOpen} onOpenChange={setPolicyOpen} organizationId={organizationId} agentId={agentId}
+      policy={policy} canManage={canManagePolicy} onSaved={setPolicy} />
   </section>;
 }
