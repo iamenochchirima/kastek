@@ -42,13 +42,13 @@ Owner: iamenochchirima
 Risk: high
 Affected services and user surfaces: Agents API, worker, standalone web UI, agent schedule tools
 Platform release version or release ID: branch feat/agents-schedules; no production release
-API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox and model routes (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); all additive
+API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox, model routes, notifications, read cursors and preferences (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); the legacy scheduler drop (172); accepted occurrence status (173); health views and member-removal pause (174)
 Feature flag or rollout method: the Schedules capability per agent version; no production rollout without owner approval
-Analytics events and success metrics: schedule.created, edited, paused, resumed, revoked, run_now, skip_next and occurrence lifecycle logs; no product analytics events or dashboards yet
-Logs, metrics, dashboards, and alerts: structured schedule lifecycle logs without message content; metrics and dashboards remain open
-User, API, internal, and operational documentation: application-api.md, platform-inventory.md, README.md, ADR 0006, operations/schedules.md
-Validation evidence: 39 focused schedule and notification tests; Agents API typecheck (one pre-existing application detail error); Agents web typecheck and production build; 2,637-file product boundary check; 86 of 96 selected existing tests pass with the same 10 failures as base 8f0b20e56
-Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; reports also use schedules and pause with them
+Analytics events and success metrics: schedule.created, schedule.updated, schedule.paused, schedule.resumed, schedule.revoked, schedule.expired, schedule.auto_paused, occurrence.accepted/completed/failed/skipped/blocked and notification.created logs; no product analytics pipeline
+Logs, metrics, dashboards, and alerts: structured schedule lifecycle logs without message content; schedule, occurrence and notification channel health views and an HTTP health endpoint; alerting and long-term dashboards remain open
+User, API, internal, and operational documentation: application-api.md, platform-inventory.md, README.md, source-boundary.md, THREAT_MODEL.md, ADR 0006, operations/schedules.md
+Validation evidence: 112 focused tests across 13 files; 135 of 140 selected existing tests pass with the same 5 failures as base 8f0b20e56 (one customer-inbox handoff fixture and four platform-contract context-limit cases); Agents API typecheck; Agents web typecheck and production build; schedules layout Playwright checks at 1440, 768 and 390; 2,627-file product boundary check
+Rollback or disable plan: disable the capability and pause schedules; keep all schedule, occurrence and notification records; reports also use schedules and pause with them; reintroducing the previous scheduler requires reverting commit e5de912d4 and migration 172
 Post-release review date: after the owner approves a production rollout
 ```
 
@@ -56,5 +56,6 @@ Post-release review date: after the owner approves a production rollout
 
 - No production release, production migration or push is authorized by this record.
 - Reports use the same schedule path. The report delivery tool keeps its reviewed delivery step.
-- Per-member notification preferences, ordered channel fallback, metrics and dashboards remain open.
-- The worker must register `AgentsScheduleV1` before a schedule timer is dispatched.
+- Per-member notification preferences and ordered channel fallback are implemented. Metrics, dashboards and alerting remain open.
+- WhatsApp utility-template approval and off-platform deep links remain open before enabling those channels in production.
+- The worker must register `AgentsScheduleV1` before a schedule timer is dispatched, and the dispatcher must run the expiry sweep.
