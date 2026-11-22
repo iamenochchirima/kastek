@@ -160,6 +160,33 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await notifications.list({ accountId: member.id, organizationId: f.org.id }))[0].acknowledgedByMe).toBe(true);
   });
 
+  it("blocks a removed owner and a deleted agent version", async () => {
+    const removed = await fixture();
+    await pool.query("UPDATE agents_platform.memberships SET revoked_at=now() WHERE organization_id=$1 AND account_id=$2", [removed.org.id, removed.account.id]);
+    expect(await runtime.occur(removed.schedule.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_AUTHORITY_DENIED" });
+    const deleted = await fixture();
+    await pool.query("UPDATE agents_platform.agents SET deleted_at=now() WHERE id=$1", [deleted.agent.id]);
+    expect(await runtime.occur(deleted.schedule.id, 1, new Date())).toMatchObject({ status: "blocked_authority", error_code: "SCHEDULE_VERSION_DENIED" });
+  });
+
+  it("fences an old revision and does not run an expired schedule", async () => {
+    const f = await fixture();
+    expect(await runtime.occur(f.schedule.id, 999, new Date())).toBeNull();
+    const expiring = await schedules.create(f.scope, randomUUID(), {
+      name: "Expiring",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 20,
+      expiresAt: new Date(Date.now() + 100).toISOString(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(await runtime.occur(expiring.id, 1, new Date())).toBeNull();
+  });
+
   it("admits an agent prompt under the schedule principal", async () => {
     const f = await fixture();
     await connectFixtureModel(pool, f.account.id, f.org.id);
