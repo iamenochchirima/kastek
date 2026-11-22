@@ -151,6 +151,14 @@ Common codes:
 - A member's cursor is independent of every other member's cursor.
 - Provider-side replies do not advance the cursor.
 
+## WhatsApp and Telegram
+
+WhatsApp business-initiated notices outside the 24-hour customer window require an approved
+utility template. The member-channel outbound authority rejects an unapproved send with
+`CHANNEL_TEMPLATE_REQUIRED`; notification delivery records the failed attempt and continues to the
+next configured channel. Telegram does not use this template rule. No WhatsApp template is
+configured in the repository, so production WhatsApp enablement is blocked on owner approval.
+
 ## Metrics and alerts
 
 Native metrics include `agents.schedules`, `agents.schedules.overdue_ms`,
