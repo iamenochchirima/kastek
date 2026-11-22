@@ -113,11 +113,11 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       await expect(call(current.id, "tasks.cancel", { taskId: target.id })).rejects.toMatchObject({ code: "TASK_NOT_FOUND" });
     }
   });
-  it.each(["visitor", "automation", "child", "trial", "foreign_product"])("hides tools for %s execution context", async kind => {
+  it.each(["visitor", "schedule", "child", "trial", "foreign_product"])("hides tools for %s execution context", async kind => {
     const f = await fixture(), current = await f.admit();
     const execution = await loadExecution(pool, current.id);
     if (kind === "visitor") execution.task.principal = { kind: "visitor", deploymentId: randomUUID(), sessionId: randomUUID() };
-    if (kind === "automation") execution.task.principal = { kind: "automation", id: randomUUID(), ownerAccountId: f.account.id };
+    if (kind === "schedule") execution.task.principal = { kind: "schedule", id: randomUUID(), ownerAccountId: f.account.id };
     if (kind === "child") execution.task.parent_task_id = randomUUID();
     if (kind === "trial") execution.task.evaluation_trial_id = randomUUID();
     if (kind === "foreign_product") execution.task.product = "growth";

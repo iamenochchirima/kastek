@@ -6,7 +6,7 @@ The standalone product creates customer-service agents with configurable questio
 appointments and native enquiries for websites and messaging channels, with a shared staff inbox. Research
 and campaign experiences belong in Growth or Agencies using the shared execution backend.
 The website/widget path includes a shared staff Inbox, assignment, human replies, takeover and
-explicit return to automation. Google and Microsoft Calendar appointments use explicit organization service access, a pinned booking policy, and
+explicit return to the agent. Google and Microsoft Calendar appointments use explicit organization service access, a pinned booking policy, and
 exact customer confirmation. Configured messaging adapters share the same Inbox. Live provider
 acceptance remains owner-run. See the
 [product and inbox contracts](docs/architecture/agent-platform-architecture.md#standalone-agents-product).
@@ -476,7 +476,7 @@ support hours defer updates to the next opening in the published timezone; missi
 unknown. The initial handoff alert is immediate regardless of hours.
 
 Assignment, takeover and unassignment preserve the waiting episode. An actual human reply,
-resolution, return to automation, a superseding handoff or channel revocation stops later waiting
+resolution, return to the agent, a superseding handoff or channel revocation stops later waiting
 work. Removing the published human-support capability also stops agent-initiated waiting work.
 Customer notices use a separate
 receipt and current ownership generation. They do not grant the agent ordinary replying or business
@@ -524,7 +524,7 @@ Rejected and unknown notification outcomes remain visible to authorized Inbox st
 
 The email contains a 30-minute one-use return link with its secret in the fragment. Exchange
 requires a valid same-deployment website session and grants access only to that conversation.
-Returning after staff explicitly resumes automation retains the execution conversation while
+Returning after staff explicitly returns control to the agent retains the execution conversation while
 checking the new session's scoped access. Evidence inheritance rechecks both session lineages,
 source policy and original grants. A shared email address does not authorize another customer.
 Revoking or changing the preference invalidates recovered-session access and future effects.

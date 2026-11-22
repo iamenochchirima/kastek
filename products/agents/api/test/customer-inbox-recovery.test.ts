@@ -34,7 +34,7 @@ const enabled = process.env.AGENTS_TEST_DATABASE_URL && process.env.AGENTS_INBOX
     const url = new URL(process.env.AGENTS_TEST_DATABASE_URL!); url.pathname = `/${database}`; databaseUrl = url.href; pool = new Pool({ connectionString: databaseUrl, max: 12 }); await setupPlatformSchema(pool);
     model = httpServer(async (request, response) => { const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk)); requests.push(JSON.parse(Buffer.concat(chunks).toString())); modelCalls++;
       if (modelCalls === 1) await new Promise<void>(resolve => { releaseFirst = resolve; });
-      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ id: `controlled-${modelCalls}`, choices: [{ finish_reason: "stop", message: { role: "assistant", content: modelCalls === 1 ? "LATE BEFORE WORKER LOSS" : "Automation resumed after verified human support." } }], usage: { prompt_tokens: 20, completion_tokens: 8 } }));
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ id: `controlled-${modelCalls}`, choices: [{ finish_reason: "stop", message: { role: "assistant", content: modelCalls === 1 ? "LATE BEFORE WORKER LOSS" : "The agent resumed after verified human support." } }], usage: { prompt_tokens: 20, completion_tokens: 8 } }));
     }); await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve)); modelUrl = `http://127.0.0.1:${(model.address() as { port: number }).port}`;
     const apiPort = await freePort(); workerPort = await freePort(); apiOrigin = `http://127.0.0.1:${apiPort}`;
     const config = loadPlatformConfig({ NODE_ENV: "test", AGENTS_DATABASE_URL: databaseUrl, AGENTS_PUBLIC_URL: apiOrigin, AGENTS_OIDC_ISSUER_URL: "https://recovery-identity.fixture.test", AGENTS_OIDC_CLIENT_SECRET: "isolated-channel-recovery-fixture-secret", OPENROUTER_API_KEY: "controlled-local-provider-fixture" });
@@ -76,7 +76,7 @@ const enabled = process.env.AGENTS_TEST_DATABASE_URL && process.env.AGENTS_INBOX
     await eventually(async () => { await dispatchTasksOnce(pool, { ingressUrl: ingress, adminUrl: runtimeAdmin }); return (await pool.query("SELECT state FROM agents_platform.tasks WHERE id=(SELECT task_id FROM agents_platform.customer_messages WHERE id=$1)", [nextMessage.id])).rows[0]?.state === "completed"; });
     expect(modelCalls).toBe(2); expect(JSON.stringify(requests[1])).toContain("A person handled the account request.");
     const timeline = await fetch(messages, { headers: visitorHeaders }); expect(timeline.ok).toBe(true); const history = await timeline.json() as any;
-    expect(history.messages.map((message: any) => message.body)).toEqual(["Question before worker loss", "Queued before takeover", "A person handled the account request.", "Human-owned backlog must remain context, not a new automatic task", "New question after explicit return", "Automation resumed after verified human support."]);
+    expect(history.messages.map((message: any) => message.body)).toEqual(["Question before worker loss", "Queued before takeover", "A person handled the account request.", "Human-owned backlog must remain context, not a new automatic task", "New question after explicit return", "The agent resumed after verified human support."]);
     expect(JSON.stringify(history)).not.toContain("LATE BEFORE WORKER LOSS"); expect((await pool.query("SELECT count(*)::int n FROM agents_platform.tasks")).rows[0].n).toBe(3);
   }, 90_000);
 });
