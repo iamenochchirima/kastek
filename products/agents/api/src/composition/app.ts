@@ -336,7 +336,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
   registerChannelSupportRoutes(app,{inbox,delivery:channelServices.delivery,attachments:channelServices.attachments,templates:channelServices.templates,media:channelServices.media,resolveScope});
   const modelVault = connectionVaultFromEnvironment();
   const modelProviders = new ModelProviderStore(pool, modelVault ? new ModelCredentialVault(modelVault) : undefined, undefined, options.testModelProviderOptions);
-  const channelComments = composeChannelComments(pool, channelServices.channels, channelServices.profiles, modelProviders);
+  const channelComments = composeChannelComments(pool, channelServices.channels, channelServices.profiles, modelProviders, channelServices.growthLinks);
   registerChannelCommentRoutes(app, { comments: channelComments, resolveScope });
   registerGrowthChannelAdminRoutes(app,{pool,trust:growthServiceTrustFromEnvironment(),store:channelServices.channels,comments:channelComments,telegram:channelServices.telegram});
   await registerChannelWebhooks(app,{channels:channelServices.channels,delivery:channelServices.delivery,comments:channelComments,profiles:channelServices.profiles,

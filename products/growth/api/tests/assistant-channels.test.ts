@@ -5,9 +5,11 @@ import { readConfig } from "../src/config.js";
 import type { CoreContext } from "../src/context.js";
 import { ApiError } from "../src/error.js";
 import {
+  draftSocialComment,
   linkAssistantChannel,
   listAssistantChannels,
   listSocialComments,
+  replySocialComment,
   socialChannelViews,
   telegramChannelViews,
   unlinkAssistantChannel,
@@ -433,4 +435,32 @@ test("listing social comments requests the Growth assistant's comment queue", as
   const request = requests[0] as Extract<GrowthChannelAdminRequest, { operation: "comment.list" }>;
   assert.equal(request.provider, "facebook");
   assert.equal(request.state, "received");
+});
+
+test("drafting and replying to a comment use signed admin operations and the reviewed request key", async () => {
+  const requests: GrowthChannelAdminRequest[] = [];
+  const reply = {
+    id: "77777777-7777-4777-8777-777777777777", body: "Yes, we deliver.",
+    state: "draft" as const, providerReplyId: null, createdAt: "2026-11-22T10:00:00.000Z",
+    sentAt: null, errorCode: null,
+  };
+  const admin: ChannelAdminClient = async (_config, request) => {
+    requests.push(request);
+    if (request.operation === "comment.draft" || request.operation === "comment.reply")
+      return { version: "1", requestId: request.requestId, operation: request.operation,
+        targetAgentId: agentId, reply } as GrowthChannelAdminResponse;
+    throw Error(`unexpected ${request.operation}`);
+  };
+  const core = { config: config(), pool: {} } as unknown as CoreContext;
+  const commentId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const draft = await draftSocialComment(core, actor, orgId, commentId, admin);
+  assert.equal(draft.reply.body, "Yes, we deliver.");
+  const requestKey = "88888888-8888-4888-8888-888888888888";
+  const sent = await replySocialComment(core, actor, orgId, commentId, { text: "Yes, we deliver.", requestKey }, admin);
+  assert.equal(sent.reply.body, "Yes, we deliver.");
+  const replyRequest = requests.at(-1) as Extract<GrowthChannelAdminRequest, { operation: "comment.reply" }>;
+  assert.equal(replyRequest.operation, "comment.reply");
+  assert.equal(replyRequest.commentId, commentId);
+  assert.equal(replyRequest.text, "Yes, we deliver.");
+  assert.equal(replyRequest.requestKey, requestKey);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -36,7 +37,7 @@ type Comment = {
   draft: Reply | null;
   lastReply: Reply | null;
 };
-type Payload = { targetAgentId: string | null; comments: Comment[]; nextCursor: string | null };
+type Payload = { targetAgentId: string | null; comments: Comment[]; nextCursor: string | null; canManage?: boolean };
 
 const stateLabel: Record<Comment["state"], string> = {
   received: "New",
@@ -60,7 +61,11 @@ export default function CommentsDialog({ open, onOpenChange }: { open: boolean; 
   const [provider, setProvider] = useState("");
   const [state, setState] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
   const agentsBase = (import.meta.env.VITE_AGENTS_APP_URL ?? "").replace(/\/+$/, "");
 
   useEffect(() => {
@@ -81,7 +86,44 @@ export default function CommentsDialog({ open, onOpenChange }: { open: boolean; 
       .catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : "Failed to load comments"); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [open, provider, state]);
+  }, [open, provider, state, revision]);
+
+  async function draft(comment: Comment) {
+    setBusyId(comment.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(apiUrl(`/api/comments/${encodeURIComponent(comment.id)}/draft`), {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Failed to draft a reply");
+      setEditing((current) => ({ ...current, [comment.id]: body.reply.body }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to draft a reply");
+    } finally { setBusyId(null); }
+  }
+
+  async function send(comment: Comment) {
+    const text = (editing[comment.id] ?? "").trim();
+    if (!text) return;
+    setBusyId(comment.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(apiUrl(`/api/comments/${encodeURIComponent(comment.id)}/reply`), {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, requestKey: crypto.randomUUID() }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Failed to send the reply");
+      setEditing((current) => ({ ...current, [comment.id]: "" }));
+      setNotice("Reply sent");
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to send the reply");
+    } finally { setBusyId(null); }
+  }
 
   const agentHref = payload?.targetAgentId && agentsBase
     ? `${agentsBase}/app/agents/${payload.targetAgentId}?section=inbox&tab=comments`
@@ -111,6 +153,7 @@ export default function CommentsDialog({ open, onOpenChange }: { open: boolean; 
           {agentHref ? <Button asChild size="sm" variant="outline" className="ml-auto"><a href={agentHref} target="_blank" rel="noreferrer">Open in Agents</a></Button> : null}
         </div>
         {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+        {notice ? <p role="status" className="rounded-lg border border-status-success/30 bg-status-success-soft px-3 py-2 text-sm text-status-success">{notice}</p> : null}
         {loading && !payload ? <div className="space-y-2 py-4"><div className="h-16 animate-pulse rounded-lg bg-secondary" /><div className="h-16 animate-pulse rounded-lg bg-secondary" /></div> : null}
         {!loading && payload && !payload.comments.length ? <p className="py-8 text-center text-sm text-muted-foreground">{provider || state ? "No matching comments" : "No comments yet"}</p> : null}
         {payload?.comments.length ? <ul className="divide-y divide-border rounded-lg border border-border">
@@ -127,6 +170,21 @@ export default function CommentsDialog({ open, onOpenChange }: { open: boolean; 
               {comment.permalink ? <a className="underline underline-offset-2" href={comment.permalink} target="_blank" rel="noreferrer">Open post</a> : null}
               {comment.lastErrorCode === "provider_acknowledgement_unknown" ? <span>Provider did not confirm the last reply</span> : null}
             </div>
+            {payload.canManage && comment.state !== "replied" && comment.state !== "deleted" ? (
+              <div className="space-y-2 border-t border-border pt-3">
+                <Textarea aria-label={`Reply to ${comment.authorName || "comment"}`} rows={2} maxLength={8000}
+                  value={editing[comment.id] ?? ""} disabled={busyId === comment.id}
+                  placeholder="Write a public reply..." onChange={(event) => setEditing((current) => ({ ...current, [comment.id]: event.target.value }))} />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button size="sm" variant="outline" disabled={busyId === comment.id} onClick={() => void draft(comment)}>
+                    {busyId === comment.id ? "Working..." : "Draft with agent"}
+                  </Button>
+                  <Button size="sm" disabled={busyId === comment.id || !(editing[comment.id] ?? "").trim()} onClick={() => void send(comment)}>
+                    {busyId === comment.id ? "Sending..." : "Send reply"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </li>)}
         </ul> : null}
         {payload && !agentHref ? <p className="text-xs text-muted-foreground">The Growth assistant is not provisioned for this workspace.</p> : null}

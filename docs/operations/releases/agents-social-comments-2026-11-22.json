@@ -11,7 +11,7 @@
   "tagged": false,
   "capturedAt": "2026-11-22T00:00:00Z",
   "status": "prepared_not_deployed",
-  "change": "Agent-scoped Inbox with Conversations and Comments, Facebook Page and Instagram public comment ingestion, reviewed agent drafts and replies, a read-only Growth comments queue, and Growth-managed comment event forwarding plus Facebook/Instagram assistant channel linking.",
+  "change": "Agent-scoped Inbox with Conversations and Comments, Facebook Page and Instagram public comment ingestion, reviewed agent drafts and replies, a Growth comments queue with reviewed draft/send, and Growth-managed comment event forwarding plus Facebook/Instagram assistant channel linking.",
   "owner": "iamenochchirima",
   "risk": "standard",
   "affectedServices": [
@@ -40,7 +40,7 @@
   "providerPrerequisites": {
     "facebook": "`feed` in subscribedFields and `pages_manage_engagement`; Meta Advanced Access is required for external general availability.",
     "instagram": "`comments` in subscribedFields and the reviewed Instagram comment permission for the selected login mode.",
-    "growthManagedReplies": "Outbound public comment replies stay unavailable for Growth-managed connections until Growth exposes a reviewed reply operation."
+    "growthManagedReplies": "Growth-managed connections send reviewed comment replies through the signed Growth grant bridge when the connection has comment access. Agents remains the reply-state authority."
   },
   "analytics": [
     "agents.social_comment.received",
@@ -77,9 +77,10 @@
     "commentStoreTests": "4 passed: dedupe, edit, delete, permission denial, draft, idempotent send, failed/unknown outcomes and agent scoping",
     "metaAdapterTests": "51 passed including Facebook Page and Instagram comment normalization and comment reply dispatch",
     "growthChannelEventTests": "7 passed including Page and Instagram comment routing and non-comment change retention",
-    "growthAssistantChannelTests": "11 passed including Facebook and direct-Instagram views, linking, permission denial and the read-only comment list",
+    "growthAssistantChannelTests": "12 passed including Facebook and direct-Instagram views, linking, permission denial, comment list and signed draft/reply operations",
     "agentsBrowserTests": "agent-inbox-comments passed at 1440, 768 and 390; agent-ux-redesign and chat-workspace navigation expectations passed",
-    "knownUnrelatedFailures": "Pre-existing branch failures remain in agent-entry-directory create-agent strict locators, management-workspace account-region expectations and ui-review-regressions task evidence checks. They are outside this change."
+    "knownUnrelatedFailures": "Pre-existing branch failures remain in agent-entry-directory create-agent strict locators, management-workspace account-region expectations and ui-review-regressions task evidence checks. They are outside this change.",
+    "growthChannelLinkTests": "5 passed including the reviewed comment reply command and a physical Meta comment-edge send with URL, body, bearer token and idempotency row"
   },
   "rollback": {
     "application": "Promote the previous Agents and Growth web builds and deploy the previous API/worker builds from the recorded source SHA.",
@@ -88,7 +89,6 @@
   },
   "postReleaseReviewDate": "pending deployment approval",
   "remaining": [
-    "Growth-managed outbound comment replies. Growth can read the linked agent's comment queue and opens replies in Agents; the outbound bridge is not built.",
     "A dedicated Growth social-agent provisioning flow separate from the Growth assistant, if the owner wants more than linking accounts to the assistant.",
     "Cross-product route-owner transfer and explicit agent move/link controls beyond the existing product-tenant and Growth-managed grant mappings.",
     "Automatic public replies, hiding/moderation, ads, mentions and tags.",
