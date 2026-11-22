@@ -128,6 +128,14 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
   });
 
+  it("denies another workspace access to a personal schedule", async () => {
+    const owner = await fixture();
+    const created = await service.create(owner.scope, randomUUID(), input(owner));
+    const other = await fixture();
+    await expect(service.get(other.scope, created.id)).rejects.toMatchObject({ code: "SCHEDULE_NOT_FOUND" });
+    await expect(service.change(other.scope, created.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_NOT_FOUND" });
+  });
+
   it("rejects unlinked WhatsApp delivery and mismatched digest scopes", async () => {
     const f = await fixture();
     await expect(service.create(f.scope, randomUUID(), input(f, { delivery: { channels: ["whatsapp"] } }))).rejects.toMatchObject({ code: "SCHEDULE_DESTINATION_UNAVAILABLE" });

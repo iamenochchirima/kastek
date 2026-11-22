@@ -82,6 +82,14 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
   });
 
+  it("expires unacknowledged notifications", async () => {
+    const f = await fixture();
+    const notification = await notifications.create(input(f, ["in_app"]));
+    await pool.query("UPDATE agents_platform.notifications SET expires_at=now()-interval '1 second' WHERE id=$1", [notification.id]);
+    expect(await notifications.expireDue()).toBeGreaterThanOrEqual(1);
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("expired");
+  });
+
   it("records a rejected email as failed and leaves no pending attempt", async () => {
     const f = await fixture();
     const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };
