@@ -226,9 +226,12 @@ export function gradeDeterministic(context: GradeContext): GradeResult[] {
   });
 }
 
+export type JudgeFn = typeof judgeAnswer;
+
 export async function gradeJudged(
   context: GradeContext,
   model: string | null,
+  judge: JudgeFn = judgeAnswer,
 ): Promise<GradeResult[]> {
   const results: GradeResult[] = [];
   const transcriptText = context.transcript
@@ -259,7 +262,7 @@ export async function gradeJudged(
       continue;
     }
     try {
-      const verdict = await judgeAnswer({
+      const verdict = await judge({
         model,
         rubric,
         caseName: context.evalCase.name,
