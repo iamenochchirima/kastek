@@ -223,6 +223,29 @@ receiver for local verification. It does not configure a third-party provider,
 OAuth or external MCP connection. See the [implementation boundary](docs/source-boundary.md#connected-reports-and-automation)
 for policy, expiry and uncertainty behavior.
 
+## Schedules
+
+**Schedules** binds a published agent version to a daily, weekly, once or fixed-interval rule in an
+IANA timezone. Each schedule carries one typed task:
+
+- **Unread messages** lists the acting member's unread customer conversations from the read cursor.
+  The list is queried and rendered by the platform; the model cannot invent or omit a conversation.
+- **Agent task** runs the saved instruction in a fresh conversation. The final answer is the
+  deliverable and must not ask a follow-up question.
+- **Workspace attention** lists conversations waiting for support or human ownership.
+
+Agents with the Schedules capability can list, create, pause, resume, revoke, run now, skip the next
+run and preview schedules for the member they are acting for. Workspace schedules require an owner
+or admin at creation and at every occurrence. Private schedules stay private to their owner.
+
+Delivery uses in-app notifications, email, and linked WhatsApp or Telegram member channels. A
+notification that is not acknowledged expires. Acknowledging a digest does not mark the
+conversations read.
+
+Legacy **Automations** remains the reviewed report-delivery path until its separate migration. See
+the [Schedules operations runbook](docs/operations/schedules.md) and
+[ADR 0006](docs/adr/0006-schedules-typed-tasks-and-notifications.md).
+
 ## Platform interface
 
 This section describes the current management interface. Shared Inbox and guided customer-service

@@ -351,8 +351,16 @@ contracts do not change.
 Skills operations are owned by `capabilities/skills`: `skills.activate`/`skills.read` run through the
 skill runtime with authority checks, and `skills.run` resolves through the capability handler
 registry (`capabilities/skills/handler.ts`) instead of the sandbox branch in the business loop.
-Agent setup lists Schedules, Code execution and Browser use as unavailable. The capability
-registry keeps them deferred, and `operationCapabilityDeferred` rejects any `schedule.*`,
-`code.*` or `browser.*` operation before dispatch. Legacy automation records and routes remain
-readable until the section 10 consumer cutover; they are not reachable through the capability
-surface.
+Schedules is available. Agent setup lists Code execution and Browser use as unavailable, and the
+capability registry keeps those deferred. `operationCapabilityDeferred` rejects `code.*` and
+`browser.*` before dispatch.
+
+A schedule pins a published agent version and a typed task: `agent_prompt`, `unread_digest` or
+`workspace_digest`. Daily and weekly rules use an IANA timezone. `AgentsScheduleV1` owns the durable
+timer and `schedule_occurrences` records every accepted, skipped and blocked occurrence. A digest is
+a deterministic platform query; the model does not discover unread conversations. Read state is per
+member through `conversation_read_cursors` and `membership_read_epochs`. Delivery is separate from
+execution through `notifications` and `notification_attempts`.
+
+Legacy automation records and routes remain readable for report delivery until the separate consumer
+cutover. They are not the Schedules capability and are not reachable through `schedule.*`.

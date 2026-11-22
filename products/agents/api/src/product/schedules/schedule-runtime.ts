@@ -15,6 +15,7 @@ import { operationsForConfiguration } from "../../platform/access";
 import { PlatformStore } from "../agents/store";
 import type { ReadState } from "../inbox/read-state";
 import type { NotificationService } from "../notifications/notifications";
+import { scheduleEvent } from "./observability";
 import { localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
 import { storedScheduleSchema, type StoredSchedule } from "./schedules";
 
@@ -193,6 +194,8 @@ export class ScheduleRuntime {
       VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,now(),now())
       ON CONFLICT(schedule_id,occurrence_key) DO NOTHING RETURNING *`,
       [input.id, input.revision, input.key, input.scheduledAt, input.status, input.taskId ?? null, input.notificationId ?? null, input.result ?? null, input.errorCode ?? null])).rows[0];
+    scheduleEvent("schedule.occurrence", { scheduleId: input.id, revision: input.revision, status: input.status,
+      errorCode: input.errorCode ?? null, notificationId: input.notificationId ?? null, taskId: input.taskId ?? null });
     if (!inserted) return (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [input.id, input.key])).rows[0];
     if (state) {
       await db.query("UPDATE agents_platform.schedules SET state=$2,last_occurrence_at=$3,next_occurrence_at=NULL,updated_at=now() WHERE id=$1", [input.id, state, input.scheduledAt]);
