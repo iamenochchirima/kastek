@@ -8,7 +8,7 @@ covers the only scheduling path, including reviewed report delivery.
 - `schedules` stores owner, state, revision, next occurrence and failure streak.
 - `schedule_revisions` is immutable and stores the task, rule, delivery, expiry and authority source.
 - `schedule_occurrences` records every attempt, including skips and blocks.
-- `schedule_state` holds watermarks and the last result for the schedule.
+- `schedule_state` is reserved for a future per-schedule summary. The current runtime does not write it.
 - `schedule_timer_outbox` starts one durable `AgentsScheduleV1` workflow per revision.
 - `notifications` and `notification_attempts` carry delivery state separately from execution.
 
@@ -23,6 +23,35 @@ SELECT * FROM agents_platform.schedule_health WHERE organization_id=$1;
 SELECT status,count FROM agents_platform.schedule_occurrence_health WHERE organization_id=$1;
 SELECT channel,state,count FROM agents_platform.notification_channel_health WHERE organization_id=$1;
 ```
+
+## Failures and auto-pause
+
+`failure_streak` counts execution and authority failures. Skips, daily-limit blocks and normal
+completed runs do not increase it. A completed or accepted run resets it. After five consecutive
+failures the schedule is paused with `auto_paused_reason='repeated_failures'` and the owner gets one
+terminal in-app notice. The first failure in an incident day also sends one in-app notice.
+
+Other automatic pause reasons:
+
+| Reason | Trigger |
+| --- | --- |
+| `member_removed` | The owner's membership was revoked |
+| `agent_deleted` | The pinned agent was deleted |
+| `authority_lost` | A workspace schedule's creating admin lost the owner role |
+| `version_unavailable` | The pinned version no longer exists |
+| `capability_disabled` | The pinned version no longer enables Schedules or this task kind |
+| `repeated_failures` | Five consecutive execution or authority failures |
+
+The dispatcher sweeps active and paused schedules past `expiresAt` to `expired` and clears
+`next_occurrence_at`.
+
+## Delivery order
+
+Off-platform channels are attempted in `delivery.fallbackOrder` when set, otherwise in
+`delivery.channels` order. A proven failure moves to the next channel. A delivered channel stops
+escalation and remaining pending channels are marked `NOTIFICATION_FALLBACK_NOT_USED`. An uncertain
+outcome stops escalation and is not replayed. Member notification preferences filter external
+channels; in-app remains the base record.
 
 ## Why a schedule did not run
 

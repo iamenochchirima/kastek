@@ -138,6 +138,22 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     ]);
   });
 
+  it("falls back when a private-channel link is unavailable", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "accepted" as const, providerId: "provider-1" })) };
+    const members = { notify: vi.fn(async () => ({ delivered: false as const, reason: "link_unavailable" as const })) };
+    const notification = await notifications.create(input(f, ["whatsapp", "email"]));
+    const delivery = new NotificationDelivery(pool, sender, members);
+    expect(await delivery.deliverPending()).toBe(2);
+    expect(members.notify).toHaveBeenCalledOnce();
+    expect(sender.send).toHaveBeenCalledOnce();
+    const attempts = (await pool.query("SELECT channel,state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
+    expect(attempts).toEqual([
+      { channel: "email", state: "delivered", error_code: null },
+      { channel: "whatsapp", state: "failed", error_code: "LINK_UNAVAILABLE" },
+    ]);
+  });
+
   it("stops at the first delivered channel", async () => {
     const f = await fixture();
     const sender = { send: vi.fn(async () => ({ state: "accepted" as const, providerId: "provider-1" })) };

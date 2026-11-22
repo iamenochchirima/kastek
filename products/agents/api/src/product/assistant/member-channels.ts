@@ -254,13 +254,14 @@ export class MemberChannels {
   async notify(scope:Scope&{channel:"whatsapp"|"telegram";key:string;body:string;taskId?:string|null}) {
     if(!memberAssistantEnabled(scope.organizationId))return {delivered:false as const,reason:"disabled" as const};
     return transaction(this.pool,async db=>{
-      await member(db,scope);
+      try{await member(db,scope);}catch(error){if(error instanceof PlatformError&&error.statusCode<500)return {delivered:false as const,reason:"link_unavailable" as const};throw error;}
       const link=(await db.query(`SELECT l.* FROM agents_platform.member_channel_links l
         JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
         WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.state='active' AND c.kind=$3
+        AND c.revision=l.connection_revision AND c.credential_revision=l.credential_revision
         ORDER BY l.created_at DESC,l.id LIMIT 1 FOR SHARE OF l,c`,[scope.organizationId,scope.accountId,scope.channel])).rows[0];
       if(!link)return {delivered:false as const,reason:"link_unavailable" as const};
-      await this.enqueue(db,link,scope.taskId??null,scope.key,scope.body);
+      try{await this.enqueue(db,link,scope.taskId??null,scope.key,scope.body);}catch(error){if(error instanceof PlatformError&&error.statusCode<500)return {delivered:false as const,reason:"link_unavailable" as const};throw error;}
       return {delivered:true as const,linkId:link.id as string,channel:link.kind as string};
     });
   }
