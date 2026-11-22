@@ -185,9 +185,6 @@ export class ScheduleService {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
       await this.member(db, scope, true);
       await db.query("UPDATE agents_platform.organizations SET schedules_enabled=$2 WHERE id=$1", [scope.organizationId, enabled]);
-      if (enabled) await db.query(`INSERT INTO agents_platform.schedule_timer_outbox(schedule_id,revision)
-        SELECT id,revision FROM agents_platform.schedules WHERE organization_id=$1 AND state='active'
-        ON CONFLICT(schedule_id,revision) DO UPDATE SET dispatched_at=NULL`, [scope.organizationId]);
       return { enabled };
     });
   }

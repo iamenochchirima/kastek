@@ -116,7 +116,8 @@ Common codes:
 - Editing creates a new revision. The old workflow is fenced by revision.
 - Expiry is terminal. Create a new schedule or extend before expiry.
 - An owner can disable all schedules for the organization with `PUT /schedules/settings`
-  `{ "enabled": false }`. Re-enabling requeues active schedules.
+  `{ "enabled": false }`. The durable workflow stays alive and checks the flag every minute;
+  re-enabling lets it continue without republishing agent versions.
 - Mutation routes and tools are limited to 60 changes per member per minute by default.
 
 ## Notifications

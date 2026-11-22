@@ -21,7 +21,7 @@ import { catchUpDecision, latestDue, localDayWindow, nextOccurrence, occurrenceK
 import { storedScheduleSchema, type StoredSchedule } from "./schedules";
 
 export const SCHEDULE_WORKFLOW = "AgentsScheduleV1";
-export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number }
+export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number; enabled: boolean }
 
 const missing = () => new PlatformError("SCHEDULE_NOT_FOUND", 404, "Schedule not found");
 
@@ -54,14 +54,14 @@ export class ScheduleRuntime {
   constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService, readonly assertAvailable?: (configuration: AgentConfiguration) => Promise<void>) {}
 
   async snapshot(id: string, revision: number): Promise<ScheduleSnapshot | null> {
-    const row = (await this.pool.query(`SELECT s.state,r.configuration,r.created_at AS activated_at
+    const row = (await this.pool.query(`SELECT s.state,r.configuration,r.created_at AS activated_at,o.schedules_enabled
       FROM agents_platform.schedules s JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
       JOIN agents_platform.organizations o ON o.id=s.organization_id
-      WHERE s.id=$1 AND s.revision=$2 AND o.schedules_enabled`, [id, revision])).rows[0];
+      WHERE s.id=$1 AND s.revision=$2`, [id, revision])).rows[0];
     if (!row || row.state !== "active") return null;
     const configuration = storedScheduleSchema.parse(row.configuration);
     if (Date.parse(configuration.expiresAt) <= Date.now()) return null;
-    return { ...configuration, activatedAt: new Date(row.activated_at).getTime() };
+    return { ...configuration, activatedAt: new Date(row.activated_at).getTime(), enabled: Boolean(row.schedules_enabled) };
   }
 
   async dryRun(id: string) {
@@ -456,7 +456,7 @@ export class ScheduleRuntime {
   }) {
     const next = input.nextAt === undefined ? nextOccurrence(input.configuration.rule, input.scheduledAt.getTime()) : input.nextAt;
     const once = input.configuration.rule.kind === "once";
-    const state = once && ["completed", "blocked_authority", "blocked_limit"].includes(input.status) ? "completed" : undefined;
+    const state = once && ["completed", "blocked_authority", "blocked_limit", "skipped_overlap", "skipped_stale", "skipped_coalesced"].includes(input.status) ? "completed" : undefined;
     const inserted = (await db.query(`INSERT INTO agents_platform.schedule_occurrences
       (id,schedule_id,revision,occurrence_key,scheduled_at,status,task_id,notification_id,result,error_code,coalesced_count,started_at,completed_at)
       VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),now())
@@ -506,10 +506,14 @@ export function createScheduleWorkflow(runtime: ScheduleRuntime) {
         for (let tick = 0; tick < 44_000; tick++) {
           const snapshot = await ctx.run(`snapshot:${tick}`, () => runtime.snapshot(input.id, input.revision));
           if (!snapshot) return;
+          if (!snapshot.enabled) { await ctx.sleep(60_000); continue; }
           const now = Date.now();
           const at = nextOccurrence(snapshot.rule, Math.max(now, snapshot.activatedAt), snapshot.activatedAt);
           if (at === null || at >= Date.parse(snapshot.expiresAt)) return;
           if (at > now) await ctx.sleep(at - now);
+          const live = await ctx.run(`live:${tick}`, () => runtime.snapshot(input.id, input.revision));
+          if (!live) return;
+          if (!live.enabled) { await ctx.sleep(60_000); continue; }
           const decision = await ctx.run(`catchup:${tick}`, () => catchUpDecision(snapshot.rule, at, Date.now()));
           if (decision === "skip") {
             await ctx.run(`stale:${tick}`, () => runtime.skipStale(input.id, input.revision, new Date(at)));
