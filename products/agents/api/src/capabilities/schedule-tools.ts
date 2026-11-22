@@ -5,11 +5,14 @@ import type { Execution } from "../contracts/execution";
 import { ReadState } from "../product/inbox/read-state";
 import { NotificationService } from "../product/notifications/notifications";
 import { ScheduleRuntime } from "../product/schedules/schedule-runtime";
-import { ScheduleService, scheduleInputSchema } from "../product/schedules/schedules";
+import { ScheduleService, scheduleDeliverySchema, scheduleInputSchema, scheduleRuleSchema, scheduleTaskSchema } from "../product/schedules/schedules";
 
 const createInput = scheduleInputSchema.omit({ agentId: true, versionId: true });
 const scheduleId = z.strictObject({ scheduleId: z.uuid() });
 const listInput = z.strictObject({ scope: z.enum(["member", "workspace"]).optional() });
+const updateInput = z.looseObject({ scheduleId: z.uuid(), name: z.string().trim().min(1).max(120).optional(), task: scheduleTaskSchema.optional(),
+  rule: scheduleRuleSchema.optional(), delivery: scheduleDeliverySchema.optional(), expiresAt: z.iso.datetime({ offset: true }).optional(),
+  maxOccurrencesPerDay: z.number().int().min(1).max(20).optional(), reviewerAccountId: z.uuid().optional() });
 
 async function actingAccount(pool: Pool, execution: Execution): Promise<string> {
   const principal = execution.task.principal;
@@ -35,6 +38,22 @@ export async function executeScheduleTool(pool: Pool, execution: Execution, oper
   if (name === "schedule.create") {
     const body = createInput.parse(input);
     return { schedule: await service.create(scope, operationId, { ...body, agentId: execution.agentId, versionId: execution.task.version_id }) };
+  }
+  if (name === "schedule.update") {
+    const body = updateInput.parse(input);
+    const current = await service.get(scope, body.scheduleId);
+    return { schedule: await service.change(scope, body.scheduleId, operationId, current.revision, "edit", {
+      name: body.name ?? current.name,
+      scope: current.scope,
+      agentId: current.agentId,
+      versionId: current.versionId,
+      task: body.task ?? current.task,
+      rule: body.rule ?? current.rule,
+      delivery: body.delivery ?? current.delivery,
+      expiresAt: body.expiresAt ?? current.expiresAt,
+      maxOccurrencesPerDay: body.maxOccurrencesPerDay ?? current.maxOccurrencesPerDay,
+      ...(body.reviewerAccountId ?? current.reviewerAccountId ? { reviewerAccountId: body.reviewerAccountId ?? current.reviewerAccountId } : {}),
+    }) };
   }
   const { scheduleId: id } = scheduleId.parse(input);
   if (name === "schedule.get") return { schedule: await service.get(scope, id) };

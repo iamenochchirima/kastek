@@ -13,6 +13,10 @@ export function NotificationBell({ organizationId }: { organizationId: string })
   const path = `${organizationPath(organizationId)}/notifications`;
   const [items, setItems] = useState<Notification[] | null>(null);
   const [open, setOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefs, setPrefs] = useState<Array<"in_app" | "email" | "whatsapp" | "telegram"> | null>(null);
+  const [prefsError, setPrefsError] = useState(""), [prefsBusy, setPrefsBusy] = useState(false);
+  const base = organizationPath(organizationId);
   const [error, setError] = useState(""), [busy, setBusy] = useState("");
   const [reload, setReload] = useState(0);
 
@@ -25,6 +29,19 @@ export function NotificationBell({ organizationId }: { organizationId: string })
     const timer = setInterval(() => void load(), 60_000);
     return () => { live = false; clearInterval(timer); };
   }, [path, reload]);
+
+  async function openPreferences() {
+    setPrefsOpen(true); setPrefsError(""); setPrefs(null);
+    try { const result = await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-preferences`); setPrefs(result.channels); }
+    catch (e) { setPrefsError(message(e)); }
+  }
+
+  async function savePreferences() {
+    if (!prefs) return;
+    setPrefsBusy(true); setPrefsError("");
+    try { const result = await api<{ channels: Array<"in_app" | "email" | "whatsapp" | "telegram"> }>(`${base}/notification-preferences`, { channels: prefs, fallbackOrder: prefs }, "PUT"); setPrefs(result.channels); setPrefsOpen(false); }
+    catch (e) { setPrefsError(message(e)); } finally { setPrefsBusy(false); }
+  }
 
   async function acknowledge(id: string) {
     setBusy(id); setError("");
@@ -55,6 +72,15 @@ export function NotificationBell({ organizationId }: { organizationId: string })
             {data?.truncated ? <p className="text-xs text-muted-foreground">Showing the first conversations. Open the inbox for the rest.</p> : null}
           </li>;
         })}</ul> : <p className="text-sm text-muted-foreground">No notifications.</p>}
+        <div className="flex flex-wrap justify-between gap-2"><Button size="sm" variant="ghost" onClick={() => void openPreferences()}>Preferences</Button><Button size="sm" onClick={() => setOpen(false)}>Close</Button></div>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={prefsOpen} onOpenChange={setPrefsOpen}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Notification preferences</DialogTitle><DialogDescription>Channels available for your reminders.</DialogDescription></DialogHeader>
+        <ErrorMessage value={prefsError} />
+        {!prefs && !prefsError ? <Loading /> : prefs ? <div className="space-y-3 text-sm">{(['in_app', 'email', 'whatsapp', 'telegram'] as const).map((channel) => <label key={channel} className="flex items-center gap-2"><input type="checkbox" checked={prefs.includes(channel)} onChange={() => setPrefs((current) => current?.includes(channel) ? current.filter((value) => value !== channel) : [...(current ?? []), channel])} />{channel === "in_app" ? "In app" : channel === "email" ? "Email" : channel === "whatsapp" ? "WhatsApp" : "Telegram"}</label>)}</div> : null}
+        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={() => setPrefsOpen(false)}>Cancel</Button><Button disabled={prefsBusy || !prefs?.length} onClick={() => void savePreferences()}>{prefsBusy ? "Saving…" : "Save"}</Button></div>
       </DialogContent>
     </Dialog>
   </>;

@@ -15,6 +15,10 @@ export function registerNotificationRoutes(
 
   app.get(`${base}/notifications`, async (request) => ({ notifications: await notifications.list(await scope(request)) }));
 
+  app.get(`${base}/notification-preferences`, async (request) => notifications.getPreferences(await scope(request)));
+
+  app.put(`${base}/notification-preferences`, async (request) => notifications.putPreferences(await scope(request), request.body));
+
   app.post(`${base}/notifications/:notificationId/acknowledge`, async (request) => ({
     notification: await notifications.acknowledge(await scope(request), notificationId(request)),
   }));
