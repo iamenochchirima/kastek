@@ -54,28 +54,40 @@ export class NotificationService {
 
   async createInTransaction(db: PoolClient, input: CreateNotification) {
     if (!input.channels.length) throw new PlatformError("NOTIFICATION_CHANNEL_REQUIRED", 400, "Choose a delivery channel");
+    const baseChannels: NotificationChannel[] = input.audienceKind === "workspace" ? ["in_app"] : input.channels;
     const inserted = (await db.query(`INSERT INTO agents_platform.notifications
       (id,organization_id,audience_kind,recipient_account_id,kind,source_kind,source_id,title,body,data,state,channels_requested,expires_at,idempotency_key)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12,$13)
       ON CONFLICT(idempotency_key) DO NOTHING RETURNING *`,
       [randomUUID(), input.organizationId, input.audienceKind, input.recipientAccountId ?? null, input.kind, input.sourceKind,
-        input.sourceId, input.title, input.body, input.data, JSON.stringify(input.channels),
+        input.sourceId, input.title, input.body, input.data, JSON.stringify(baseChannels),
         new Date(Date.now() + input.acknowledgementWindowHours * 3_600_000), input.idempotencyKey])).rows[0];
+    let row = inserted;
     if (!inserted) {
-      const existing = (await db.query("SELECT * FROM agents_platform.notifications WHERE idempotency_key=$1", [input.idempotencyKey])).rows[0];
-      return dto(existing);
+      row = (await db.query("SELECT * FROM agents_platform.notifications WHERE idempotency_key=$1", [input.idempotencyKey])).rows[0];
+    } else {
+      let delivered = false;
+      for (const channel of baseChannels) {
+        const destination = input.recipientAccountId ?? `workspace:${input.organizationId}`;
+        const state = channel === "in_app" ? "delivered" : "pending";
+        await db.query(`INSERT INTO agents_platform.notification_attempts(id,notification_id,channel,destination_id,state,settled_at)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(notification_id,channel,destination_id) DO NOTHING`,
+          [randomUUID(), inserted.id, channel, destination, state, channel === "in_app" ? new Date() : null]);
+        if (channel === "in_app") delivered = true;
+      }
+      if (delivered) await db.query("UPDATE agents_platform.notifications SET state='delivered',updated_at=now() WHERE id=$1", [inserted.id]);
+      row = (await db.query("SELECT * FROM agents_platform.notifications WHERE id=$1", [inserted.id])).rows[0];
     }
-    let delivered = false;
-    for (const channel of input.channels) {
-      const destination = channel === "in_app" ? input.recipientAccountId ?? `workspace:${input.organizationId}` : input.recipientAccountId ?? `workspace:${input.organizationId}`;
-      const state = channel === "in_app" ? "delivered" : "pending";
-      await db.query(`INSERT INTO agents_platform.notification_attempts(id,notification_id,channel,destination_id,state,settled_at)
-        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(notification_id,channel,destination_id) DO NOTHING`,
-        [randomUUID(), inserted.id, channel, destination, state, channel === "in_app" ? new Date() : null]);
-      if (channel === "in_app") delivered = true;
+    if (input.audienceKind === "workspace") {
+      const extra = input.channels.filter((channel) => channel !== "in_app");
+      if (extra.length) {
+        const admins = (await db.query("SELECT account_id FROM agents_platform.memberships WHERE organization_id=$1 AND role='owner' AND revoked_at IS NULL", [input.organizationId])).rows;
+        for (const admin of admins) {
+          await this.createInTransaction(db, { ...input, audienceKind: "member", recipientAccountId: admin.account_id,
+            channels: extra, idempotencyKey: `${input.idempotencyKey}:admin:${admin.account_id}` });
+        }
+      }
     }
-    if (delivered) await db.query("UPDATE agents_platform.notifications SET state='delivered',updated_at=now() WHERE id=$1", [inserted.id]);
-    const row = (await db.query("SELECT * FROM agents_platform.notifications WHERE id=$1", [inserted.id])).rows[0];
     return dto(row);
   }
 

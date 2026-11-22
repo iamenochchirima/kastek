@@ -146,7 +146,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       versionId: f.version.id,
       task: { kind: "workspace_digest", maxItems: 20 },
       rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
-      delivery: { channels: ["in_app"] },
+      delivery: { channels: ["in_app", "email"] },
       maxOccurrencesPerDay: 20,
     });
     const occurrence = await runtime.occur(workspace.id, 1, new Date());
@@ -158,6 +158,8 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ audienceKind: "workspace", title: "1 conversation needs attention" });
     expect(list[0].data.conversations[0]).toMatchObject({ id: conversation });
+    const adminList = await notifications.list(f.scope);
+    expect(adminList.find((item) => item.audienceKind === "member")).toMatchObject({ channelsRequested: ["email"], state: "pending" });
     await notifications.acknowledge({ accountId: member.id, organizationId: f.org.id }, list[0].id);
     expect((await notifications.list({ accountId: member.id, organizationId: f.org.id }))[0].acknowledgedByMe).toBe(true);
   });
