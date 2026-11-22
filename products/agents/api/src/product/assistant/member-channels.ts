@@ -252,6 +252,7 @@ export class MemberChannels {
   }
   /** Send a private notice to a linked member channel without creating a customer conversation. */
   async notify(scope:Scope&{channel:"whatsapp"|"telegram";key:string;body:string;taskId?:string|null}) {
+    if(!memberAssistantEnabled(scope.organizationId))return {delivered:false as const,reason:"disabled" as const};
     return transaction(this.pool,async db=>{
       await member(db,scope);
       const link=(await db.query(`SELECT l.* FROM agents_platform.member_channel_links l
