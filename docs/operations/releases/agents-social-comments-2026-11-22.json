@@ -5,7 +5,8 @@
   "releaseCommit": null,
   "featureCommits": [
     "feat(agents): add agent-scoped inbox and public social comments",
-    "fix(agents): enforce one public comment reply and record telemetry"
+    "fix(agents): enforce one public comment reply and record telemetry",
+    "feat(growth): read the linked agent comment queue from Inbox"
   ],
   "tagged": false,
   "capturedAt": "2026-11-22T00:00:00Z",
