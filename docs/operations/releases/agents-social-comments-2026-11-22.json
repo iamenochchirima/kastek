@@ -12,7 +12,7 @@
   "tagged": false,
   "capturedAt": "2026-11-22T00:00:00Z",
   "status": "prepared_not_deployed",
-  "change": "Agent-scoped Inbox with Conversations and Comments, Facebook Page and Instagram public comment ingestion, reviewed agent drafts and replies, Growth comments read/draft/send, Growth-managed comment forwarding and replies, and dedicated Growth-created social agents with their own name, instructions and comment/message scope.",
+  "change": "Agent-scoped Inbox with Conversations and Comments, Facebook Page and Instagram public comment ingestion, reviewed agent drafts and replies, policy-driven shadow and automatic comment replies with guardrails and a durable worker, Growth comments read/draft/send, Growth-managed comment forwarding and replies, and dedicated Growth-created social agents.",
   "owner": "iamenochchirima",
   "risk": "standard",
   "affectedServices": [
@@ -35,6 +35,12 @@
       "productionApplied": false,
       "application": "Additive tables and indexes only. No historical backfill and no destructive change.",
       "rollback": "Disable comment subscriptions and hide the Comments tab. Keeping the additive tables is safe."
+    },
+    {
+      "name": "169_comment_auto_replies.sql",
+      "productionApplied": false,
+      "application": "Additive policy, reply origin and durable job tables. Relaxes reply creator to allow automatic replies.",
+      "rollback": "Set every policy to draft, stop the comment automation drain and keep the additive tables."
     }
   ],
   "featureFlagOrRollout": "No application flag. Comment ingestion starts only when the Meta profile includes the Facebook Page `feed` or Instagram `comments` subscription field and the connection is reconnected with comment permission. Existing message behavior is unchanged.",
@@ -47,7 +53,8 @@
     "agents.social_comment.received",
     "agents.social_comment.drafted",
     "agents.social_comment.replied",
-    "agents.social_comment.reply_failed"
+    "agents.social_comment.reply_failed",
+    "agents.social_comment.drafted with origin shadow/agent"
   ],
   "logs": [
     "agents.channel.comment.ingest",
@@ -56,7 +63,8 @@
     "agents.social_comment.reply_failed",
     "growth.agent_channel.webhook.received",
     "growth.agent_channel.webhook.delivered",
-    "growth.channel.admin comment.list (existing structured admin log)"
+    "growth.channel.admin comment.list (existing structured admin log)",
+    "agents.social_comment.policy_updated"
   ],
   "logBoundary": "Organization, agent, connection, provider comment/reply identifiers, state, error code and correlation ID only. No comment text, author names or provider tokens.",
   "documentation": [
@@ -83,7 +91,8 @@
     "knownUnrelatedFailures": "Pre-existing branch failures remain in agent-entry-directory create-agent strict locators, management-workspace account-region expectations and ui-review-regressions task evidence checks. They are outside this change.",
     "growthChannelLinkTests": "5 passed including the reviewed comment reply command and a physical Meta comment-edge send with URL, body, bearer token and idempotency row",
     "commentWebhookTests": "2 passed at the HTTP boundary: signed Facebook comment delivery, duplicate suppression, edited/deleted state and invalid-signature rejection",
-    "growthSocialAgentTest": "1 passed: signed social.create created a real customer-service agent, bound the Growth-managed Page, stored the grant and listed the agent"
+    "growthSocialAgentTest": "1 passed: signed social.create created a real customer-service agent, bound the Growth-managed Page, stored the grant and listed the agent",
+    "commentAutomationTests": "4 passed: policy classification and sensitive-topic rejection; automatic send once; shadow draft without send; sensitive/blocked review and hourly rate limit"
   },
   "rollback": {
     "application": "Promote the previous Agents and Growth web builds and deploy the previous API/worker builds from the recorded source SHA.",
@@ -93,7 +102,8 @@
   "postReleaseReviewDate": "pending deployment approval",
   "remaining": [
     "Cross-product route-owner transfer and explicit agent move/link controls beyond the existing product-tenant and Growth-managed grant mappings.",
-    "Automatic public replies, hiding/moderation, ads, mentions and tags.",
-    "Meta Advanced Access and app review for external general availability."
+    "Hiding/moderation, ads, mentions and tags.",
+    "Meta Advanced Access and app review for external general availability.",
+    "Owner-run evaluation of automatic reply accuracy and intent rules."
   ]
 }

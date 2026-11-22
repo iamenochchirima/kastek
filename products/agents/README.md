@@ -435,8 +435,15 @@ comment events and reviewed replies through Growth's signed grant bridge when th
 comment access. The reply state remains in the agent's comment queue. A Growth admin can create a
 dedicated customer-service agent for a connected Page or Instagram account from Inbox → Connect
 agent; the agent is created in the linked Agents workspace with its own name and instructions.
-Unlinking revokes the route and keeps the agent and its history. Ads, mentions, tags, hiding
-and automatic replies are not part of this capability.
+Unlinking revokes the route and keeps the agent and its history.
+
+Each agent has a comment reply policy: **Draft only**, **Shadow** or **Automatic**. Automatic
+replies are off by default and require `comments.auto_reply`. The agent sends only comments that
+match the configured intents, contain no link, stay under the length limit and avoid sensitive
+topics such as refunds, complaints, legal, medical, account, payment, order-specific, abuse or
+threats. Everything else becomes a draft for review. Shadow mode records the reply it would send
+without posting it. The policy also sets an hourly automatic reply limit. Ads, mentions, tags and
+hiding remain outside this capability.
 
 ### Business workflows
 

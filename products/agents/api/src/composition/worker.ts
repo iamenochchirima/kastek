@@ -67,7 +67,7 @@ import { workerSecurityFromEnvironment } from "./worker-security";
 import { createNativeMetrics } from "../observability/metrics";
 import { createObservationTelemetry, startObservationPublisher } from "../observability/telemetry";
 import { composeInbox } from "./inbox";
-import { composeChannels } from "./channels";
+import { composeChannels, composeChannelComments } from "./channels";
 import { databasePoolOptions } from "../infrastructure/pool-policy";
 
 import { createConfiguredProductRuntime } from "../execution/products/configured-runtime";
@@ -180,6 +180,8 @@ async function main(): Promise<void> {
   }
   const modelVault = connectionVaultFromEnvironment();
   const modelProvider = new ModelProviderStore(pool, modelVault ? new ModelCredentialVault(modelVault) : undefined);
+  const channelComments = composeChannelComments(pool, channelServices.channels, channelServices.profiles, modelProvider, channelServices.growthLinks);
+  const commentMaintenance = createMaintenanceLoop(() => channelComments.drainAutoReplies(), fail("COMMENT_AUTOMATION_DRAIN_UNAVAILABLE"));
   const productRuntime=await createConfiguredProductRuntime(pool,evidence);
   let metrics: ReturnType<typeof createNativeMetrics> | undefined;
   const workflowOptions: BusinessOptions = { modelProvider, signal: abort.signal,

@@ -25,6 +25,7 @@ const sent = { ...draft, id: "reply-sent", state: "sent", providerReplyId: "prov
 async function fixture(page: Page, { canReply = true }: { canReply?: boolean } = {}) {
   const replies: typeof draft[] = [];
   const sentBodies: unknown[] = [];
+  const policyBodies: unknown[] = [];
   let commentState = "received";
   await page.route("**/api/**", async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
@@ -44,6 +45,8 @@ async function fixture(page: Page, { canReply = true }: { canReply?: boolean } =
     else if (path === `${base}/channels`) data = { connections: [{ id: "connection-1", kind: "facebook", name: "Sandwich Baron Page", assetId: "page-1", mode: "meta", state: "active", revision: 1, credentialRevision: 1, metadata: {} }], deployments: [{ id: "deployment-1", connectionId: "connection-1", agentId, versionId, state: "active", revision: 1 }], websites: [] };
     else if (path === `${base}/inbox/members`) data = { members: [{ id: "owner", displayName: "Owner" }] };
     else if (path === `${base}/inbox`) data = { conversations: [{ id: conversationId, agentId, agentName: "Support", agentAvatar: "scout", versionId, deploymentId: null, channel: "facebook", state: "automation_active", assigneeAccountId: null, revision: "1", ownershipGeneration: "1", createdAt: "2026-11-21T09:00:00Z", updatedAt: "2026-11-21T10:00:00Z", customerName: "Nomsa", lastMessage: { body: "Can I change my order?", authorKind: "visitor", createdAt: "2026-11-21T10:00:00Z" } }], nextCursor: null };
+    else if (path === `${base}/agents/${agentId}/comments/policy` && method === "GET") data = { policy: { mode: "draft", allowedIntents: ["hours", "location", "delivery"], blockedTopics: [], maxAutoRepliesPerHour: 5, revision: 1, updatedAt: "2026-11-21T10:00:00Z" } };
+    else if (path === `${base}/agents/${agentId}/comments/policy` && method === "PUT") { policyBodies.push(body); data = { policy: { ...body, revision: 2, updatedAt: "2026-11-21T10:05:00Z" } }; }
     else if (path === `${base}/agents/${agentId}/comments` && method === "GET") data = { comments: comments.map(comment => ({ ...comment, state: commentState })), nextCursor: null };
     else if (path === `${base}/agents/${agentId}/comments/${commentId}`) data = { comment: { ...comments[0], state: commentState, replies } };
     else if (path === `${base}/agents/${agentId}/comments/${commentId}/draft` && method === "POST") { commentState = "awaiting_review"; replies.splice(0, replies.length, draft); data = { reply: draft }; }
@@ -55,7 +58,7 @@ async function fixture(page: Page, { canReply = true }: { canReply?: boolean } =
     else { await route.fulfill({ status: 404, json: { error: { code: "UNEXPECTED", message: `Unexpected ${method} ${path}` } } }); return; }
     await route.fulfill({ json: data });
   });
-  return { sentBodies };
+  return { sentBodies, policyBodies };
 }
 
 test("the workspace inbox moves under the agent and keeps conversations and comments apart", async ({ page }) => {
@@ -105,4 +108,15 @@ test("agent inbox and comments work at desktop, tablet and mobile widths", async
     await page.screenshot({ path: test.info().outputPath(`agent-comments-${width}.png`), fullPage: true });
     if (width <= 640) await page.locator(".agent-comments-back").click();
   }
+});
+
+test("comment reply policy can move from draft-only to automatic", async ({ page }) => {
+  const { policyBodies } = await fixture(page);
+  await page.goto(`/app/agents/${agentId}?section=inbox&tab=comments`);
+  await expect(page.locator(".agent-comment-policy-state")).toHaveText("Draft only");
+  await page.getByRole("button", { name: "Policy", exact: true }).click();
+  await page.getByRole("combobox", { name: "Mode", exact: true }).selectOption("auto");
+  await page.getByRole("button", { name: "Save policy", exact: true }).click();
+  await expect(page.locator(".agent-comment-policy-state")).toHaveText("Automatic");
+  expect(policyBodies).toEqual([expect.objectContaining({ mode: "auto", expectedRevision: 1 })]);
 });

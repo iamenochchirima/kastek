@@ -204,7 +204,13 @@ agent execution.
 Drafting sends only public post/comment text and the agent's saved identity to the model. The
 comment path has no knowledge, memory, customer-record, analytics or Growth business tools. A
 member with `comments.reply` reviews the draft and sends it. Replies are idempotent by request key;
-rejected sends are recorded as failed and unknown provider outcomes are never resent. Ads, mentions,
+rejected sends are recorded as failed and unknown provider outcomes are never resent.
+
+Each agent has a reply policy. **Draft only** keeps the human send step. **Shadow** records the
+reply the agent would send without posting it. **Automatic** sends only comments that match the
+configured intents and pass the link, length, sensitive-topic, blocked-phrase and hourly-limit
+guardrails. Automatic replies are off by default and require `comments.auto_reply`. Everything
+else becomes an agent draft for human review. Ads, mentions,
 tags, hiding and automatic public replies are outside this capability. Growth-managed connections
 use the signed grant bridge for ingestion and reviewed replies; reply state remains in the agent's
 comment queue. Growth can create a dedicated customer-service agent in the linked Agents workspace

@@ -9,6 +9,7 @@ import { requireActionMember } from "../../infrastructure/action-authority";
 import { transaction } from "../../infrastructure/database";
 import { requirePermission } from "../../platform/access";
 import type { ChannelStore } from "./channel-store";
+import { classifyComment, commentPolicyInputSchema, defaultCommentPolicy, type CommentPolicy, type CommentDecision } from "./comment-automation";
 
 const meter = metrics.getMeter("kasitek.agents.social-comments");
 const receivedCounter = meter.createCounter("agents.social_comment.received");
@@ -23,7 +24,8 @@ export type CommentDrafter = (input: { scope: ActionScope; agentId: string; conn
 
 export type CommentReplyDto = {
   id: string; body: string; state: "draft" | "pending" | "sending" | "sent" | "failed" | "unknown" | "suppressed";
-  providerReplyId: string | null; createdBy: string; reviewedBy: string | null; createdAt: string; sentAt: string | null; errorCode: string | null;
+  origin: "human" | "agent" | "auto" | "shadow";
+  providerReplyId: string | null; createdBy: string | null; reviewedBy: string | null; createdAt: string; sentAt: string | null; errorCode: string | null;
 };
 export type CommentDto = {
   id: string; organizationId: string; connectionId: string; connectionName: string; agentId: string;
@@ -36,8 +38,8 @@ export type CommentDto = {
 export type CommentSummary = Omit<CommentDto, "replies"> & { draft: CommentReplyDto | null; lastReply: CommentReplyDto | null };
 
 function replyDto(row: Row): CommentReplyDto {
-  return { id: row.id, body: row.body, state: row.state, providerReplyId: row.provider_reply_id,
-    createdBy: row.created_by, reviewedBy: row.reviewed_by,
+  return { id: row.id, body: row.body, state: row.state, origin: row.origin ?? "human", providerReplyId: row.provider_reply_id,
+    createdBy: row.created_by ?? null, reviewedBy: row.reviewed_by,
     createdAt: row.created_at?.toISOString?.() ?? String(row.created_at),
     sentAt: row.sent_at?.toISOString?.() ?? (row.sent_at ?? null), errorCode: row.error_code };
 }
@@ -54,7 +56,8 @@ function commentBase(row: Row): Omit<CommentDto, "replies"> {
 
 /**
  * Public comments are additive records beside private conversations. They never create a
- * customer conversation, task or agent execution. A human reviews every public reply.
+ * customer conversation, task or agent execution. Draft mode requires a human send; shadow
+ * mode records the reply the agent would send; auto mode sends only policy-approved comments.
  */
 export class ChannelComments {
   constructor(readonly pool: Pool, private readonly channels: ChannelStore,
@@ -124,7 +127,12 @@ export class ChannelComments {
       event.providerCommentId, event.providerPostId, event.parentProviderCommentId ?? null,
       event.authorProviderId, event.authorName ?? null, event.body, event.permalink ?? null,
       event.occurredAt, event.occurredAt, event.change, state]);
-    if (!existing && result.rowCount) receivedCounter.add(1, { provider: event.provider, change: event.change });
+    if (!existing && result.rowCount) {
+      receivedCounter.add(1, { provider: event.provider, change: event.change });
+      if (event.change === "created") await db.query(`INSERT INTO agents_platform.channel_comment_jobs(id,organization_id,comment_id,agent_id)
+        VALUES($1,$2,$3,$4) ON CONFLICT(comment_id,kind) DO NOTHING`,
+      [randomUUID(), route.organization_id, result.rows[0].id, route.bound_agent_id]);
+    }
     return existing || !result.rowCount ? 0 : 1;
   }
 
@@ -194,8 +202,8 @@ export class ChannelComments {
       if (current.state === "deleted") throw new PlatformError("COMMENT_DELETED", 409, "This comment was deleted");
       await db.query("UPDATE agents_platform.channel_comments SET state='awaiting_review',updated_at=now() WHERE id=$1 AND state IN ('received','drafting','failed','unknown','awaiting_review')", [commentId]);
       const draft = (await db.query(`INSERT INTO agents_platform.channel_comment_replies(
-          id,organization_id,comment_id,agent_id,body,state,request_key,created_by)
-        VALUES($1,$2,$3,$4,$5,'draft',$6,$7)
+          id,organization_id,comment_id,agent_id,body,state,request_key,created_by,origin)
+        VALUES($1,$2,$3,$4,$5,'draft',$6,$7,'agent')
         ON CONFLICT(comment_id) WHERE state='draft' DO UPDATE SET body=excluded.body,created_by=excluded.created_by,created_at=now()
         RETURNING *`,
       [randomUUID(), scope.organizationId, commentId, agentId, body, `draft:${randomUUID()}`, scope.accountId])).rows[0]!;
@@ -259,4 +267,190 @@ export class ChannelComments {
       return replyDto((await db.query("SELECT * FROM agents_platform.channel_comment_replies WHERE id=$1", [reply.id])).rows[0]!);
     });
   }
+  async getPolicy(scope: ActionScope, agentId: string): Promise<CommentPolicy> {
+    z.uuid().parse(agentId);
+    return transaction(this.pool, async db => {
+      await requireActionMember(db, scope);
+      return this.readPolicy(db, scope.organizationId, agentId);
+    });
+  }
+
+  async updatePolicy(scope: ActionScope, agentId: string, raw: unknown): Promise<CommentPolicy> {
+    z.uuid().parse(agentId);
+    const input = commentPolicyInputSchema.parse(raw);
+    return transaction(this.pool, async db => {
+      await requirePermission(db, scope, "comments.auto_reply");
+      const existing = (await db.query(`SELECT * FROM agents_platform.channel_comment_policies
+        WHERE organization_id=$1 AND agent_id=$2 FOR UPDATE`, [scope.organizationId, agentId])).rows[0];
+      if (input.expectedRevision !== undefined && (existing?.revision ?? 0) !== input.expectedRevision)
+        throw new PlatformError("COMMENT_POLICY_CHANGED", 409, "The comment policy changed; refresh and try again");
+      const revision = (existing?.revision ?? 0) + 1;
+      await db.query(`INSERT INTO agents_platform.channel_comment_policies(
+          organization_id,agent_id,mode,allowed_intents,blocked_topics,max_auto_replies_per_hour,revision,updated_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+        ON CONFLICT(organization_id,agent_id) DO UPDATE SET mode=excluded.mode,allowed_intents=excluded.allowed_intents,
+          blocked_topics=excluded.blocked_topics,max_auto_replies_per_hour=excluded.max_auto_replies_per_hour,
+          revision=excluded.revision,updated_by=excluded.updated_by,updated_at=now()`,
+      [scope.organizationId, agentId, input.mode, input.allowedIntents, input.blockedTopics,
+        input.maxAutoRepliesPerHour, revision, scope.accountId]);
+      return this.readPolicy(db, scope.organizationId, agentId);
+    });
+  }
+
+  private async readPolicy(db: PoolClient, organizationId: string, agentId: string): Promise<CommentPolicy> {
+    const row = (await db.query(`SELECT * FROM agents_platform.channel_comment_policies
+      WHERE organization_id=$1 AND agent_id=$2`, [organizationId, agentId])).rows[0];
+    if (!row) return defaultCommentPolicy(organizationId, agentId, "");
+    return { organizationId, agentId, mode: row.mode, allowedIntents: row.allowed_intents,
+      blockedTopics: row.blocked_topics, maxAutoRepliesPerHour: row.max_auto_replies_per_hour,
+      revision: row.revision, updatedBy: row.updated_by,
+      updatedAt: row.updated_at?.toISOString?.() ?? String(row.updated_at) };
+  }
+
+  /** Worker maintenance. Claimed jobs run outside the claim transaction so model and provider latency do not hold locks. */
+  async drainAutoReplies(limit = 4): Promise<void> {
+    for (let index = 0; index < Math.min(limit, 16); index++) {
+      const job = await this.claimCommentJob();
+      if (!job) break;
+      try { await this.processCommentJob(job); }
+      catch (error) { await this.failCommentJob(job, error); }
+    }
+  }
+
+  private async claimCommentJob(): Promise<Row | null> {
+    return transaction(this.pool, async db => {
+      return (await db.query(`WITH candidate AS (
+          SELECT id FROM agents_platform.channel_comment_jobs
+          WHERE (state='pending' AND available_at<=now()) OR (state='processing' AND lease_until<now())
+          ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE agents_platform.channel_comment_jobs job
+        SET state='processing',attempts=attempts+1,claim_id=$1,lease_until=now()+interval '2 minutes'
+        FROM candidate WHERE job.id=candidate.id RETURNING job.*`, [randomUUID()])).rows[0] ?? null;
+    });
+  }
+
+  private async completeCommentJob(job: Row, reason: string): Promise<void> {
+    await this.pool.query(`UPDATE agents_platform.channel_comment_jobs
+      SET state='completed',reason=$3,completed_at=now(),lease_until=NULL,claim_id=NULL
+      WHERE id=$1 AND claim_id=$2 AND state='processing'`, [job.id, job.claim_id, reason]);
+  }
+
+  private async failCommentJob(job: Row, error: unknown): Promise<void> {
+    const code = error instanceof PlatformError ? error.code : "COMMENT_AUTO_REPLY_UNAVAILABLE";
+    const attempts = Number(job.attempts ?? 1);
+    await this.pool.query(`UPDATE agents_platform.channel_comment_jobs
+      SET state=$3,reason=$4,available_at=now()+($5*interval '1 second'),lease_until=NULL,claim_id=NULL
+      WHERE id=$1 AND claim_id=$2 AND state='processing'`,
+    [job.id, job.claim_id, attempts >= 5 ? "quarantined" : "pending", code, Math.min(300, 2 ** attempts)]);
+  }
+
+  private async processCommentJob(job: Row): Promise<void> {
+    const row = (await this.pool.query(`SELECT c.*,ch.mode AS connection_mode,ch.state AS connection_state,
+        ch.asset_id,ch.name AS connection_name,d.state AS deployment_state,d.agent_id AS bound_agent_id
+      FROM agents_platform.channel_comments c
+      JOIN agents_platform.channel_connections ch ON ch.organization_id=c.organization_id AND ch.id=c.connection_id
+      JOIN agents_platform.channel_deployments d ON d.organization_id=c.organization_id AND d.id=c.deployment_id
+      WHERE c.organization_id=$1 AND c.id=$2`, [job.organization_id, job.comment_id])).rows[0];
+    if (!row || ["deleted", "hidden", "replied"].includes(row.state) || row.bound_agent_id !== job.agent_id) {
+      await this.completeCommentJob(job, "not_actionable"); return;
+    }
+    if (row.connection_state !== "active" || row.deployment_state !== "active" || row.connection_mode !== "growth_managed" && !row.asset_id) {
+      await this.completeCommentJob(job, "channel_unavailable"); return;
+    }
+    const policy = await transaction(this.pool, async db => this.readPolicy(db, job.organization_id, job.agent_id));
+    if (policy.mode === "draft") { await this.completeCommentJob(job, "draft_mode"); return; }
+    const autoReplies = Number((await this.pool.query(`SELECT count(*)::int count FROM agents_platform.channel_comment_replies
+      WHERE organization_id=$1 AND agent_id=$2 AND origin='auto' AND created_at>now()-interval '1 hour'`,
+    [job.organization_id, job.agent_id])).rows[0]?.count ?? 0);
+    let decision = classifyComment({ body: row.body, parentProviderCommentId: row.parent_provider_comment_id }, policy);
+    if (decision.decision === "auto" && autoReplies >= policy.maxAutoRepliesPerHour)
+      decision = { decision: "review", intent: decision.intent, reason: "rate_limited" };
+    const comment = { ...commentBase(row), replies: [] } as CommentDto;
+    if (decision.decision === "auto") {
+      await this.autoReply(job, row, comment, decision);
+      return;
+    }
+    if (!this.draft) throw new PlatformError("COMMENT_DRAFT_UNAVAILABLE", 503, "Comment drafting is unavailable");
+    const accountId = await this.policyAccountId(job.organization_id, policy.updatedBy);
+    if (!accountId) throw new PlatformError("COMMENT_POLICY_ACCOUNT_UNAVAILABLE", 503, "The agent owner is unavailable");
+    const body = (await this.draft({ scope: { organizationId: job.organization_id, accountId }, agentId: job.agent_id,
+      connection: row, comment })).trim().slice(0, 8000);
+    if (!body) throw new PlatformError("COMMENT_DRAFT_EMPTY", 422, "The agent did not return a draft");
+    await this.storeAutoDraft(job, body, decision.decision === "shadow" ? "shadow" : "agent");
+    draftedCounter.add(1, { provider: row.provider, origin: decision.decision });
+    await this.completeCommentJob(job, decision.decision === "shadow" ? "shadow_drafted" : "review_drafted");
+  }
+
+  private async storeAutoDraft(job: Row, body: string, origin: "agent" | "shadow"): Promise<void> {
+    await transaction(this.pool, async db => {
+      await db.query(`UPDATE agents_platform.channel_comments SET state='awaiting_review',updated_at=now()
+        WHERE id=$1 AND state IN ('received','drafting','failed','unknown','awaiting_review')`, [job.comment_id]);
+      await db.query(`INSERT INTO agents_platform.channel_comment_replies(
+          id,organization_id,comment_id,agent_id,body,state,request_key,created_by,origin)
+        VALUES($1,$2,$3,$4,$5,'draft',$6,NULL,$7)
+        ON CONFLICT(comment_id) WHERE state='draft' DO UPDATE SET body=excluded.body,origin=excluded.origin,
+          created_by=NULL,created_at=now()`,
+      [randomUUID(), job.organization_id, job.comment_id, job.agent_id, body, `draft:${randomUUID()}`, origin]);
+    });
+  }
+
+  private async policyAccountId(organizationId: string, fallback: string): Promise<string> {
+    const row = (await this.pool.query(`SELECT account_id FROM agents_platform.memberships
+      WHERE organization_id=$1 AND role='owner' AND revoked_at IS NULL ORDER BY created_at,account_id LIMIT 1`,
+    [organizationId])).rows[0];
+    return row?.account_id ?? fallback;
+  }
+
+  private async autoReply(job: Row, row: Row, comment: CommentDto, decision: CommentDecision): Promise<void> {
+    const requestKey = `auto:${job.id}`;
+    const existing = (await this.pool.query(`SELECT * FROM agents_platform.channel_comment_replies
+      WHERE organization_id=$1 AND comment_id=$2 AND request_key=$3`, [job.organization_id, job.comment_id, requestKey])).rows[0];
+    if (existing) {
+      if (existing.state === "sending") {
+        await transaction(this.pool, async db => {
+          await db.query("UPDATE agents_platform.channel_comment_replies SET state='unknown',error_code='reply_acknowledgement_lost' WHERE id=$1 AND state='sending'", [existing.id]);
+          await db.query("UPDATE agents_platform.channel_comments SET state='unknown',last_error_code='reply_acknowledgement_lost',updated_at=now() WHERE id=$1", [job.comment_id]);
+        });
+      }
+      await this.completeCommentJob(job, existing.state === "sent" ? "auto_sent" : existing.state === "failed" ? "auto_failed" : "auto_unknown");
+      return;
+    }
+    if (!this.draft) throw new PlatformError("COMMENT_DRAFT_UNAVAILABLE", 503, "Comment drafting is unavailable");
+    const accountId = await this.policyAccountId(job.organization_id, "");
+    const body = (await this.draft({ scope: { organizationId: job.organization_id, accountId }, agentId: job.agent_id,
+      connection: row, comment })).trim().slice(0, 8000);
+    if (!body) { await this.completeCommentJob(job, "auto_draft_empty"); return; }
+    const reply = (await this.pool.query(`INSERT INTO agents_platform.channel_comment_replies(
+        id,organization_id,comment_id,agent_id,body,state,request_key,created_by,origin)
+      VALUES($1,$2,$3,$4,$5,'sending',$6,NULL,'auto') RETURNING *`,
+    [randomUUID(), job.organization_id, job.comment_id, job.agent_id, body, requestKey])).rows[0]!;
+    let result: ChannelSendResult;
+    try {
+      result = await this.send({ connection: row, comment: { ...comment, body }, body, replyId: reply.id });
+    } catch (error) {
+      const code = error instanceof ChannelAdapterError || error instanceof PlatformError ? error.code : "COMMENT_REPLY_UNAVAILABLE";
+      const state = error instanceof ChannelAdapterError && error.outcome === "rejected" ? "failed" : "unknown";
+      failedCounter.add(1, { provider: row.provider, code, outcome: state });
+      await transaction(this.pool, async db => {
+        await db.query("UPDATE agents_platform.channel_comment_replies SET state=$2,error_code=$3 WHERE id=$1 AND state='sending'", [reply.id, state, code]);
+        await db.query("UPDATE agents_platform.channel_comments SET state=$2,last_error_code=$3,updated_at=now() WHERE id=$1", [job.comment_id, state, code]);
+      });
+      await this.completeCommentJob(job, state === "failed" ? "auto_failed" : "auto_unknown");
+      return;
+    }
+    await transaction(this.pool, async db => {
+      if (result.status === "accepted") {
+        await db.query("UPDATE agents_platform.channel_comment_replies SET state='sent',provider_reply_id=$2,sent_at=now() WHERE id=$1 AND state='sending'", [reply.id, result.providerMessageId]);
+        await db.query("UPDATE agents_platform.channel_comments SET state='replied',last_error_code=NULL,updated_at=now() WHERE id=$1", [job.comment_id]);
+        await db.query("DELETE FROM agents_platform.channel_comment_replies WHERE comment_id=$1 AND state='draft'", [job.comment_id]);
+        repliedCounter.add(1, { provider: row.provider, origin: "auto" });
+      } else {
+        await db.query("UPDATE agents_platform.channel_comment_replies SET state='unknown',error_code='provider_acknowledgement_unknown' WHERE id=$1 AND state='sending'", [reply.id]);
+        await db.query("UPDATE agents_platform.channel_comments SET state='unknown',last_error_code='provider_acknowledgement_unknown',updated_at=now() WHERE id=$1", [job.comment_id]);
+      }
+    });
+    await this.completeCommentJob(job, result.status === "accepted" ? "auto_sent" : "auto_unknown");
+  }
+
 }

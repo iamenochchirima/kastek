@@ -57,3 +57,9 @@
   .agent-comments-layout.has-selection .agent-comments-queue { display: none; }
   .agent-comments-layout:not(.has-selection) .agent-comments-detail { display: none; }
 }
+.agent-comments-heading-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.agent-comments-policy { display: flex; flex: none; align-items: center; gap: 8px; }
+.agent-comment-policy-state { padding: 3px 8px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.agent-comment-policy-state[data-mode="shadow"] { color: var(--warning); background: var(--status-attention-soft); }
+.agent-comment-policy-state[data-mode="auto"] { color: var(--success); background: var(--status-success-soft); }
+@media (max-width: 640px) { .agent-comments-heading-row { flex-wrap: wrap; } }

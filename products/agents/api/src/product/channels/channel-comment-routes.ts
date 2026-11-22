@@ -24,6 +24,18 @@ export function registerChannelCommentRoutes(app: FastifyInstance, options: {
     const { agentId, commentId } = params(request);
     return { comment: await options.comments.get(await options.resolveScope(request), agentId, commentId) };
   });
+  app.get(`${base}/policy`, async request => {
+    const { agentId } = z.object({ agentId: z.uuid() }).parse(request.params);
+    return { policy: await options.comments.getPolicy(await options.resolveScope(request), agentId) };
+  });
+  app.put(`${base}/policy`, async request => {
+    const { agentId } = z.object({ agentId: z.uuid() }).parse(request.params);
+    const scope = await options.resolveScope(request);
+    const policy = await options.comments.updatePolicy(scope, agentId, request.body);
+    request.log.info({ event: "agents.social_comment.policy_updated", organizationId: scope.organizationId,
+      agentId, mode: policy.mode, revision: policy.revision }, "Comment reply policy updated");
+    return { policy };
+  });
   app.post(`${base}/:commentId/draft`, async request => {
     const { agentId, commentId } = params(request);
     const scope = await options.resolveScope(request);
