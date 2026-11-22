@@ -6,7 +6,8 @@
   "featureCommits": [
     "feat(agents): add agent-scoped inbox and public social comments",
     "fix(agents): enforce one public comment reply and record telemetry",
-    "feat(growth): read the linked agent comment queue from Inbox"
+    "feat(growth): read the linked agent comment queue from Inbox",
+    "test(agents): cover the signed comment webhook boundary"
   ],
   "tagged": false,
   "capturedAt": "2026-11-22T00:00:00Z",
@@ -80,7 +81,8 @@
     "growthAssistantChannelTests": "12 passed including Facebook and direct-Instagram views, linking, permission denial, comment list and signed draft/reply operations",
     "agentsBrowserTests": "agent-inbox-comments passed at 1440, 768 and 390; agent-ux-redesign and chat-workspace navigation expectations passed",
     "knownUnrelatedFailures": "Pre-existing branch failures remain in agent-entry-directory create-agent strict locators, management-workspace account-region expectations and ui-review-regressions task evidence checks. They are outside this change.",
-    "growthChannelLinkTests": "5 passed including the reviewed comment reply command and a physical Meta comment-edge send with URL, body, bearer token and idempotency row"
+    "growthChannelLinkTests": "5 passed including the reviewed comment reply command and a physical Meta comment-edge send with URL, body, bearer token and idempotency row",
+    "commentWebhookTests": "2 passed at the HTTP boundary: signed Facebook comment delivery, duplicate suppression, edited/deleted state and invalid-signature rejection"
   },
   "rollback": {
     "application": "Promote the previous Agents and Growth web builds and deploy the previous API/worker builds from the recorded source SHA.",
