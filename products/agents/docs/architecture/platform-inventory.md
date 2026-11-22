@@ -131,7 +131,7 @@ registered in `composition/worker.ts`.
 
 ## Persisted record groups
 
-The current schema declares 233 tables. The groups below inventory existing records and their
+The current schema declares 234 tables. The groups below inventory existing records and their
 intended module owners; they do not require old product-specific schemas or records in the fresh
 platform. The owner has chosen a fresh Agents implementation without legacy migration or
 backward-compatibility prerequisites. This source inventory does not authorize deleting any
@@ -232,7 +232,7 @@ Owner: capabilities/ (workflows, sandbox). Procedure instances and sandbox alloc
 
 Owner: product/schedules. A schedule pins a published agent version and a typed task; occurrences are separate from notifications and read state.
 
-`schedules`, `schedule_revisions`, `schedule_occurrences`, `schedule_state`, `schedule_mutations`, `schedule_timer_outbox`, `schedule_model_routes`, `schedule_rate_limits`, `conversation_read_cursors`, `membership_read_epochs`, `notifications`, `notification_attempts`, `workspace_notification_acknowledgements`, `member_notification_preferences`, `workspace_notification_defaults` (15)
+`schedules`, `schedule_revisions`, `schedule_occurrences`, `schedule_state`, `schedule_mutations`, `schedule_timer_outbox`, `schedule_model_routes`, `schedule_rate_limits`, `conversation_read_cursors`, `membership_read_epochs`, `notifications`, `notification_attempts`, `workspace_notification_acknowledgements`, `member_notification_preferences`, `workspace_notification_defaults`, `member_notification_templates` (16)
 
 ### MCP OAuth and reviews
 

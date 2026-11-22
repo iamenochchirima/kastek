@@ -160,6 +160,31 @@ export class NotificationService {
     return requested.filter((channel) => channel === "in_app" || allowed.has(channel));
   }
 
+  async getMemberNotificationTemplates(scope: NotificationScope) {
+    await this.membership(this.pool, scope);
+    return (await this.pool.query(`SELECT connection_id AS "connectionId",kind,name,language,parameters,updated_at AS "updatedAt"
+      FROM agents_platform.member_notification_templates WHERE organization_id=$1 ORDER BY connection_id,kind`, [scope.organizationId])).rows;
+  }
+
+  async putMemberNotificationTemplate(scope: NotificationScope, input: unknown) {
+    await this.membership(this.pool, scope, true);
+    const parsed = z.strictObject({
+      connectionId: z.uuid(),
+      kind: z.enum(["schedule_digest", "schedule_failure", "schedule_review"]),
+      name: z.string().regex(/^[a-z0-9_]{1,512}$/),
+      language: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
+      parameters: z.array(z.enum(["title", "body", "link"])).max(3).default(["title", "link"]),
+    }).parse(input);
+    const connection = (await this.pool.query(`SELECT 1 FROM agents_platform.channel_connections
+      WHERE organization_id=$1 AND id=$2 AND kind='whatsapp' AND state='active'`, [scope.organizationId, parsed.connectionId])).rowCount;
+    if (!connection) throw new PlatformError("NOTIFICATION_DESTINATION_UNAVAILABLE", 409, "Connect WhatsApp first");
+    await this.pool.query(`INSERT INTO agents_platform.member_notification_templates(organization_id,connection_id,kind,name,language,parameters,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,now()) ON CONFLICT(organization_id,connection_id,kind)
+      DO UPDATE SET name=EXCLUDED.name,language=EXCLUDED.language,parameters=EXCLUDED.parameters,updated_at=now()`,
+      [scope.organizationId, parsed.connectionId, parsed.kind, parsed.name, parsed.language, JSON.stringify(parsed.parameters)]);
+    return this.getMemberNotificationTemplates(scope);
+  }
+
   async list(scope: NotificationScope) {
     await this.membership(this.pool, scope);
     const rows = (await this.pool.query(`SELECT n.*, EXISTS(SELECT 1 FROM agents_platform.workspace_notification_acknowledgements a

@@ -23,6 +23,10 @@ export function registerNotificationRoutes(
 
   app.put(`${base}/notification-defaults`, async (request) => notifications.putWorkspaceDefaults(await scope(request), request.body));
 
+  app.get(`${base}/member-notification-templates`, async (request) => ({ templates: await notifications.getMemberNotificationTemplates(await scope(request)) }));
+
+  app.put(`${base}/member-notification-templates`, async (request) => ({ templates: await notifications.putMemberNotificationTemplate(await scope(request), request.body) }));
+
   app.post(`${base}/notifications/:notificationId/acknowledge`, async (request) => ({
     notification: await notifications.acknowledge(await scope(request), notificationId(request)),
   }));
