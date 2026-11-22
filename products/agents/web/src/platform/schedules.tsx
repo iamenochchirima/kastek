@@ -19,10 +19,10 @@ function describeRule(schedule: Schedule) {
   return "Event trigger";
 }
 
-function describeTask(schedule: Schedule) {
+function describeTask(schedule: Schedule, report = false) {
   if (schedule.task.kind === "unread_digest") return "Unread messages";
   if (schedule.task.kind === "workspace_digest") return "Workspace attention";
-  return "Agent task";
+  return report ? "Report" : "Agent task";
 }
 
 export function SchedulesPage() {
@@ -127,7 +127,7 @@ export function SchedulesPage() {
               <span className="workspace-record-icon"><CalendarClock size={17} strokeWidth={1.7} aria-hidden="true" /></span>
               <div className="workspace-record-copy">
                 <h2>{schedule.name}</h2>
-                <p>{pinned ? pinned.agentName : "Agent configuration unavailable"} · {describeTask(schedule)} · {schedule.state}</p>
+                <p>{pinned ? pinned.agentName : "Agent configuration unavailable"} · {describeTask(schedule, pinned?.version.configuration.capabilities.workflows.enabled)} · {schedule.state}</p>
                 <p>{describeRule(schedule)}</p>
                 <p>{schedule.nextOccurrenceAt ? `Next ${new Date(schedule.nextOccurrenceAt).toLocaleString()}` : "No next run"}</p>
               </div>

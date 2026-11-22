@@ -97,7 +97,7 @@ export function InboxHandoff({ conversation, handoff, accountId, owner, members,
   const disabled = busy || pending;
   const name = inboxAssigneeName(assigneeAccountId, members, conversation.assigneeDisplayName);
   const requested = conversation.humanRequest?.status === "requested";
-  const title = state === "handoff_pending" ? "Waiting for a person" : state === "human_owned" ? "Human support" : state === "resolved" ? "Conversation resolved" : requested ? "Human support requested" : "Automation active";
+  const title = state === "handoff_pending" ? "Waiting for a person" : state === "human_owned" ? "Human support" : state === "resolved" ? "Conversation resolved" : requested ? "Human support requested" : "Agent active";
   const detail = state === "human_owned" ? mine ? "Assigned to you" : `Assigned to ${name}` : assigneeAccountId ? mine ? "Assigned to you" : `Assigned to ${name}` : "Unassigned";
 
   return <section ref={section} className={`inbox-handoff inbox-handoff--${state}`} aria-label="Conversation ownership">

@@ -1,7 +1,7 @@
 # Schedules operations
 
 Schedules run a pinned agent version on a wall-clock rule and deliver a typed result. This runbook
-covers the schedule path added alongside the legacy Automations report path.
+covers the only scheduling path, including reviewed report delivery.
 
 ## Model
 
@@ -61,4 +61,4 @@ Common codes:
 
 - Disable the schedules capability for the organization and pause active schedules.
 - Keep the schedule and notification tables; do not delete occurrences or delivery attempts.
-- The legacy Automations path remains available until its separate migration completes.
+- Reports are schedules too. Pausing schedules stops report runs; reviewed report actions already prepared remain reconcilable.

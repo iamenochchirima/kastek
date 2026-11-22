@@ -9,7 +9,7 @@ import { assertChildConnectedAuthority } from "../../execution/context/evidence"
 import { notifyActionTask, requireActionMember } from "../../infrastructure/action-authority";
 import { transaction } from "../../infrastructure/database";
 import { assertCustomerNativeBindings, customerContactIntakeSchema } from "../connected-tools/customer-native-policy";
-import { resolveAutomationOwner } from "../../execution/lifecycle/automation-authority";
+import { resolveScheduleOwner } from "../../execution/lifecycle/schedule-authority";
 import {channelPorts} from "../../infrastructure/channel-ports";
 
 export interface ToolReview {
@@ -51,7 +51,7 @@ export class ToolReviewStore {
       return {execution,connection};
     }
     const principal=execution.task.principal;
-    const actor=principal.kind==="automation"?await resolveAutomationOwner(db,execution.task.organization_id,principal):
+    const actor=principal.kind==="schedule"?await resolveScheduleOwner(db,execution.task.organization_id,principal):
       principal.kind==="human"?(await db.query("SELECT id FROM agents_platform.accounts WHERE issuer=$1 AND subject=$2",[principal.issuer,principal.subject])).rows[0]?.id:undefined;
     if(actor!==connection.account_id)throw denied();
     return {execution,connection};

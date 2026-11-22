@@ -27,7 +27,7 @@ function fixtures(names = ["repo.read"]) {
     limits: { timeoutMs: 30000, maxPhysicalAttempts: 3, maxResponseBytes: 262144, maxModelResultBytes: 8192 },
   }, catalog));
   const binding = bindings[0]!;
-  const grant: CapabilityGrant = { organizationId, principal: { kind: "automation", id: randomUUID(), ownerAccountId: randomUUID() },
+  const grant: CapabilityGrant = { organizationId, principal: { kind: "schedule", id: randomUUID(), ownerAccountId: randomUUID() },
     bindingIds: bindings.map(item => item.id), connections: [{ id: connectionId, policyRevision: 1, resources: [...binding.resources] }] };
   return { registry, adapter, catalog, bindings, binding, grant };
 }
@@ -179,7 +179,7 @@ describe("exact executable routing and replay", () => {
 });
 
 describe("capability authority intersections", () => {
-  it("narrows specialist/automation scope to common exact resources and pinned policy revision", () => {
+  it("narrows specialist/schedule scope to common exact resources and pinned policy revision", () => {
     const { binding, grant } = fixtures();
     const broad = { ...grant, bindingIds: [...grant.bindingIds, randomUUID()], connections: [{ ...grant.connections[0]!, resources: [...binding.resources, { kind: "repository", id: "private/repo" }] }] };
     const effective = intersectCapabilityGrants(broad, grant);

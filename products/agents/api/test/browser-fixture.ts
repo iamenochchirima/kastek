@@ -73,12 +73,12 @@ const connections = new Set<ServerHttp2Session>();
 const realModel = process.env.AGENTS_BROWSER_REAL_MODEL === "1";
 const provisioningOnly = process.env.AGENTS_BROWSER_PROVISIONING_ONLY === "1";
 const harnessJourney = process.env.AGENTS_HARNESS_LIVE === "1";
-const automationJourney = process.env.AGENTS_AUTOMATION_LIVE === "1";
+const scheduleJourney = process.env.AGENTS_SCHEDULE_LIVE === "1";
 const githubJourney = process.env.AGENTS_GITHUB_JOURNEY === "1";
 const stashJourney = process.env.AGENTS_STASH_JOURNEY === "1";
 const publicRepositoryJourney = process.env.AGENTS_PUBLIC_REPOSITORY_JOURNEY === "1";
 const connectedJourney = githubJourney || stashJourney || publicRepositoryJourney;
-const advancedJourney = process.env.AGENTS_ADVANCED_LIVE === "1" || automationJourney;
+const advancedJourney = process.env.AGENTS_ADVANCED_LIVE === "1" || scheduleJourney;
 const modelCalls: { model: string; approvedKnowledgePresent: boolean }[] = [];
 let publicAcceptance: ReturnType<typeof readPublicRepositoryAcceptanceConfig> | undefined;
 let stashAcceptance: ReturnType<typeof readStashAcceptanceConfig> | undefined;
@@ -396,17 +396,17 @@ async function prepareAdvancedFixture(token: string): Promise<AdvancedFixture> {
 async function main() {
   assert.ok([githubJourney,stashJourney,publicRepositoryJourney].filter(Boolean).length<=1,"Choose one explicit provider journey");
   if(publicRepositoryJourney){
-    assert.ok(automationJourney&&realModel,"AGENTS_PUBLIC_REPOSITORY_JOURNEY requires AGENTS_AUTOMATION_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
+    assert.ok(scheduleJourney&&realModel,"AGENTS_PUBLIC_REPOSITORY_JOURNEY requires AGENTS_SCHEDULE_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
     publicAcceptance=readPublicRepositoryAcceptanceConfig();
     assert.ok(process.env.OPENROUTER_API_KEY,"The public journey requires the approved free model configuration");
   }
   if(stashJourney){
-    assert.ok(automationJourney&&realModel,"AGENTS_STASH_JOURNEY requires AGENTS_AUTOMATION_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
+    assert.ok(scheduleJourney&&realModel,"AGENTS_STASH_JOURNEY requires AGENTS_SCHEDULE_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
     stashAcceptance=readStashAcceptanceConfig();
     assert.ok(process.env.OPENROUTER_API_KEY,"The Stash journey requires the approved free model configuration");
   }
   if(githubJourney){
-    assert.ok(automationJourney&&realModel,"AGENTS_GITHUB_JOURNEY requires AGENTS_AUTOMATION_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
+    assert.ok(scheduleJourney&&realModel,"AGENTS_GITHUB_JOURNEY requires AGENTS_SCHEDULE_LIVE=1 and AGENTS_BROWSER_REAL_MODEL=1");
     githubAcceptance=readGithubAcceptanceConfig();
     assert.ok(githubAcceptance.expected.length<=200,"The expected public text must fit the bounded 16..200 character quotation");
     assert.ok(process.env.OPENROUTER_API_KEY,"The combined provider journey requires the approved free model configuration");
@@ -448,7 +448,7 @@ async function main() {
   await prepareAdvancedStorage(privateDirectory);
   process.env.AGENTS_DOCUMENT_RUNTIME_ENABLED="1";
   const documents=documentRuntimeFromEnvironment();assert.ok(documents&&await documents.available(),"Browser fixture requires actual pinned document isolation");
-  const deliveryKey = automationJourney ? await prepareDeliveryFixture(privateDirectory) : undefined;
+  const deliveryKey = scheduleJourney ? await prepareDeliveryFixture(privateDirectory) : undefined;
   sandboxManager = sandboxManagerFromEnvironment(pool);
   if (advancedJourney) assert.ok(sandboxManager && await sandboxManager.available(), "Advanced fixture requires actual gVisor isolation");
   const appFactory:typeof buildPlatformApp=connectedJourney?require(resolve(root,"products/agents/api/dist/composition/app.js")).buildPlatformApp:buildPlatformApp;
@@ -484,7 +484,7 @@ async function main() {
   };
   const sourceObjects=privateStoreFromEnvironment(process.env,10_485_760)!;
   const evidence=new EvidenceStore(pool,sourceObjects),ingestion=new IngestionService(pool,sourceObjects,documents,new KnowledgeStore(pool,sourceObjects));
-  if (automationJourney) {
+  if (scheduleJourney) {
     workerEnvironment = { ...childEnvironment(), AGENTS_DATABASE_URL: database.href, OPENROUTER_API_KEY: modelKey, RESTATE_INGRESS_URL: ingress, RESTATE_ADMIN_URL: runtimeAdmin, RESTATE_WORKER_PORT: String(workerPort), AGENTS_PUBLIC_URL: applicationOrigin, RESTATE_WORKER_HOST: "0.0.0.0", AGENTS_ALLOW_UNSIGNED_WORKER: "1" };
     await startWorkerProcess();
   } else {
@@ -507,14 +507,14 @@ async function main() {
       cwd: root, stdio: ["ignore", "ignore", "inherit"], env: { ...childEnvironment(), AGENTS_DATABASE_URL: database.href },
     });
   }
-  if (!automationJourney) {
+  if (!scheduleJourney) {
     dispatcher = startDispatcher(pool, { ingressUrl: ingress, adminUrl: runtimeAdmin, onError: code => console.error(`Fixture dispatcher: ${code}`) });
     ingestionDispatcher=startIngestionDispatcher(ingestion,ingress,code=>console.error(`Fixture import dispatcher: ${code}`));
   }
   advanced = advancedJourney ? await prepareAdvancedFixture(session.token) : undefined;
   if(connectedJourney)await prepareConnectedRestart();
   site = createHttpServer((request, response) => {
-    if (automationJourney && request.method === "POST" && request.url?.startsWith("/fixture/")) {
+    if (scheduleJourney && request.method === "POST" && request.url?.startsWith("/fixture/")) {
       void (async () => {
         if (request.url === "/fixture/restart-connected") { await restartConnectedCheckpoint(); }
         else if (request.url === "/fixture/restart-review") { await stopWorkerProcess(); await startWorkerProcess(); workerRestarts++; }
@@ -536,7 +536,7 @@ async function main() {
   });
   await ready(async () => (await fetch(applicationOrigin)).ok, "owned Agents frontend");
   const playwright = require.resolve("@playwright/test/cli", { paths: [resolve(root, "products/agents/web")] });
-  const browser = browserProcess = spawn(process.execPath, [playwright, "test", "--grep", process.env.AGENTS_BROWSER_FIXTURE_TEST_GREP ?? (automationJourney ? "live automation:" : advancedJourney ? "live execution:" : harnessJourney ? "live harness" : "live platform"), "--output", process.env.AGENTS_BROWSER_FIXTURE_OUTPUT ?? (automationJourney ? ".artifacts/automation-live" : advancedJourney ? ".artifacts/advanced-live" : harnessJourney ? ".artifacts/harness-live" : ".artifacts/browser-live")], {
+  const browser = browserProcess = spawn(process.execPath, [playwright, "test", "--grep", process.env.AGENTS_BROWSER_FIXTURE_TEST_GREP ?? (scheduleJourney ? "live schedule:" : advancedJourney ? "live execution:" : harnessJourney ? "live harness" : "live platform"), "--output", process.env.AGENTS_BROWSER_FIXTURE_OUTPUT ?? (scheduleJourney ? ".artifacts/schedule-live" : advancedJourney ? ".artifacts/advanced-live" : harnessJourney ? ".artifacts/harness-live" : ".artifacts/browser-live")], {
     cwd: resolve(root, "products/agents/web"), stdio: "inherit",
     env: { ...childEnvironment(), AGENTS_BROWSER_BASE_URL: applicationOrigin, AGENTS_BROWSER_SESSION_COOKIE: session.token,
       AGENTS_BROWSER_WIDGET_ORIGIN: widgetOrigin,
@@ -576,7 +576,7 @@ async function main() {
   }
   const tasks = (await pool.query("SELECT id,state,runtime_invocation_id,parent_task_id,root_task_id FROM agents_platform.tasks")).rows;
   let scheduledReport:Record<string,unknown>|undefined;
-  if (automationJourney) {
+  if (scheduleJourney) {
     assert.equal(workerRestarts, connectedJourney?3:2, "Actual worker must restart at every enabled durable acceptance checkpoint");
     const records = await ledgerRecords(), accepted = records.filter(record => record.type === "accepted");
     assert.equal(accepted.length, 1, "Independent receiver must persist exactly one accepted report");

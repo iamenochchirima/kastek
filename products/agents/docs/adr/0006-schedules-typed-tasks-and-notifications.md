@@ -2,10 +2,10 @@
 
 ## Context
 
-The existing Automations path delivers reviewed reports on a once, interval or event trigger. The
-product now needs morning unread-message digests, agent-created schedules, workspace schedules and
-delivery through in-app, email, WhatsApp or Telegram. A prompt-only scheduler would let a model
-invent or omit unread conversations, and delivery would remain coupled to report review.
+The prior report scheduler delivered reviewed reports on a once or interval trigger. The product
+needs morning unread-message digests, agent-created schedules, workspace schedules and delivery
+through in-app, email, WhatsApp or Telegram. A prompt-only scheduler would let a model invent or
+omit unread conversations, and delivery would remain coupled to report review.
 
 ## Decision
 
@@ -30,7 +30,8 @@ acknowledgement. Acknowledging a digest does not mark conversations read.
 Each occurrence runs in a fresh conversation. Continuity is explicit in the per-schedule state, not
 in implicit conversation memory.
 
-Until legacy report automations are migrated, Automations remains a separate report-delivery path.
+Report delivery is an agent-prompt schedule on the same path. The agent's report delivery tool
+keeps its exact reviewed delivery step.
 
 ## Consequences
 
@@ -39,4 +40,4 @@ Until legacy report automations are migrated, Automations remains a separate rep
 - Delivery failures are isolated from schedule execution.
 - Private-channel notifications reuse the member channel links and stay behind the member
   assistant rollout gate.
-- Two schedule paths exist temporarily. Migration must complete before Automations is removed.
+- Reports and digests share one scheduler and one occurrence history.

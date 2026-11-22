@@ -1,7 +1,7 @@
 import { canonicalJson, PlatformError, type AdmissionAuthority } from "../../contracts/contracts";
 import type { TaskRecord } from "../../contracts/records";
 import { AuthorityStore } from "../../execution/admission/authority-store";
-import { resolveAutomationOwner } from "../../execution/lifecycle/automation-authority";
+import { resolveScheduleOwner } from "../../execution/lifecycle/schedule-authority";
 import { finishPage, readPageCursor, type PageQuery } from "../../infrastructure/read-pages";
 
 /**
@@ -26,7 +26,7 @@ export class ConversationReads extends AuthorityStore {
         AND product=$3 AND caller_client_id=$4 AND resource_id=$5 AND parent_task_id IS NULL
         AND (execution_purpose IS NULL OR execution_purpose <> 'manual_compaction') ORDER BY turn_sequence LIMIT 1`,
       [authority.organizationId, conversationId, authority.product, authority.callerClientId, authority.resourceId])).rows[0] ?? absent();
-      if (authority.principal.kind === "automation") await resolveAutomationOwner(db, authority.organizationId, authority.principal);
+      if (authority.principal.kind === "schedule") await resolveScheduleOwner(db, authority.organizationId, authority.principal);
       else await this.assertPrincipal(db, authority, await this.version(db, authority.organizationId, first.version_id));
       if (cursor.position && !/^\d{1,19}$/.test(cursor.position)) throw new PlatformError("INVALID_CURSOR", 400, "Invalid turn cursor");
       const latest = (await db.query<{ id: string; version_id: string; turn_sequence: string; number: number }>(`SELECT t.id,t.version_id,t.turn_sequence,v.number FROM agents_platform.tasks t JOIN agents_platform.agent_versions v ON v.id=t.version_id WHERE t.conversation_id=$1 AND t.parent_task_id IS NULL

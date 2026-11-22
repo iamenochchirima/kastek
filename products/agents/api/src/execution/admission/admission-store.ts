@@ -12,7 +12,6 @@ type ExecutionGrant
 } from "../../contracts/contracts";
 
 import { finishPage,readPageCursor,type PageQuery } from "../../infrastructure/read-pages";
-import { resolveAutomationOwner } from "../lifecycle/automation-authority";
 import { capabilityBindingSchema } from "../../contracts/capability-catalog";
 import { assertComposition } from "../programs/composition";
 import { compilePublishedComposition } from "../programs/publication";
@@ -20,7 +19,6 @@ import { assertEvaluationTrial, trialModelRoutes } from "./trial-authority";
 import { recordEvent } from "../../observability/event-store";
 import { channelBindingSchema } from "../../contracts/channel";
 import { channelPorts } from "../../infrastructure/channel-ports";
-import { automationModelRoutes } from "../models/automation-routes";
 import { scheduleModelRoutes } from "../models/schedule-routes";
 import { resolveAcceptedModelRoutes } from "../models/resolution";
 import { executionModelLayers } from "../models/settings";
@@ -129,7 +127,7 @@ export class AdmissionStore extends AuthorityStore {
     await assertPlatformRootAdmissionOpen(db);
     await assertEvaluationTrial(db, { trialId: input.evaluationTrialId, authority: input.authority, agentId: version.agent_id,
       versionId: version.id, rootTokenLimit: grant.rootTokenLimit, conversationId: input.conversationId });
-    let models = input.evaluationTrialId ? await trialModelRoutes(db, input.evaluationTrialId, input.authority.organizationId, grant) : input.authority.principal.kind === "automation" ? await automationModelRoutes(db, input.authority, version.id, grant) : input.authority.principal.kind === "schedule" ? await scheduleModelRoutes(db, input.authority, version.id, grant) : await resolveAcceptedModelRoutes(db, { organizationId: input.authority.organizationId,
+    let models = input.evaluationTrialId ? await trialModelRoutes(db, input.evaluationTrialId, input.authority.organizationId, grant) : input.authority.principal.kind === "schedule" ? await scheduleModelRoutes(db, input.authority, version.id, grant) : await resolveAcceptedModelRoutes(db, { organizationId: input.authority.organizationId,
       agentId: version.agent_id, product: input.authority.product, selection: config.model.selection, generation: config.model.generation,
       layers: [...executionModelLayers(config, grant),...(episodeCommandId?[{kind:"product" as const,reference:"support-status-v1",limits:{maxModelCalls:1,maxToolCalls:0,maxDurationMs:10000,maxCallDurationMs:10000,maxInputTokens:8192,maxOutputTokens:512,maxRootTokens:8704,compactAtTokens:1}}]:[])], requiresTools: !episodeCommandId && (config.tools.length > 0 || config.connectedToolBindingIds.length > 0 || config.productBindings.length > 0 || config.skillIds.length > 0),
       allowManagedPaidModels: billing ? this.entitlements.paidPlan(billing) : undefined });

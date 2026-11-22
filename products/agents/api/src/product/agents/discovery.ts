@@ -71,16 +71,19 @@ export class PlatformDiscovery {
     const scope={kind:"tasks",user:user.id,org,agentId:query.agentId??null,state:query.state??null},cursor=readPageCursor(query.cursor,scope);
     const rows=(await this.pool.query(`WITH visible AS (
       SELECT t.*,v.agent_id,a.name AS agent_name,v.number AS version_number,
-      (t.principal->>'kind'='automation' AND au.owner_account_id<>$2::uuid) AS review_only
+      (t.principal->>'kind'='schedule' AND sc.owner_kind='member' AND sc.owner_account_id<>$2::uuid) AS review_only
       FROM agents_platform.tasks t JOIN agents_platform.agent_versions v ON v.id=t.version_id JOIN agents_platform.agents a ON a.id=v.agent_id
       JOIN agents_platform.conversations c ON c.id=t.conversation_id AND c.deleted_at IS NULL
-      LEFT JOIN agents_platform.automations au ON t.principal->>'kind'='automation' AND au.id::text=t.principal->>'id' AND au.organization_id=t.organization_id AND au.owner_account_id::text=t.principal->>'ownerAccountId'
-      LEFT JOIN agents_platform.memberships owner ON owner.account_id=au.owner_account_id AND owner.organization_id=au.organization_id AND owner.revoked_at IS NULL
-      LEFT JOIN agents_platform.automation_occurrences oc ON oc.task_id=t.id AND oc.automation_id=au.id
-      LEFT JOIN agents_platform.automation_revisions ar ON ar.automation_id=au.id AND ar.revision=oc.revision
+      LEFT JOIN agents_platform.schedules sc ON t.principal->>'kind'='schedule' AND sc.id::text=t.principal->>'id' AND sc.organization_id=t.organization_id
+      LEFT JOIN agents_platform.memberships owner ON owner.account_id=sc.owner_account_id AND owner.organization_id=sc.organization_id AND owner.revoked_at IS NULL
+      LEFT JOIN agents_platform.schedule_occurrences oc ON oc.task_id=t.id AND oc.schedule_id=sc.id
+      LEFT JOIN agents_platform.schedule_revisions sr ON sr.schedule_id=sc.id AND sr.revision=oc.revision
       WHERE t.organization_id=$1 AND t.product='agents' AND t.parent_task_id IS NULL
       AND ((t.caller_client_id='agents-execution' AND t.principal=$3::jsonb AND t.resource_id=v.agent_id::text)
-        OR (t.caller_client_id='agents-automation' AND t.resource_id=au.id::text AND owner.account_id IS NOT NULL AND (au.owner_account_id=$2::uuid OR ar.configuration->>'reviewerAccountId'=$2::text)))
+        OR (t.caller_client_id='agents-schedule' AND t.resource_id=sc.id::text
+          AND (sc.owner_kind='workspace' OR owner.account_id IS NOT NULL)
+          AND (sc.owner_account_id=$2::uuid OR sr.configuration->>'reviewerAccountId'=$2::text
+            OR (sc.owner_kind='workspace' AND EXISTS(SELECT 1 FROM agents_platform.memberships m WHERE m.organization_id=sc.organization_id AND m.account_id=$2::uuid AND m.role='owner' AND m.revoked_at IS NULL)))))
       AND ($4::uuid IS NULL OR v.agent_id=$4) AND ($5::text IS NULL OR t.state=$5)
       AND t.created_at<=$6 AND ($7::timestamptz IS NULL OR (t.created_at,t.id)<($7::timestamptz,$8::uuid))
     ) SELECT id,agent_id AS "agentId",agent_name AS "agentName",version_id AS "versionId",version_number AS "versionNumber",

@@ -46,7 +46,6 @@ import type { Account,TaskRecord,VersionRecord } from "../contracts/records";
 import { TaskArtifactStore } from "../execution/artifacts/task-artifacts";
 import { assertCurrentEvidence,assertDelegationInputEvidence,citationLabels,EvidenceStore } from "../execution/context/evidence";
 import { compactConversation, readManualCompactionJob } from "../execution/context/manual-compaction";
-import { resolveAutomationOwner,resolveAutomationReviewer } from "../execution/lifecycle/automation-authority";
 import { requestTreeCancellation } from "../execution/lifecycle/execution";
 import { MemoryStore } from "../platform/memory";
 import type { PlatformConfig } from "../infrastructure/config";
@@ -110,8 +109,6 @@ import { WorkflowRevisions } from "../execution/procedures/workflow-revisions";
 import { createRunAccess, registerRunRoutes, taskInput } from "../platform/runs";
 import { EvaluationTrials, prepareTrialSchema } from "../product/evaluation/evaluation-trials";
 import { customerOfferings } from "../product/offerings/offerings";
-import { registerAutomationRoutes } from "../product/automations/automation-routes";
-import { AutomationService } from "../product/automations/automations";
 import { registerScheduleRoutes } from "../product/schedules/schedule-routes";
 import { ScheduleService } from "../product/schedules/schedules";
 import { ScheduleRuntime } from "../product/schedules/schedule-runtime";
@@ -211,11 +208,10 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
   const { assertBindings, assertServices } = createServiceReadiness({
     pool, documentRuntime, connected, objects, actionServices, sandbox, assertDependencies: assertConnectedBindingDependencies,
   });
-  const automations=new AutomationService(pool,assertServices);
-  const schedules=new ScheduleService(pool);
+  const schedules=new ScheduleService(pool,assertServices);
   const readState=new ReadState(pool);
   const notifications=new NotificationService(pool);
-  const scheduleRuntime=new ScheduleRuntime(pool,readState,notifications);
+  const scheduleRuntime=new ScheduleRuntime(pool,readState,notifications,assertServices);
   const followupConfig = customerFollowupConfig({...process.env, AGENTS_PUBLIC_URL:config.AGENTS_PUBLIC_URL});
   const inbox = composeInbox(pool, { publicOrigin: new URL(config.AGENTS_PUBLIC_URL).origin, followupAccessEnabled:true,followupEnabled: Boolean(followupConfig),supportStatusEnabled:true, assertServices, cursorKeys: cursorKeysFromEnvironment({ NODE_ENV:config.NODE_ENV, AGENTS_OIDC_CLIENT_SECRET:config.AGENTS_OIDC_CLIENT_SECRET, AGENTS_CURSOR_KEYS_JSON:config.AGENTS_CURSOR_KEYS_JSON, AGENTS_CURSOR_ACTIVE_KEY_ID:config.AGENTS_CURSOR_ACTIVE_KEY_ID, AGENTS_CURSOR_MAX_AGE_SECONDS:String(config.AGENTS_CURSOR_MAX_AGE_SECONDS) }) });
   const channelServices=composeChannels(pool,inbox,config.AGENTS_PUBLIC_URL);
@@ -269,7 +265,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
         !["/mcp","/oauth/token","/oauth/register","/oauth/revoke"].includes(request.url.split("?")[0]!) &&
         !request.url.startsWith("/v1/") &&
         !/^\/v1\/runs(?:\/[0-9a-f-]+\/(?:instructions|cancel))?$/.test(request.url.split("?")[0]!) &&
-        !request.url.startsWith("/api/website/") && !request.url.startsWith("/api/automation-events/") && !request.url.startsWith("/api/channel-webhooks/") && request.url.split("?")[0] !== "/api/auth/backchannel-logout" && request.headers.origin !== origin) {
+        !request.url.startsWith("/api/website/") && !request.url.startsWith("/api/channel-webhooks/") && request.url.split("?")[0] !== "/api/auth/backchannel-logout" && request.headers.origin !== origin) {
       throw new PlatformError("ORIGIN_DENIED", 403, "Request origin is not allowed");
     }
   });
@@ -394,7 +390,6 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     await store.getAgent(scope.accountId,scope.organizationId,agentId);
     return {...scope,agentId};
   }});
-  registerAutomationRoutes(app,automations,resolveScope);
   registerScheduleRoutes(app,schedules,scheduleRuntime,resolveScope);
   registerNotificationRoutes(app,notifications,readState,resolveScope);
   if(actionServices)registerActionRoutes(app,{...actionServices,catalogs:connected?.catalogs,
