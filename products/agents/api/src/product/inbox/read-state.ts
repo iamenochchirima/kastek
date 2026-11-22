@@ -56,6 +56,19 @@ export class ReadState {
     });
   }
 
+  async markAllRead(scope: ReadScope) {
+    await this.membership(this.pool, scope);
+    const result = await this.pool.query(`INSERT INTO agents_platform.conversation_read_cursors
+      (organization_id,conversation_id,account_id,last_seen_sequence,last_seen_at)
+      SELECT c.organization_id,c.id,$2,GREATEST(c.next_sequence-1,0),now()
+      FROM agents_platform.customer_conversations c
+      WHERE c.organization_id=$1 AND ${trialExclusions}
+      ON CONFLICT(conversation_id,account_id) DO UPDATE SET
+        last_seen_sequence=GREATEST(agents_platform.conversation_read_cursors.last_seen_sequence,EXCLUDED.last_seen_sequence),
+        last_seen_at=now()`, [scope.organizationId, scope.accountId]);
+    return { updated: result.rowCount ?? 0 };
+  }
+
   async unreadCount(scope: ReadScope) {
     await this.membership(this.pool, scope);
     const row = (await this.pool.query(`SELECT count(*)::int AS count

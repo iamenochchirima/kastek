@@ -19,6 +19,8 @@ export function registerNotificationRoutes(
     notification: await notifications.acknowledge(await scope(request), notificationId(request)),
   }));
 
+  app.post(`${base}/customer-conversations/read-all`, async (request) => readState.markAllRead(await scope(request)));
+
   app.post(`${base}/customer-conversations/:conversationId/read`, async (request) => {
     const body = z.strictObject({ throughSequence: z.number().int().min(0) }).parse(request.body);
     return readState.markRead(await scope(request), conversationId(request), body.throughSequence);
