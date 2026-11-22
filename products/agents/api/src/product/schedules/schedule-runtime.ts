@@ -80,12 +80,18 @@ export class ScheduleRuntime {
       const ownerAllowed = row.owner_kind === "member"
         ? Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL FOR SHARE", [row.organization_id, ownerAccountId])).rowCount)
         : Boolean((await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL AND role='owner' FOR SHARE", [row.organization_id, ownerAccountId])).rowCount);
-      if (!ownerAllowed) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration });
+      if (!ownerAllowed) {
+        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='authority_lost',updated_at=now() WHERE id=$1 AND owner_kind='workspace'", [id]);
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_AUTHORITY_DENIED", configuration });
+      }
 
       const version = (await db.query(`SELECT v.configuration FROM agents_platform.agent_versions v
         JOIN agents_platform.agents a ON a.id=v.agent_id AND a.organization_id=v.organization_id AND a.deleted_at IS NULL
         WHERE v.organization_id=$1 AND v.id=$2 FOR SHARE OF v,a`, [row.organization_id, row.version_id])).rows[0];
-      if (!version) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
+      if (!version) {
+        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='version_unavailable',updated_at=now() WHERE id=$1", [id]);
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
+      }
       const agentConfiguration = agentConfigurationSchema.parse(version.configuration);
       if (!agentConfiguration.capabilities.schedules?.enabled || !agentConfiguration.capabilities.schedules.taskKinds.includes(configuration.task.kind)) {
         await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='capability_disabled',updated_at=now() WHERE id=$1", [id]);
