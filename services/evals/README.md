@@ -710,9 +710,13 @@ EVALS_TEST_DATABASE_URL=postgresql://control@127.0.0.1:5432/evals_service_test \
   pnpm --filter @kasitek/evals-service test
 ```
 
-The API tests migrate the test database and truncate only the `evals` tables.
-They cover sandbox, workspace, agent, outcome, interactive session/turn and
-provisioning-state references. Guard and manifest tests do not need a database.
+The API and eval-store tests migrate the test database and truncate only the
+`evals` tables. The API suite covers sandbox, workspace, agent, outcome,
+interactive session/turn and provisioning-state references. The eval-store suite
+covers dataset versioning and immutability, one in-flight attempt per agent,
+completion and summaries, judge calibration reviews, baseline comparison and
+case-from-trace. Test files run one at a time because each suite truncates the
+shared test schema. Guard and manifest tests do not need a database.
 
 ## Release impact
 
@@ -743,7 +747,7 @@ Migrations `010`-`012` add `eval_datasets`, `eval_dataset_versions`, `eval_cases
 
 Runs use the shared `runTurn` path: the sandbox owner session for Agents and Growth, and `/v1/runs` plus `/v1/runs/:taskId/activity` for API environments. Eval runs do not create interactive sessions.
 
-The runner claims pending attempts with `FOR UPDATE SKIP LOCKED`, executes one attempt at a time per agent, and resets interrupted attempts on startup so a restart resumes. `k` attempts per case produce `pass@k` (at least one) and `pass^k` (all attempts).
+The runner ranks pending attempts per agent, claims at most one per agent per pass, and guards the update on `pending` so concurrent claims cannot take the same attempt. It executes one attempt at a time per agent and resets interrupted attempts on startup so a restart resumes. `k` attempts per case produce `pass@k` (at least one) and `pass^k` (all attempts).
 
 ### Graders
 
