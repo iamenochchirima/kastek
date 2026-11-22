@@ -424,6 +424,28 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await runtime.occur(prompt.id, 1, new Date(start + 120_000))).status).toBe("accepted");
   });
 
+  it("covers every task kind through preview, dry run and occurrence", async () => {
+    const f = await fixture();
+    await connectFixtureModel(pool, f.account.id, f.org.id);
+    await visitorMessage(f, "Contract message");
+    const kinds = [
+      { task: { kind: "unread_digest", maxItems: 20 }, scope: "member" as const, expected: "completed" },
+      { task: { kind: "workspace_digest", maxItems: 20 }, scope: "workspace" as const, expected: "completed" },
+      { task: { kind: "agent_prompt", instruction: "Contract run" }, scope: "member" as const, expected: "accepted" },
+    ];
+    for (const [index, item] of kinds.entries()) {
+      const schedule = await schedules.create(f.scope, randomUUID(), {
+        name: `Contract ${item.task.kind}`, scope: item.scope, agentId: f.agent.id, versionId: f.version.id,
+        task: item.task, rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+        delivery: { channels: ["in_app"] }, maxOccurrencesPerDay: 20,
+      });
+      expect((await schedules.preview(f.scope, schedule.id)).nextRuns).toHaveLength(3);
+      const dryRun = await runtime.dryRun(schedule.id) as { supported: boolean };
+      expect(dryRun.supported).toBe(item.task.kind !== "agent_prompt");
+      expect((await runtime.occur(schedule.id, 1, new Date(Date.now() + index * 60_000))).status).toBe(item.expected);
+    }
+  });
+
   it("records a stale catch-up skip and schedules the next future run", async () => {
     const f = await fixture();
     const stale = await runtime.skipStale(f.schedule.id, 1, new Date(Date.now() - 48 * 3_600_000));
