@@ -116,7 +116,7 @@ const databaseUrl=process.env.AGENTS_TEST_DATABASE_URL;
    const f=await setup(),before=insertCount(),first=await f.send("Book a consultation after I confirm."),intent=await pending(first.id);
    await f.command("claim");await f.command("takeover");const forbidden=await fetch(`${f.customer.path}/bookings/${intent.id}/decision`,{method:"POST",headers:f.customer.headers,body:JSON.stringify({decision:"approve",requestDigest:intent.request_digest})});expect(forbidden.ok).toBe(false);
    const ended=await settled(first.id);expect(["cancelled","incomplete"]).toContain(ended.state);expect(insertCount()).toBe(before);
-   await f.command("return");const next=await f.send("New booking request after support returned automation."),second=await pending(next.id);expect(BigInt(next.channel_binding.ownershipGeneration)).toBeGreaterThan(BigInt(first.channel_binding.ownershipGeneration));
+   await f.command("return");const next=await f.send("New booking request after support returned the conversation to the agent."),second=await pending(next.id);expect(BigInt(next.channel_binding.ownershipGeneration)).toBeGreaterThan(BigInt(first.channel_binding.ownershipGeneration));
    await json(`${f.customer.path}/bookings/${second.id}/decision`,f.customer.headers,{decision:"approve",requestDigest:second.request_digest});expect((await settled(next.id)).state).toBe("completed");expect(insertCount()).toBe(before+1);
  },60000);
  it("lets Inbox takeover fence an approved booking between provider availability and event send",async()=>{

@@ -8,7 +8,7 @@ describe("customer channel recipient", () => {
     expect(() => assertCustomerChannelRecipient("agents", { kind }, binding)).not.toThrow();
   });
 
-  it.each(["human", "automation"])("denies a staff or automation principal (%s)", kind => {
+  it.each(["human", "schedule"])("denies a staff or scheduled principal (%s)", kind => {
     expect(() => assertCustomerChannelRecipient("agents", { kind }, binding)).toThrowError(
       expect.objectContaining({ code: "CHANNEL_SCOPE_DENIED" }),
     );
