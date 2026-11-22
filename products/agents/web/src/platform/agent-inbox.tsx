@@ -13,7 +13,7 @@ export function AgentInbox({ organizationId, agentId }: { organizationId: string
     setParams(value, { replace: true });
   }
   return <section className="agent-section agent-inbox-page">
-    <header className="agent-section-heading"><div><h1>Inbox</h1><p>Conversations and public comments for this agent.</p></div></header>
+    <header className="agent-section-heading"><div><h1>Inbox</h1><p>Conversations and comments.</p></div></header>
     <nav className="agent-subtabs" aria-label="Agent inbox sections">
       <button type="button" onClick={() => select("conversations")} aria-current={tab === "conversations" ? "page" : undefined}>Conversations</button>
       <button type="button" onClick={() => select("comments")} aria-current={tab === "comments" ? "page" : undefined}>Comments</button>
