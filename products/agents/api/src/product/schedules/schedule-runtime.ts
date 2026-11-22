@@ -64,6 +64,10 @@ export class ScheduleRuntime {
         WHERE v.organization_id=$1 AND v.id=$2 FOR SHARE OF v,a`, [row.organization_id, row.version_id])).rows[0];
       if (!version) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_VERSION_DENIED", configuration });
       const agentConfiguration = agentConfigurationSchema.parse(version.configuration);
+      if (!agentConfiguration.capabilities.schedules?.enabled || !agentConfiguration.capabilities.schedules.taskKinds.includes(configuration.task.kind)) {
+        await db.query("UPDATE agents_platform.schedules SET state='paused',auto_paused_reason='capability_disabled',updated_at=now() WHERE id=$1", [id]);
+        return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_CAPABILITY_DISABLED", configuration });
+      }
       if (agentConfiguration.memory.enabled) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_authority", errorCode: "SCHEDULE_MEMORY_DENIED", configuration });
 
       const overlap = await db.query(`SELECT 1 FROM agents_platform.schedule_occurrences o
