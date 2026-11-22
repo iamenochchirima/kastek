@@ -32,6 +32,7 @@ const config: EvalsConfig = {
   port: 4600,
   operatorToken,
   repoRoot,
+  jobDir: join(tmpdir(), "evals-job-test"),
   codeRevisionOverride: "test-revision",
   imageDigest: "test-image",
   runtimeVersion: "1.7.13",

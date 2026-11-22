@@ -569,6 +569,8 @@ export interface EvalRunDetail extends EvalRun {
     caseName: string;
     severity: string;
     tags: string[];
+    turns: string[];
+    graders: GraderSpec[];
     grades: EvalGrade[];
   }>;
 }
@@ -577,7 +579,8 @@ export async function getRunDetail(pool: Pool, runId: string): Promise<EvalRunDe
   const run = await getRun(pool, runId);
   if (!run) return null;
   const attempts = await pool.query(
-    `SELECT a.*, c.key AS case_key, c.name AS case_name, c.severity, c.tags
+    `SELECT a.*, c.key AS case_key, c.name AS case_name, c.severity, c.tags,
+       c.turns, c.graders
      FROM evals.eval_attempts a
      JOIN evals.eval_cases c ON c.id=a.case_id
      WHERE a.run_id=$1
@@ -620,6 +623,9 @@ export async function getRunDetail(pool: Pool, runId: string): Promise<EvalRunDe
       caseName: String(row.case_name),
       severity: String(row.severity),
       tags: array(row.tags).filter((item): item is string => typeof item === "string"),
+      turns: array(row.turns).filter((item): item is string => typeof item === "string"),
+      graders: array(row.graders).filter((item): item is GraderSpec =>
+        Boolean(item) && typeof item === "object" && typeof (item as Row).type === "string"),
       grades: byAttempt.get(String(row.id)) ?? [],
     })),
   };
@@ -781,24 +787,26 @@ export async function insertGrades(
   });
 }
 
-export async function finishRunIfDone(pool: Pool, runId: string): Promise<void> {
-  await transaction(pool, async (client) => {
+export async function finishRunIfDone(pool: Pool, runId: string): Promise<boolean> {
+  return transaction(pool, async (client) => {
     const run = await client.query(
       "SELECT status FROM evals.eval_runs WHERE id=$1 FOR UPDATE",
       [runId],
     );
-    if (!run.rows[0] || run.rows[0].status === "cancelled") return;
+    if (!run.rows[0] || run.rows[0].status === "cancelled") return false;
     const pending = await client.query(
       "SELECT count(*)::int AS count FROM evals.eval_attempts WHERE run_id=$1 AND status IN ('pending','running')",
       [runId],
     );
-    if (Number(pending.rows[0]?.count ?? 0) > 0) return;
-    await client.query(
+    if (Number(pending.rows[0]?.count ?? 0) > 0) return false;
+    const result = await client.query(
       `UPDATE evals.eval_runs
        SET status='completed', completed_at=now()
-       WHERE id=$1 AND status IN ('pending','running','completed')`,
+       WHERE id=$1 AND status IN ('pending','running','completed')
+       RETURNING id`,
       [runId],
     );
+    return (result.rowCount ?? 0) > 0;
   });
 }
 

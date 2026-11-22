@@ -703,6 +703,67 @@ The fixture's per-run database path remains available with
 `AGENTS_EVAL_DATABASE_MODE=per-run`. Use it only for destructive or load tests.
 The service does not accept a per-run database as a persistent sandbox.
 
+### Job artifacts
+
+Every completed run writes a Harbor-style job directory under `EVALS_JOB_DIR`
+(default `<repo>/.runtime/evals/jobs`). Postgres remains the source of truth;
+files are derived exports and can be regenerated.
+
+```text
+<job-dir>/
+  config.json
+  lock.json
+  result.json
+  summary.md
+  trials.csv
+  dataset.json
+  metrics.json
+  calibration.json
+  history.json
+  <case-key>__<agent-slug>__attempt-<n>/
+    config.json
+    result.json
+    agent/
+      trajectory.json
+      trajectory.md
+      transcript.md
+    verifier/
+      grades.json
+      reward.txt
+    artifacts/
+      manifest.json
+```
+
+`config.json` holds the requested job configuration. `lock.json` holds the
+resolved IDs, versions and digests. `result.json` holds the job summary and
+trial index. `metrics.json` holds per-case, verifier, tool and failure
+aggregates, including a Wilson 95% interval. `history.json` holds recent jobs
+for the same dataset and agent. Each trial has its own case input, result,
+trajectory, transcript, verifier evidence and reward.
+
+Artifacts are written automatically when a run completes. Generate or
+regenerate them for completed, failed or cancelled runs:
+
+```sh
+POST /v1/eval-runs/:id/artifacts
+GET  /v1/eval-runs/:id/artifacts
+GET  /v1/eval-runs/:id/artifacts/file?path=summary.md
+GET  /v1/eval-runs/:id/insights
+GET  /v1/eval-runs/:id/history?limit=10
+```
+
+The CLI exposes the same generation path:
+
+```sh
+pnpm --filter @kasitek/evals-service exec tsx src/eval-cli.ts artifacts <runId>
+pnpm --filter @kasitek/evals-service exec tsx src/eval-cli.ts artifacts --all --limit 30
+```
+
+The job directory is private evidence. Transcripts and tool payloads can
+contain customer data. Downloads require the operator token. Paths are resolved
+inside the job root; absolute paths, `..`, null bytes, symlinks and directories
+are rejected. Generation is atomic and never fails the evaluation run.
+
 ## Tests
 
 ```sh
@@ -710,26 +771,30 @@ EVALS_TEST_DATABASE_URL=postgresql://control@127.0.0.1:5432/evals_service_test \
   pnpm --filter @kasitek/evals-service test
 ```
 
-The API and eval-store tests migrate the test database and truncate only the
-`evals` tables. The API suite covers sandbox, workspace, agent, outcome,
-interactive session/turn and provisioning-state references. The eval-store suite
-covers dataset versioning and immutability, one in-flight attempt per agent,
-completion and summaries, judge calibration reviews, baseline comparison and
-case-from-trace. Test files run one at a time because each suite truncates the
+The API, eval-store, artifact and job API tests migrate the test database and
+truncate only the `evals` tables. They cover sandbox, workspace, agent, outcome,
+interactive session/turn and provisioning-state references; dataset versioning
+and immutability; one in-flight attempt per agent; completion and summaries;
+judge calibration; comparison; case-from-trace; job/trial bundle generation;
+path traversal and symlink rejection; and the insights, history and artifact
+download routes. Test files run one at a time because each suite truncates the
 shared test schema. Guard and manifest tests do not need a database.
 
 ## Release impact
 
-- Documentation: this README and the root architecture map. No Agents user-facing
-  route or feature-map entry changes.
+- Documentation: this README, the Evals client README and the root architecture
+  map. No Agents user-facing route or feature-map entry changes.
 - Analytics: not applicable to the local harness.
 - Logging: structured session and turn references; authorization redacted and
   transcript text never stored in the control plane.
-- Versioning: service package, additive control-plane migrations and sandbox
-  version manifest.
+- Versioning: service package, additive control-plane migrations, artifact
+  schemas (`kasitek-eval-*`) and the sandbox version manifest.
 - Validation: typecheck, build, service tests, boundary check, a two-turn
-  create/restart interactive run and a UI-created local sandbox.
-- Rollout: local and development only; no production deployment.
+  create/restart interactive run, a UI-created local sandbox, job artifact
+  generation/download and the safeguarded artifact routes.
+- Rollout: local and development only; no production deployment. Set
+  `EVALS_JOB_DIR` to a persistent shared volume when the service runs outside
+  the local host.
 - Rollback: stop the client and service. Product data, prior session references
   and outcome references remain readable.
 - Migration: additive `evals` control-plane schema only; no product data
