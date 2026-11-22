@@ -38,10 +38,11 @@ function eventPayload(event: ProductActivityEvent): string {
   return value.length > 500 ? `${value.slice(0, 500)}…` : value;
 }
 
-export function ActivityPanel({ activity, error, live }: {
+export function ActivityPanel({ activity, error, live, emptyText }: {
   activity: ProductActivity | null;
   error: string | null;
   live: boolean;
+  emptyText?: string;
 }) {
   const list = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -64,7 +65,7 @@ export function ActivityPanel({ activity, error, live }: {
       {error ? <ErrorBox message={error} /> : null}
       {!task ? (
         <p className="muted small">
-          {live ? "Waiting for the first action…" : "Send a message to see the agent's actions."}
+          {live ? "Waiting for the first action…" : emptyText ?? "Send a message to see the agent's actions."}
         </p>
       ) : (
         <>

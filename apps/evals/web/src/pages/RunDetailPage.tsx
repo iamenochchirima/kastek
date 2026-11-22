@@ -5,7 +5,7 @@ import type { EvalComparison, EvalRun, EvalRunDetail, JudgeCalibration, ProductA
 import { ActivityPanel } from "../ActivityPanel";
 import { Markdown } from "../Markdown";
 import { api, errorMessage, formatDate, shortId } from "../api";
-import { EmptyState, ErrorBox, Loading, PageHeader, StatCard, StatusBadge } from "../components";
+import { EmptyState, ErrorBox, Loading, PageHeader, StatusBadge } from "../components";
 
 function percent(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value)
@@ -18,6 +18,9 @@ function duration(value: number | null | undefined): string {
   if (value < 1000) return `${Math.round(value)}ms`;
   return `${(value / 1000).toFixed(1)}s`;
 }
+
+type RunView = "results" | "compare" | "calibration";
+type AttemptView = "transcript" | "grades" | "activity";
 
 export default function RunDetailPage() {
   const { id = "" } = useParams();
@@ -38,6 +41,8 @@ export default function RunDetailPage() {
   const [caseError, setCaseError] = useState<string | null>(null);
   const [savedCase, setSavedCase] = useState<{ datasetId: string; caseKey: string } | null>(null);
   const [failuresOnly, setFailuresOnly] = useState(false);
+  const [view, setView] = useState<RunView>("results");
+  const [attemptView, setAttemptView] = useState<AttemptView>("transcript");
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
@@ -182,13 +187,27 @@ export default function RunDetailPage() {
   const summary = run.summary;
   const agent = run.manifest.agent as Record<string, unknown> | undefined;
   const environment = run.manifest.environment as Record<string, unknown> | undefined;
+  const calibrationAvailable = Boolean(calibration?.judgeGrades.length);
+  const compareAvailable = runs.length > 0;
+  const activeView =
+    (view === "compare" && !compareAvailable) ||
+    (view === "calibration" && !calibrationAvailable)
+      ? "results"
+      : view;
 
   return (
     <>
       <PageHeader
         eyebrow="Evaluation run"
         title={`Run ${shortId(run.id)}`}
-        description={`${summary.cases} cases · k=${run.k} · ${run.status}`}
+        description={[
+          `${summary.cases} ${summary.cases === 1 ? "case" : "cases"}`,
+          `k=${run.k}`,
+          String(environment?.kind ?? "environment"),
+          `agent ${agent?.productVersionId ? shortId(String(agent.productVersionId)) : "—"}`,
+          `judge ${run.judgeModel ?? "deterministic only"}`,
+          formatDate(run.createdAt),
+        ].join(" · ")}
         actions={
           <>
             <Link className="button ghost" to="/runs"><ArrowLeft size={15} /> Runs</Link>
@@ -201,181 +220,268 @@ export default function RunDetailPage() {
       />
       {baselineError && <ErrorBox message={baselineError} />}
       {run.error && <ErrorBox message={run.error} />}
-      <section className="stat-grid">
-        <StatCard label="Cases" value={summary.cases} hint={`${summary.attempts} attempts`} />
-        <StatCard label="Pass rate" value={percent(summary.passRate)} hint={`${summary.passed}/${summary.graded} graded`} />
-        <StatCard label="pass@k" value={percent(summary.passAtK)} hint="At least one attempt" />
-        <StatCard label="pass^k" value={percent(summary.passPowerK)} hint="All attempts" />
-        <StatCard label="Latency" value={duration(summary.latencyP50)} hint={`p95 ${duration(summary.latencyP95)}`} />
-        <StatCard label="Tokens" value={summary.tokens.toLocaleString()} hint="All attempts" />
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Manifest</h2>
-            <p className="muted">Environment {environment?.kind ? String(environment.kind) : "—"} · agent {agent?.productVersionId ? shortId(String(agent.productVersionId)) : "—"} · judge {run.judgeModel ?? "deterministic only"}</p>
-          </div>
-          <span className="muted small">{formatDate(run.createdAt)}</span>
+
+      <section className="run-summary" aria-label="Run summary">
+        <div className="run-metric">
+          <span className="run-metric-label">Pass rate</span>
+          <strong className="run-metric-value">{percent(summary.passRate)}</strong>
+          <span className="run-metric-hint">{summary.passed}/{summary.graded} graded</span>
         </div>
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div><h2>Compare</h2><p className="muted">Against a completed baseline run.</p></div>
-          {comparison && (
-            <span className="muted small">
-              {comparison.regressed} regressed · {comparison.fixed} fixed · {comparison.unchanged} unchanged
-            </span>
-          )}
-        </div>
-        <div className="config-grid">
-          <label className="field">
-            <span className="field-label">Baseline</span>
-            <select className="select" value={baselineId} onChange={(event) => { setBaselineId(event.target.value); setComparison(null); }}>
-              {runs.map((item) => <option key={item.id} value={item.id}>{shortId(item.id)} · {formatDate(item.createdAt)}</option>)}
-            </select>
-          </label>
-          <label className="field">
-            <span className="field-label">&nbsp;</span>
-            <button className="button" onClick={compare} disabled={!baselineId || comparing}>
-              {comparing ? "Comparing…" : "Compare"}
-            </button>
-          </label>
-        </div>
-        {runs.length === 0 && <p className="muted small">No completed runs to compare.</p>}
-        {compareError && <ErrorBox message={compareError} />}
-        {comparison && (
-          <div className="table-wrap" style={{ marginTop: 12 }}>
-            <table className="table">
-              <thead><tr><th>Case</th><th>Baseline</th><th>Candidate</th><th>Judge Δ</th><th>Status</th></tr></thead>
-              <tbody>
-                {comparison.cases.map((item) => (
-                  <tr key={item.caseKey}>
-                    <td><span>{item.caseName}</span><div className="muted small mono">{item.caseKey}</div></td>
-                    <td>{item.baseline}</td>
-                    <td>{item.candidate}</td>
-                    <td className="mono">{item.judgeDelta == null ? "—" : `${item.judgeDelta >= 0 ? "+" : ""}${item.judgeDelta.toFixed(2)}`}</td>
-                    <td>
-                      <span className={`badge ${item.status === "fixed" ? "passed" : item.status === "regressed" ? "failed" : item.status === "new" ? "running" : "neutral"}`}>
-                        {item.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {run.k > 1 && (
+          <div className="run-metric">
+            <span className="run-metric-label">pass@k</span>
+            <strong className="run-metric-value">{percent(summary.passAtK)}</strong>
+            <span className="run-metric-hint">One attempt passes</span>
           </div>
         )}
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div><h2>Judge calibration</h2><p className="muted">Human agreement with judge verdicts.</p></div>
-          {calibration && (
-            <span className="muted small">
-              {calibration.reviewed}/{calibration.judgeGrades.length} reviewed · {percent(calibration.agreement)} agreement
-            </span>
-          )}
-        </div>
-        {calibrationError && <ErrorBox message={calibrationError} />}
-        {!calibration ? <Loading label="Loading calibration" /> : calibration.judgeGrades.length === 0 ? (
-          <p className="muted small">No judge grades in this run.</p>
-        ) : (
-          <p className="muted small">Mark judge verdicts in the grade table to measure agreement.</p>
-        )}
-      </section>
-      <section className="panel">
-        <div className="panel-head">
-          <div><h2>Attempts</h2><p className="muted">Select an attempt to inspect its transcript and grades.</p></div>
-          <button className={`button ghost${failuresOnly ? " active" : ""}`} onClick={() => setFailuresOnly((value) => !value)}>
-            Failures only
-          </button>
-        </div>
-        {visibleAttempts.length === 0 ? <EmptyState title={failuresOnly ? "No failing attempts" : "No attempts yet"} /> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Case</th><th>Try</th><th>State</th><th>Latency</th><th>Tokens</th><th>Grades</th><th>Error</th></tr></thead>
-              <tbody>
-                {visibleAttempts.map((item) => {
-                  const passed = item.grades.filter((grade) => grade.passed).length;
-                  return (
-                    <tr
-                      key={item.id}
-                      className={item.id === selected ? "selected-row" : undefined}
-                      onClick={() => setSelected(item.id)}
-                      style={{ cursor: "pointer" }}
-                    >
-                      <td>
-                        <span>{item.caseName}</span>
-                        <div className="muted small mono">{item.caseKey}</div>
-                      </td>
-                      <td className="mono">{item.attempt}</td>
-                      <td><StatusBadge status={item.status} /></td>
-                      <td className="mono">{duration(item.latencyMs)}</td>
-                      <td className="mono">{item.tokens == null ? "—" : item.tokens.toLocaleString()}</td>
-                      <td className="mono">{item.grades.length ? `${passed}/${item.grades.length}` : "—"}</td>
-                      <td className="muted small">{item.error ?? ""}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {run.k > 1 && (
+          <div className="run-metric">
+            <span className="run-metric-label">pass^k</span>
+            <strong className="run-metric-value">{percent(summary.passPowerK)}</strong>
+            <span className="run-metric-hint">Every attempt passes</span>
           </div>
         )}
+        <div className="run-metric">
+          <span className="run-metric-label">Latency</span>
+          <strong className="run-metric-value">{duration(summary.latencyP50)}</strong>
+          <span className="run-metric-hint">p95 {duration(summary.latencyP95)}</span>
+        </div>
+        <div className="run-metric">
+          <span className="run-metric-label">Tokens</span>
+          <strong className="run-metric-value">{summary.tokens.toLocaleString()}</strong>
+          <span className="run-metric-hint">All attempts</span>
+        </div>
       </section>
 
-      {attempt && (
+      <div className="tabs run-tabs" role="tablist" aria-label="Run views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "results"}
+          className={`tab${activeView === "results" ? " active" : ""}`}
+          onClick={() => setView("results")}
+        >
+          Results <span className="tab-count">{summary.attempts}</span>
+        </button>
+        {compareAvailable && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === "compare"}
+            className={`tab${activeView === "compare" ? " active" : ""}`}
+            onClick={() => setView("compare")}
+          >
+            Compare
+          </button>
+        )}
+        {calibrationAvailable && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === "calibration"}
+            className={`tab${activeView === "calibration" ? " active" : ""}`}
+            onClick={() => setView("calibration")}
+          >
+            Calibration <span className="tab-count">{calibration!.reviewed}/{calibration!.judgeGrades.length}</span>
+          </button>
+        )}
+      </div>
+
+      {activeView === "results" && (
+        <>
+          {run.attempts.length !== 1 && (
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Attempts</h2>
+              <button className={`button ghost${failuresOnly ? " active" : ""}`} onClick={() => setFailuresOnly((value) => !value)}>
+                Failures only
+              </button>
+            </div>
+            {visibleAttempts.length === 0 ? <EmptyState title={failuresOnly ? "No failing attempts" : "No attempts yet"} /> : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>Case</th><th>Try</th><th>State</th><th>Latency</th><th>Tokens</th><th>Grades</th><th>Error</th></tr></thead>
+                  <tbody>
+                    {visibleAttempts.map((item) => {
+                      const passed = item.grades.filter((grade) => grade.passed).length;
+                      return (
+                        <tr
+                          key={item.id}
+                          className={item.id === selected ? "selected" : undefined}
+                          onClick={() => setSelected(item.id)}
+                          style={{ cursor: "pointer" }}
+                        >
+                          <td>
+                            <span>{item.caseName}</span>
+                            <div className="muted small mono">{item.caseKey}</div>
+                          </td>
+                          <td className="mono">{item.attempt}</td>
+                          <td><StatusBadge status={item.status} /></td>
+                          <td className="mono">{duration(item.latencyMs)}</td>
+                          <td className="mono">{item.tokens == null ? "—" : item.tokens.toLocaleString()}</td>
+                          <td className="mono">{item.grades.length ? `${passed}/${item.grades.length}` : "—"}</td>
+                          <td className="muted small">{item.error ?? ""}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          )}
+
+          {attempt && (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h2>{attempt.caseName}</h2>
+                  <p className="muted">Attempt {attempt.attempt} · {attempt.state ?? attempt.status} · {duration(attempt.latencyMs)}</p>
+                </div>
+                <div className="button-row">
+                  <button className="button ghost" onClick={saveCase} disabled={caseBusy}>
+                    {caseBusy ? "Saving…" : "Save as case"}
+                  </button>
+                  <StatusBadge status={attempt.status} />
+                </div>
+              </div>
+              {caseError && <ErrorBox message={caseError} />}
+              {savedCase && (
+                <p className="muted small">
+                  Saved <Link to={`/datasets/${savedCase.datasetId}`}>{savedCase.caseKey}</Link> in a new dataset version.
+                </p>
+              )}
+              {attempt.error && <ErrorBox message={attempt.error} />}
+
+              <div className="tabs attempt-tabs" role="tablist" aria-label="Attempt views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={attemptView === "transcript"}
+                  className={`tab${attemptView === "transcript" ? " active" : ""}`}
+                  onClick={() => setAttemptView("transcript")}
+                >
+                  Transcript
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={attemptView === "grades"}
+                  className={`tab${attemptView === "grades" ? " active" : ""}`}
+                  onClick={() => setAttemptView("grades")}
+                >
+                  Grades <span className="tab-count">{attempt.grades.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={attemptView === "activity"}
+                  className={`tab${attemptView === "activity" ? " active" : ""}`}
+                  onClick={() => setAttemptView("activity")}
+                >
+                  Activity
+                </button>
+              </div>
+
+              {attemptView === "transcript" && (
+                <div className="chat-thread attempt-transcript">
+                  {attempt.transcript.map((message) => (
+                    <div className={`message ${message.role}`} key={message.id}>
+                      {message.role === "assistant" ? <Markdown text={message.text} /> : message.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {attemptView === "grades" && (
+                attempt.grades.length === 0 ? <EmptyState title="No grades" /> : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead><tr><th>Criterion</th><th>Result</th><th>Score</th><th>Rationale</th><th>Evidence</th><th>Review</th></tr></thead>
+                      <tbody>
+                        {attempt.grades.map((grade) => (
+                          <tr key={grade.id}>
+                            <td className="mono">{grade.criterion}</td>
+                            <td><StatusBadge status={grade.passed ? "passed" : "failed"} /></td>
+                            <td className="mono">{grade.score == null ? "—" : grade.score.toFixed(2)}</td>
+                            <td className="muted">{grade.rationale ?? "—"}</td>
+                            <td><code className="small">{JSON.stringify(grade.evidence)}</code></td>
+                            <td>
+                              {grade.graderType !== "judge" ? <span className="muted">—</span> : grade.review ? (
+                                <span className={`badge ${grade.review.agrees ? "passed" : "failed"}`}>
+                                  {grade.review.agrees ? "agrees" : "disagrees"}
+                                </span>
+                              ) : (
+                                <div className="button-row">
+                                  <button className="button ghost" onClick={() => void review(grade.id, true)} disabled={reviewing === grade.id}>Agree</button>
+                                  <button className="button ghost destructive" onClick={() => void review(grade.id, false)} disabled={reviewing === grade.id}>Disagree</button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              )}
+
+              {attemptView === "activity" && (
+                <div className="attempt-tab-content">
+                  <ActivityPanel
+                    activity={activity}
+                    error={null}
+                    live={false}
+                    emptyText="No activity recorded for this attempt."
+                  />
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      {activeView === "compare" && (
         <section className="panel">
           <div className="panel-head">
-            <div>
-              <h2>{attempt.caseName}</h2>
-              <p className="muted">Attempt {attempt.attempt} · {attempt.state ?? attempt.status} · {duration(attempt.latencyMs)}</p>
-            </div>
-            <div className="button-row">
-              <button className="button ghost" onClick={saveCase} disabled={caseBusy}>
-                {caseBusy ? "Saving…" : "Save as case"}
+            <h2>Compare</h2>
+            {comparison && (
+              <span className="muted small">
+                {comparison.regressed} regressed · {comparison.fixed} fixed · {comparison.unchanged} unchanged
+              </span>
+            )}
+          </div>
+          <div className="compare-controls">
+            <label className="field">
+              <span className="field-label">Baseline</span>
+              <select className="select" value={baselineId} onChange={(event) => { setBaselineId(event.target.value); setComparison(null); }}>
+                {runs.map((item) => <option key={item.id} value={item.id}>{shortId(item.id)} · {formatDate(item.createdAt)}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">&nbsp;</span>
+              <button className="button" onClick={compare} disabled={!baselineId || comparing}>
+                {comparing ? "Comparing…" : "Compare"}
               </button>
-              <StatusBadge status={attempt.status} />
-            </div>
+            </label>
           </div>
-          {caseError && <ErrorBox message={caseError} />}
-          {savedCase && (
-            <p className="muted small">
-              Saved <Link to={`/datasets/${savedCase.datasetId}`}>{savedCase.caseKey}</Link> in a new dataset version.
-            </p>
-          )}
-          {attempt.error && <ErrorBox message={attempt.error} />}
-          <div className="chat-thread">
-            {attempt.transcript.map((message) => (
-              <div className={`message ${message.role}`} key={message.id}>
-                {message.role === "assistant" ? <Markdown text={message.text} /> : message.text}
-              </div>
-            ))}
-          </div>
-          <div className="panel-head" style={{ marginTop: 18 }}>
-            <div><h3>Grades</h3><p className="muted">Evidence for every criterion.</p></div>
-          </div>
-          {attempt.grades.length === 0 ? <EmptyState title="No grades" /> : (
-            <div className="table-wrap">
+          {runs.length === 0 && <p className="muted small">No completed runs to compare.</p>}
+          {compareError && <ErrorBox message={compareError} />}
+          {comparison && (
+            <div className="table-wrap" style={{ marginTop: 12 }}>
               <table className="table">
-                <thead><tr><th>Criterion</th><th>Result</th><th>Score</th><th>Rationale</th><th>Evidence</th><th>Review</th></tr></thead>
+                <thead><tr><th>Case</th><th>Baseline</th><th>Candidate</th><th>Judge Δ</th><th>Status</th></tr></thead>
                 <tbody>
-                  {attempt.grades.map((grade) => (
-                    <tr key={grade.id}>
-                      <td className="mono">{grade.criterion}</td>
-                      <td><StatusBadge status={grade.passed ? "passed" : "failed"} /></td>
-                      <td className="mono">{grade.score == null ? "—" : grade.score.toFixed(2)}</td>
-                      <td className="muted">{grade.rationale ?? "—"}</td>
-                      <td><code className="small">{JSON.stringify(grade.evidence)}</code></td>
+                  {comparison.cases.map((item) => (
+                    <tr key={item.caseKey}>
+                      <td><span>{item.caseName}</span><div className="muted small mono">{item.caseKey}</div></td>
+                      <td>{item.baseline}</td>
+                      <td>{item.candidate}</td>
+                      <td className="mono">{item.judgeDelta == null ? "—" : `${item.judgeDelta >= 0 ? "+" : ""}${item.judgeDelta.toFixed(2)}`}</td>
                       <td>
-                        {grade.graderType !== "judge" ? <span className="muted">—</span> : grade.review ? (
-                          <span className={`badge ${grade.review.agrees ? "passed" : "failed"}`}>
-                            {grade.review.agrees ? "agrees" : "disagrees"}
-                          </span>
-                        ) : (
-                          <div className="button-row">
-                            <button className="button ghost" onClick={() => void review(grade.id, true)} disabled={reviewing === grade.id}>Agree</button>
-                            <button className="button ghost destructive" onClick={() => void review(grade.id, false)} disabled={reviewing === grade.id}>Disagree</button>
-                          </div>
-                        )}
+                        <span className={`badge ${item.status === "fixed" ? "passed" : item.status === "regressed" ? "failed" : item.status === "new" ? "running" : "neutral"}`}>
+                          {item.status}
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -386,8 +492,17 @@ export default function RunDetailPage() {
         </section>
       )}
 
-      {attempt && (
-        <ActivityPanel activity={activity} error={null} live={false} />
+      {activeView === "calibration" && calibrationAvailable && calibration && (
+        <section className="panel">
+          <div className="panel-head">
+            <div><h2>Calibration</h2><p className="muted">Human agreement with judge verdicts.</p></div>
+            <span className="muted small">
+              {calibration.reviewed}/{calibration.judgeGrades.length} reviewed · {percent(calibration.agreement)} agreement
+            </span>
+          </div>
+          {calibrationError && <ErrorBox message={calibrationError} />}
+          <p className="muted small">Review judge verdicts in an attempt's Grades tab.</p>
+        </section>
       )}
     </>
   );
