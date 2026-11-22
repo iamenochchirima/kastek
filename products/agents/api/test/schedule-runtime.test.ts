@@ -122,6 +122,17 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(second.id).toBe(first.id);
   });
 
+  it("marks every conversation read for the acting member", async () => {
+    const f = await fixture();
+    await visitorMessage(f, "One");
+    await visitorMessage(f, "Two");
+    expect((await readState.unreadCount(f.scope)).unread).toBe(2);
+    expect(await readState.markAllRead(f.scope)).toEqual({ updated: 2 });
+    expect((await readState.unreadCount(f.scope)).unread).toBe(0);
+    const digest = await readState.digest(f.scope, { maxItems: 20, includePreviews: false });
+    expect(digest.totalUnread).toBe(0);
+  });
+
   it("delivers a workspace attention digest to the workspace feed", async () => {
     const f = await fixture();
     const conversation = await visitorMessage(f, "I need help");
