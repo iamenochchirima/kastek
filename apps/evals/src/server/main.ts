@@ -228,6 +228,25 @@ app.post("/api/eval-runs/:id/baseline", async (request) => {
   const { id } = request.params as { id: string };
   return service(`/v1/eval-runs/${encodeURIComponent(id)}/baseline`, { method: "POST" });
 });
+app.get("/api/eval-runs/:id/calibration", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/calibration`);
+});
+app.post("/api/eval-grades/:id/review", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-grades/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.post("/api/eval-runs/:id/attempts/:attemptId/case", async (request, reply) => {
+  const { id, attemptId } = request.params as { id: string; attemptId: string };
+  const value = await service(`/v1/eval-runs/${encodeURIComponent(id)}/attempts/${encodeURIComponent(attemptId)}/case`, {
+    method: "POST",
+  });
+  return reply.code(201).send(value);
+});
 app.get("/api/eval-runs/:id/compare", async (request) => {
   const { id } = request.params as { id: string };
   const { baseline } = request.query as { baseline?: string };

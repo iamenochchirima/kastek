@@ -410,15 +410,24 @@ export interface EvalDatasetDetail extends EvalDataset {
   versions: EvalDatasetVersion[];
 }
 
+export interface EvalGradeReview {
+  reviewer: string;
+  agrees: boolean;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface EvalGrade {
   id: string;
   attemptId: string;
   graderKey: string;
   criterion: string;
+  graderType: string;
   passed: boolean;
   score: number | null;
   evidence: Record<string, unknown>;
   rationale: string | null;
+  review: EvalGradeReview | null;
   createdAt: string;
 }
 
@@ -492,6 +501,9 @@ export interface EvalComparison {
     caseName: string;
     baseline: string;
     candidate: string;
+    baselineJudgeScore: number | null;
+    candidateJudgeScore: number | null;
+    judgeDelta: number | null;
     status: "fixed" | "regressed" | "unchanged" | "new" | "missing";
   }>;
   fixed: number;
@@ -507,4 +519,16 @@ export interface JudgeModel {
   contextLength: number | null;
   promptPrice: string | null;
   completionPrice: string | null;
+}
+
+export interface JudgeCalibration {
+  judgeGrades: Array<{
+    gradeId: string;
+    passed: boolean;
+    score: number | null;
+    review: EvalGradeReview | null;
+  }>;
+  reviewed: number;
+  agreed: number;
+  agreement: number | null;
 }

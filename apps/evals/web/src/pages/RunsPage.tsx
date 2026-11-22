@@ -136,7 +136,7 @@ export default function RunsPage() {
         <section className="panel">
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Run</th><th>Agent</th><th>Dataset</th><th>k</th><th>Status</th><th>Created</th></tr></thead>
+              <thead><tr><th>Run</th><th>Batch</th><th>Agent</th><th>Dataset</th><th>k</th><th>Status</th><th>Created</th></tr></thead>
               <tbody>
                 {runs.map((run) => {
                   const dataset = run.manifest.dataset as Record<string, unknown> | undefined;
@@ -147,6 +147,7 @@ export default function RunsPage() {
                         <Link className="mono-link" to={`/runs/${run.id}`}>{shortId(run.id)}</Link>
                         {run.baseline && <span className="ref-chip">baseline</span>}
                       </td>
+                      <td className="mono muted">{shortId(run.batchId)}</td>
                       <td className="mono muted">{agent?.productAgentId ? shortId(String(agent.productAgentId)) : shortId(run.agentRefId)}</td>
                       <td className="mono muted">{dataset?.version == null ? "—" : `v${dataset.version}`}</td>
                       <td className="mono">{run.k}</td>

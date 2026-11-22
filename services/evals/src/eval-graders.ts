@@ -7,6 +7,7 @@ type Json = Record<string, unknown>;
 export interface GradeResult {
   graderKey: string;
   criterion: string;
+  graderType: string;
   passed: boolean;
   score: number | null;
   evidence: Json;
@@ -60,6 +61,7 @@ function grade(grader: GraderSpec, index: number): GradeResult {
     criterion: typeof grader.criterion === "string" && grader.criterion.trim()
       ? grader.criterion.trim()
       : grader.type,
+    graderType: grader.type,
     passed: false,
     score: null,
     evidence: {},

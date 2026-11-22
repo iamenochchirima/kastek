@@ -77,6 +77,7 @@ import {
   EvalStoreError,
   cancelRun,
   createCase,
+  createCaseFromAttempt,
   createDataset,
   createDatasetVersion,
   createRun,
@@ -84,11 +85,13 @@ import {
   findEvalAgentTarget,
   getDataset,
   getDatasetVersion,
+  getJudgeCalibration,
   getRunDetail,
   listDatasets,
   listRuns,
   markBaseline,
   updateCase,
+  upsertJudgeReview,
 } from "./eval-store.js";
 import { compareRuns, summarizeRun } from "./eval-summary.js";
 import { defaultJudgeModel, JudgeError, listJudgeModels } from "./judge.js";
@@ -1251,6 +1254,47 @@ export function buildApi(
       return reply.code(404).send({ error: "Run not found", code: "not_found" });
     }
     return { comparison: compareRuns(baseline, candidate) };
+  });
+
+
+  app.get("/v1/eval-runs/:id/calibration", async (request, reply) => {
+    const params = request.params as { id: string };
+    const detail = await getRunDetail(pool, uuid(params.id, "id"));
+    if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    return { calibration: await getJudgeCalibration(pool, detail.id) };
+  });
+
+  app.post("/v1/eval-grades/:id/review", async (request, reply) => {
+    const params = request.params as { id: string };
+    const body = bodyObject(request.body);
+    if (typeof body.agrees !== "boolean") {
+      throw new HttpError(400, "invalid_field", "agrees must be a boolean");
+    }
+    const reviewer = body.reviewer == null
+      ? "operator"
+      : requiredText(body.reviewer, "reviewer", 120);
+    const note = body.note == null ? null : requiredText(body.note, "note", 2_000);
+    const review = await upsertJudgeReview(
+      pool,
+      uuid(params.id, "id"),
+      reviewer,
+      body.agrees,
+      note,
+    );
+    return reply.code(201).send({ review });
+  });
+
+  app.post("/v1/eval-runs/:id/attempts/:attemptId/case", async (request, reply) => {
+    const params = request.params as { id: string; attemptId: string };
+    const runId = uuid(params.id, "id");
+    const attemptId = uuid(params.attemptId, "attemptId");
+    const detail = await getRunDetail(pool, runId);
+    if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    if (!detail.attempts.some((attempt) => attempt.id === attemptId)) {
+      return reply.code(404).send({ error: "Attempt not found", code: "not_found" });
+    }
+    const created = await createCaseFromAttempt(pool, attemptId);
+    return reply.code(201).send(created);
   });
 
   return app;

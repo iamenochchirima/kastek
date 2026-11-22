@@ -22,6 +22,9 @@ export interface EvalCaseComparison {
   caseName: string;
   baseline: "passed" | "failed" | "ungraded" | "missing";
   candidate: "passed" | "failed" | "ungraded" | "missing";
+  baselineJudgeScore: number | null;
+  candidateJudgeScore: number | null;
+  judgeDelta: number | null;
   status: "fixed" | "regressed" | "unchanged" | "new" | "missing";
 }
 
@@ -116,11 +119,24 @@ export function compareRuns(
             ? "regressed"
             : "unchanged";
     const sample = base?.[0] ?? next?.[0];
+    const score = (attempts: RunAttempt[] | undefined): number | null => {
+      const values = (attempts ?? []).flatMap((attempt) =>
+        attempt.grades.filter((grade) => grade.graderType === "judge" && grade.score != null)
+          .map((grade) => grade.score as number));
+      return values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
+    };
+    const baselineJudgeScore = score(base);
+    const candidateJudgeScore = score(next);
     return {
       caseKey: key,
       caseName: sample?.caseName ?? key,
       baseline: baselineState,
       candidate: candidateState,
+      baselineJudgeScore,
+      candidateJudgeScore,
+      judgeDelta: baselineJudgeScore != null && candidateJudgeScore != null
+        ? candidateJudgeScore - baselineJudgeScore
+        : null,
       status,
     };
   });
