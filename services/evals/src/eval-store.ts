@@ -79,15 +79,24 @@ export interface EvalAttempt {
   completedAt: string | null;
 }
 
+export interface EvalGradeReview {
+  reviewer: string;
+  agrees: boolean;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface EvalGrade {
   id: string;
   attemptId: string;
   graderKey: string;
   criterion: string;
+  graderType: string;
   passed: boolean;
   score: number | null;
   evidence: Record<string, unknown>;
   rationale: string | null;
+  review: EvalGradeReview | null;
   createdAt: string;
 }
 
@@ -240,10 +249,12 @@ function mapGrade(row: Row): EvalGrade {
     attemptId: String(row.attempt_id),
     graderKey: String(row.grader_key),
     criterion: String(row.criterion),
+    graderType: String(row.grader_type ?? "deterministic"),
     passed: Boolean(row.passed),
     score: row.score == null ? null : Number(row.score),
     evidence: record(row.evidence),
     rationale: row.rationale == null ? null : String(row.rationale),
+    review: null,
     createdAt: iso(row.created_at),
   };
 }
@@ -579,9 +590,26 @@ export async function getRunDetail(pool: Pool, runId: string): Promise<EvalRunDe
      WHERE a.run_id=$1 ORDER BY g.created_at, g.id`,
     [runId],
   );
+  const reviews = await pool.query(
+    `SELECT r.*, g.id AS grade_id FROM evals.eval_judge_reviews r
+     JOIN evals.eval_grades g ON g.id=r.grade_id
+     JOIN evals.eval_attempts a ON a.id=g.attempt_id
+     WHERE a.run_id=$1`,
+    [runId],
+  );
+  const reviewByGrade = new Map<string, EvalGradeReview>();
+  for (const row of reviews.rows) {
+    reviewByGrade.set(String(row.grade_id), {
+      reviewer: String(row.reviewer),
+      agrees: Boolean(row.agrees),
+      note: row.note == null ? null : String(row.note),
+      createdAt: iso(row.created_at),
+    });
+  }
   const byAttempt = new Map<string, EvalGrade[]>();
   for (const row of grades.rows) {
     const grade = mapGrade(row as Row);
+    grade.review = reviewByGrade.get(grade.id) ?? null;
     byAttempt.set(grade.attemptId, [...(byAttempt.get(grade.attemptId) ?? []), grade]);
   }
   return {
@@ -720,6 +748,7 @@ export async function insertGrades(
   grades: Array<{
     graderKey: string;
     criterion: string;
+    graderType?: string;
     passed: boolean;
     score?: number | null;
     evidence?: Record<string, unknown>;
@@ -731,13 +760,14 @@ export async function insertGrades(
     for (const grade of grades) {
       await client.query(
         `INSERT INTO evals.eval_grades(
-           id, attempt_id, grader_key, criterion, passed, score, evidence, rationale
-         ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+           id, attempt_id, grader_key, criterion, grader_type, passed, score, evidence, rationale
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
         [
           randomUUID(),
           attemptId,
           grade.graderKey,
           grade.criterion,
+          grade.graderType ?? "deterministic",
           grade.passed,
           grade.score ?? null,
           JSON.stringify(grade.evidence ?? {}),
@@ -875,4 +905,101 @@ export async function getDatasetVersion(
     },
     cases: cases.rows.map((item) => mapCase(item as Row)),
   };
+}
+
+export async function upsertJudgeReview(
+  pool: Pool,
+  gradeId: string,
+  reviewer: string,
+  agrees: boolean,
+  note?: string | null,
+): Promise<EvalGradeReview> {
+  const grade = (await pool.query(
+    "SELECT id, grader_type FROM evals.eval_grades WHERE id=$1",
+    [gradeId],
+  )).rows[0];
+  if (!grade) fail(404, "not_found", "Grade not found");
+  if (grade.grader_type !== "judge") fail(409, "not_judge_grade", "Only judge grades can be reviewed");
+  const result = await pool.query(
+    `INSERT INTO evals.eval_judge_reviews(id, grade_id, reviewer, agrees, note)
+     VALUES($1,$2,$3,$4,$5)
+     ON CONFLICT (grade_id, reviewer)
+     DO UPDATE SET agrees=EXCLUDED.agrees, note=EXCLUDED.note, created_at=now()
+     RETURNING *`,
+    [randomUUID(), gradeId, reviewer, agrees, note ?? null],
+  );
+  const row = result.rows[0] as Row;
+  return {
+    reviewer: String(row.reviewer),
+    agrees: Boolean(row.agrees),
+    note: row.note == null ? null : String(row.note),
+    createdAt: iso(row.created_at),
+  };
+}
+
+export async function getJudgeCalibration(
+  pool: Pool,
+  runId: string,
+): Promise<{
+  judgeGrades: Array<{ gradeId: string; passed: boolean; score: number | null; review: EvalGradeReview | null }>;
+  reviewed: number;
+  agreed: number;
+  agreement: number | null;
+}> {
+  const result = await pool.query(
+    `SELECT g.id, g.passed, g.score, r.reviewer, r.agrees, r.note, r.created_at AS review_created_at
+     FROM evals.eval_grades g
+     JOIN evals.eval_attempts a ON a.id=g.attempt_id
+     LEFT JOIN evals.eval_judge_reviews r ON r.grade_id=g.id
+     WHERE a.run_id=$1 AND g.grader_type='judge'
+     ORDER BY g.created_at, g.id`,
+    [runId],
+  );
+  const judgeGrades = result.rows.map((row) => ({
+    gradeId: String(row.id),
+    passed: Boolean(row.passed),
+    score: row.score == null ? null : Number(row.score),
+    review: row.reviewer == null ? null : {
+      reviewer: String(row.reviewer),
+      agrees: Boolean(row.agrees),
+      note: row.note == null ? null : String(row.note),
+      createdAt: iso(row.review_created_at),
+    },
+  }));
+  const reviewed = judgeGrades.filter((grade) => grade.review !== null).length;
+  const agreed = judgeGrades.filter((grade) => grade.review?.agrees === true).length;
+  return {
+    judgeGrades,
+    reviewed,
+    agreed,
+    agreement: reviewed ? agreed / reviewed : null,
+  };
+}
+
+export async function createCaseFromAttempt(
+  pool: Pool,
+  attemptId: string,
+): Promise<{ dataset: EvalDatasetDetail; versionId: string; case: EvalCase }> {
+  const context = await getAttemptContext(pool, attemptId);
+  if (!context) fail(404, "not_found", "Attempt not found");
+  const version = await getDatasetVersion(pool, context.run.datasetVersionId);
+  if (!version) fail(404, "not_found", "Dataset version not found");
+  const turns = context.attempt.transcript
+    .filter((message) => message.role === "user")
+    .map((message) => String(message.text ?? ""))
+    .filter(Boolean);
+  if (!turns.length) fail(409, "empty_transcript", "The attempt has no user turns");
+  const dataset = await createDatasetVersion(pool, version.dataset.id, version.version.id);
+  const nextVersion = dataset.versions.find((item) => item.version === version.version.version + 1)
+    ?? dataset.versions[0];
+  if (!nextVersion) fail(500, "version_missing", "New dataset version was not created");
+  const evalCase = await createCase(pool, nextVersion.id, {
+    key: `from-${context.evalCase.key}-${Date.now().toString(36)}`.slice(0, 120),
+    name: `From ${context.evalCase.name}`,
+    turns,
+    graders: context.evalCase.graders,
+    tags: [...context.evalCase.tags, "from-trace"],
+    severity: context.evalCase.severity,
+  });
+  return { dataset, versionId: nextVersion.id, case: evalCase };
 }
