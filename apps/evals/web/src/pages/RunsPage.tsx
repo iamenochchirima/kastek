@@ -148,7 +148,7 @@ export default function RunsPage() {
                         {run.baseline && <span className="ref-chip">baseline</span>}
                       </td>
                       <td className="mono muted">{shortId(run.batchId)}</td>
-                      <td className="mono muted">{agent?.productAgentId ? shortId(String(agent.productAgentId)) : shortId(run.agentRefId)}</td>
+                      <td className="mono muted">{typeof agent?.name === "string" ? agent.name : agent?.productAgentId ? shortId(String(agent.productAgentId)) : shortId(run.agentRefId)}</td>
                       <td className="mono muted">{dataset?.version == null ? "—" : `v${dataset.version}`}</td>
                       <td className="mono">{run.k}</td>
                       <td><StatusBadge status={run.status} /></td>
