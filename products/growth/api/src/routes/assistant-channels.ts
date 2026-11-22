@@ -7,6 +7,7 @@ import { requireAdmin, requireMember } from "../services/orgs.js";
 import {
   linkAssistantChannel,
   listAssistantChannels,
+  listSocialComments,
   unlinkAssistantChannel,
 } from "../agents/assistant-channels.js";
 import { growthAgentActor } from "../agents/security.js";
@@ -17,6 +18,12 @@ const linkBody = z.strictObject({
   expectedRevision: z.number().int().positive().optional(),
 });
 const unlinkBody = z.strictObject({ provider });
+const commentQuery = z.strictObject({
+  provider: z.enum(["facebook", "instagram"]).optional(),
+  state: z.enum(["received", "drafting", "awaiting_review", "replied", "failed", "unknown", "hidden", "deleted"]).optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
 
 function actor(config: CoreContext["config"], user: { id: string }) {
   return growthAgentActor(config, user.id);
@@ -44,6 +51,12 @@ export function registerAssistantChannelRoutes(
       ...(await listAssistantChannels(core, actor(core.config, user), orgId)),
       canManage,
     };
+  });
+
+  app.get("/api/comments", async (request) => {
+    const { user, orgId } = await scope(request, core, false);
+    const query = commentQuery.parse(request.query ?? {});
+    return listSocialComments(core, actor(core.config, user), orgId, query);
   });
 
   app.post<{ Params: { id: string } }>(

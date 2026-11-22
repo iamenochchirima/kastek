@@ -171,8 +171,7 @@ export async function listAssistantChannels(
   actor: GrowthAgentActor,
   orgId: string,
   admin: ChannelAdminClient = requestGrowthChannelAdmin,
-): Promise<{ targetAgentId: string | null; channels: AssistantChannelView[] }> {
-  const target = await admin(core.config, {
+): Promise<{ targetAgentId: string | null; channels: AssistantChannelView[] }> {  const target = await admin(core.config, {
     version: "1",
     requestId: randomUUID(),
     operation: "assistant.target",
@@ -505,4 +504,33 @@ export async function unlinkAssistantChannel(
     [grant.id],
   );
   return { status: "revoked" };
+}
+
+export type SocialCommentView = NonNullable<
+  Awaited<ReturnType<ChannelAdminClient>>["comments"]
+>[number];
+
+export async function listSocialComments(
+  core: CoreContext,
+  actor: GrowthAgentActor,
+  orgId: string,
+  input: { provider?: "facebook" | "instagram"; state?: string; cursor?: string; limit?: number } = {},
+  admin: ChannelAdminClient = requestGrowthChannelAdmin,
+): Promise<{ targetAgentId: string | null; comments: SocialCommentView[]; nextCursor: string | null }> {
+  const result = await admin(core.config, {
+    version: "1",
+    requestId: randomUUID(),
+    operation: "comment.list",
+    actor,
+    growthOrganizationId: orgId,
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.state ? { state: input.state as never } : {}),
+    ...(input.cursor ? { cursor: input.cursor } : {}),
+    ...(input.limit ? { limit: input.limit } : {}),
+  });
+  return {
+    targetAgentId: result.targetAgentId ?? null,
+    comments: result.comments ?? [],
+    nextCursor: result.nextCursor ?? null,
+  };
 }

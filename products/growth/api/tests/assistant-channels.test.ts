@@ -7,6 +7,7 @@ import { ApiError } from "../src/error.js";
 import {
   linkAssistantChannel,
   listAssistantChannels,
+  listSocialComments,
   socialChannelViews,
   telegramChannelViews,
   unlinkAssistantChannel,
@@ -401,4 +402,35 @@ test("direct Instagram linking records the direct login mode and rejects missing
     ),
     (error: unknown) => error instanceof ApiError && error.code === "agent_channel_permission_missing",
   );
+});
+
+test("listing social comments requests the Growth assistant's comment queue", async () => {
+  const requests: GrowthChannelAdminRequest[] = [];
+  const admin: ChannelAdminClient = async (_config, request) => {
+    requests.push(request);
+    if (request.operation === "comment.list")
+      return {
+        version: "1", requestId: request.requestId, operation: request.operation, targetAgentId: agentId,
+        nextCursor: null,
+        comments: [{
+          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", connectionId, connectionName: "Sandwich Baron Page",
+          agentId, provider: "facebook", providerPostId: "post-1", parentProviderCommentId: null,
+          authorName: "Nomsa", body: "Do you deliver?", permalink: "https://facebook.com/post-1",
+          occurredAt: "2026-11-21T10:00:00.000Z", updatedAt: "2026-11-21T10:00:00.000Z", state: "received",
+          lastErrorCode: null, draft: null, lastReply: null,
+        }],
+      } as GrowthChannelAdminResponse;
+    throw Error(`unexpected ${request.operation}`);
+  };
+  const result = await listSocialComments(
+    { config: config(), pool: {} } as unknown as CoreContext,
+    actor, orgId, { provider: "facebook", state: "received" }, admin,
+  );
+  assert.equal(result.targetAgentId, agentId);
+  assert.equal(result.comments.length, 1);
+  assert.equal(result.comments[0]!.body, "Do you deliver?");
+  assert.equal(result.nextCursor, null);
+  const request = requests[0] as Extract<GrowthChannelAdminRequest, { operation: "comment.list" }>;
+  assert.equal(request.provider, "facebook");
+  assert.equal(request.state, "received");
 });
