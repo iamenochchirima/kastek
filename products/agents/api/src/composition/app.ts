@@ -333,12 +333,12 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     resolveActor:async request=>{const user=await account(request);return {issuer:user.issuer,subject:user.subject};},
     resolveSessionId:async request=>{await account(request);return hash(request.cookies[sessionCookie]!);}});
   registerWebsiteAppearanceRoutes(app,{pool,resolveScope});
-  registerGrowthChannelAdminRoutes(app,{pool,trust:growthServiceTrustFromEnvironment(),store:channelServices.channels,telegram:channelServices.telegram});
   registerChannelSupportRoutes(app,{inbox,delivery:channelServices.delivery,attachments:channelServices.attachments,templates:channelServices.templates,media:channelServices.media,resolveScope});
   const modelVault = connectionVaultFromEnvironment();
   const modelProviders = new ModelProviderStore(pool, modelVault ? new ModelCredentialVault(modelVault) : undefined, undefined, options.testModelProviderOptions);
   const channelComments = composeChannelComments(pool, channelServices.channels, channelServices.profiles, modelProviders);
   registerChannelCommentRoutes(app, { comments: channelComments, resolveScope });
+  registerGrowthChannelAdminRoutes(app,{pool,trust:growthServiceTrustFromEnvironment(),store:channelServices.channels,comments:channelComments,telegram:channelServices.telegram});
   await registerChannelWebhooks(app,{channels:channelServices.channels,delivery:channelServices.delivery,comments:channelComments,profiles:channelServices.profiles,
     growthTrust:growthServiceTrustFromEnvironment()});
   const initializeDefaultModel=managedModelDefaultFromEnvironment(pool,modelVault?new ModelCredentialVault(modelVault):undefined,process.env,{discoveryFetch:options.testModelProviderOptions?.discoveryFetch});

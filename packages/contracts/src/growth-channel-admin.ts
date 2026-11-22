@@ -80,6 +80,14 @@ export const growthChannelAdminRequestSchema = z.discriminatedUnion("operation",
     connectionId,
     expectedRevision: expectedRevision.optional(),
   }),
+  z.strictObject({
+    ...base,
+    operation: z.literal("comment.list"),
+    provider: z.enum(["facebook", "instagram"]).optional(),
+    state: z.enum(["received", "drafting", "awaiting_review", "replied", "failed", "unknown", "hidden", "deleted"]).optional(),
+    cursor: z.uuid().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
 ]);
 
 export type GrowthChannelAdminRequest = z.infer<
@@ -113,6 +121,35 @@ export const growthChannelAdminDeploymentSchema = z.object({
   updatedAt: z.string().min(20).max(40),
 });
 
+export const growthChannelCommentReplySchema = z.object({
+  id: z.uuid(),
+  body: z.string().max(8000),
+  state: z.enum(["draft", "pending", "sending", "sent", "failed", "unknown", "suppressed"]),
+  providerReplyId: z.string().max(512).nullable(),
+  createdAt: z.string().min(20).max(40),
+  sentAt: z.string().min(20).max(40).nullable(),
+  errorCode: z.string().max(128).nullable(),
+});
+
+export const growthChannelCommentSchema = z.object({
+  id: z.uuid(),
+  connectionId: z.uuid(),
+  connectionName: z.string().max(256),
+  agentId: z.uuid(),
+  provider: z.enum(["facebook", "instagram"]),
+  providerPostId: z.string().max(512),
+  parentProviderCommentId: z.string().max(512).nullable(),
+  authorName: z.string().max(256).nullable(),
+  body: z.string().max(32768),
+  permalink: z.string().max(2048).nullable(),
+  occurredAt: z.string().min(20).max(40).nullable(),
+  updatedAt: z.string().min(20).max(40),
+  state: z.enum(["received", "drafting", "awaiting_review", "replied", "failed", "unknown", "hidden", "deleted"]),
+  lastErrorCode: z.string().max(128).nullable(),
+  draft: growthChannelCommentReplySchema.nullable(),
+  lastReply: growthChannelCommentReplySchema.nullable(),
+});
+
 export const growthChannelAdminResponseSchema = z.object({
   version: z.literal("1"),
   requestId: z.uuid(),
@@ -121,6 +158,8 @@ export const growthChannelAdminResponseSchema = z.object({
   connections: z.array(growthChannelAdminConnectionSchema).max(100).optional(),
   deployment: growthChannelAdminDeploymentSchema.optional(),
   deployments: z.array(growthChannelAdminDeploymentSchema).max(100).optional(),
+  comments: z.array(growthChannelCommentSchema).max(100).optional(),
+  nextCursor: z.string().max(128).nullable().optional(),
   targetAgentId: z.uuid().optional(),
   status: z.string().min(1).max(40).optional(),
 }).strict();

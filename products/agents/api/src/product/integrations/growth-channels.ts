@@ -11,6 +11,7 @@ import { PlatformError, requestDigest } from "../../contracts/contracts";
 import type { ActionScope } from "../../contracts/connections";
 import { transaction } from "../../infrastructure/database";
 import type { ChannelStore } from "../channels/channel-store";
+import type { ChannelComments, CommentSummary } from "../channels/channel-comments";
 import type { TelegramSetupService } from "../channels/telegram-setup";
 import { recordProductServiceAssertion } from "./product-service-receipt";
 
@@ -18,6 +19,7 @@ export interface GrowthChannelAdminOptions {
   pool: Pool;
   trust?: GrowthServiceTrust;
   store: ChannelStore;
+  comments?: ChannelComments;
   telegram?: TelegramSetupService;
 }
 
@@ -267,6 +269,8 @@ export function registerGrowthChannelAdminRoutes(
         let deployments: DeploymentDto[] | undefined;
         let targetAgentId: string | undefined;
         let status: string | undefined;
+        let comments: CommentSummary[] | undefined;
+        let nextCursor: string | null | undefined;
 
         switch (input.operation) {
           case "telegram.connect": {
@@ -442,6 +446,29 @@ export function registerGrowthChannelAdminRoutes(
             targetAgentId = agentId;
             break;
           }
+          case "comment.list": {
+            if (!options.comments) {
+              throw new PlatformError(
+                "CHANNEL_COMMENTS_UNAVAILABLE",
+                503,
+                "Comment reads are unavailable",
+              );
+            }
+            const agentId = await requiredGrowthAssistantTarget(
+              options.pool,
+              scope.organizationId,
+            );
+            const listed = await options.comments.list(scope, agentId, {
+              ...(input.provider ? { provider: input.provider } : {}),
+              ...(input.state ? { state: input.state } : {}),
+              ...(input.cursor ? { cursor: input.cursor } : {}),
+              ...(input.limit ? { limit: input.limit } : {}),
+            });
+            comments = listed.comments;
+            nextCursor = listed.nextCursor;
+            targetAgentId = agentId;
+            break;
+          }
           case "growth.unlink": {
             const current = await options.store.get(
               scope,
@@ -468,6 +495,8 @@ export function registerGrowthChannelAdminRoutes(
           ...(connections ? { connections } : {}),
           ...(deployment ? { deployment } : {}),
           ...(deployments ? { deployments } : {}),
+          ...(comments ? { comments } : {}),
+          ...(nextCursor !== undefined ? { nextCursor } : {}),
           ...(targetAgentId ? { targetAgentId } : {}),
           ...(status ? { status } : {}),
         });
