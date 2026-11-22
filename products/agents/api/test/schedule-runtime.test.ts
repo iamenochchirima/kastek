@@ -6,7 +6,7 @@ import { setupPlatformSchema } from "../src/composition/setup";
 import { PlatformStore } from "../src/product/agents/store";
 import { ReadState } from "../src/product/inbox/read-state";
 import { NotificationService } from "../src/product/notifications/notifications";
-import { ScheduleRuntime } from "../src/product/schedules/schedule-runtime";
+import { ScheduleRuntime, expireSchedules } from "../src/product/schedules/schedule-runtime";
 import { ScheduleService } from "../src/product/schedules/schedules";
 import { connectFixtureModel } from "./model-fixture";
 import { dropClosedTestDatabase } from "./support/database-cleanup";
@@ -135,12 +135,33 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(occurrence.notification_id).toBeNull();
   });
 
-  it("returns the existing occurrence for a repeated occurrence key", async () => {
+  it("returns the existing occurrence and one notification for a repeated occurrence key", async () => {
     const f = await fixture();
+    await visitorMessage(f, "Only once");
     const at = new Date();
     const first = await runtime.occur(f.schedule.id, 1, at);
     const second = await runtime.occur(f.schedule.id, 1, at);
     expect(second.id).toBe(first.id);
+    expect(await notifications.list(f.scope)).toHaveLength(1);
+  });
+
+  it("expires schedules past their expiry instant", async () => {
+    const f = await fixture();
+    const short = await schedules.create(f.scope, randomUUID(), {
+      name: "Short lived",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["in_app"] },
+      maxOccurrencesPerDay: 1,
+      expiresAt: new Date(Date.now() + 150).toISOString(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await expireSchedules(pool)).toBeGreaterThanOrEqual(1);
+    expect((await pool.query("SELECT state,next_occurrence_at FROM agents_platform.schedules WHERE id=$1", [short.id])).rows[0])
+      .toEqual({ state: "expired", next_occurrence_at: null });
   });
 
   it("counts only visitor messages and keeps read state per member", async () => {

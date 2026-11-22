@@ -38,7 +38,7 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
   app.patch(`${base}/:scheduleId`, async (request) => {
     const { operationId, expectedRevision, ...input } = scheduleInputSchema.extend(mutation.shape).parse(request.body);
     const schedule = await service.change(await scope(request), id(request), operationId, expectedRevision, "edit", input);
-    scheduleEvent("schedule.edited", { scheduleId: schedule.id, organizationId: schedule.organizationId, revision: schedule.revision });
+    scheduleEvent("schedule.updated", { scheduleId: schedule.id, organizationId: schedule.organizationId, revision: schedule.revision });
     return { schedule };
   });
 
