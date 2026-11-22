@@ -114,52 +114,20 @@ export class ScheduleRuntime {
         [id, new Date(window.startMs), new Date(window.endMs)])).rows[0].count;
       if (daily >= (configuration.maxOccurrencesPerDay ?? 1)) return this.record(db, { id, revision, key, scheduledAt, status: "blocked_limit", errorCode: "SCHEDULE_DAILY_LIMIT", configuration });
 
-      if (configuration.task.kind === "unread_digest") {
-        const accountId = ownerAccountId;
-        const digest = await this.readState.digest({ accountId, organizationId: row.organization_id }, {
-          channels: configuration.task.channels,
-          maxItems: configuration.task.maxItems,
-          includePreviews: configuration.task.includePreviews,
-        });
-        if (digest.totalUnread === 0) return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, result: { noChange: true } });
-        const notification = await this.notifications.createInTransaction(db, {
-          organizationId: row.organization_id,
-          audienceKind: row.owner_kind === "member" ? "member" : "workspace",
-          recipientAccountId: row.owner_kind === "member" ? row.owner_account_id : null,
-          kind: "schedule_digest",
-          sourceKind: "schedule_occurrence",
-          sourceId: id,
-          title: digest.totalUnread === 1 ? "1 unread conversation" : `${digest.totalUnread} unread conversations`,
-          body: digest.truncated ? `Showing ${digest.conversations.length} of ${digest.totalUnread}. Open the inbox to review.` : "Open the inbox to review.",
-          data: digest,
-          channels: configuration.delivery.channels,
-          acknowledgementWindowHours: configuration.delivery.acknowledgementWindowHours,
-          idempotencyKey: `schedule:${id}:${revision}:${scheduledAt.getTime()}`,
-        });
-        return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } });
-      }
-
-      if (configuration.task.kind === "workspace_digest") {
-        const digest = await this.readState.workspaceDigest(row.organization_id, {
-          states: configuration.task.states,
-          maxItems: configuration.task.maxItems,
-        });
-        if (digest.totalUnread === 0) return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, result: { noChange: true } });
-        const notification = await this.notifications.createInTransaction(db, {
-          organizationId: row.organization_id,
-          audienceKind: "workspace",
-          recipientAccountId: null,
-          kind: "schedule_digest",
-          sourceKind: "schedule_occurrence",
-          sourceId: id,
-          title: digest.totalUnread === 1 ? "1 conversation needs attention" : `${digest.totalUnread} conversations need attention`,
-          body: "Open the inbox to review.",
-          data: digest,
-          channels: configuration.delivery.channels,
-          acknowledgementWindowHours: configuration.delivery.acknowledgementWindowHours,
-          idempotencyKey: `schedule:${id}:${revision}:${scheduledAt.getTime()}`,
-        });
-        return this.record(db, { id, revision, key, scheduledAt, status: "completed", configuration, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } });
+      if (configuration.task.kind === "unread_digest" || configuration.task.kind === "workspace_digest") {
+        await db.query("SAVEPOINT schedule_digest");
+        try {
+          const task = configuration.task;
+          const outcome = task.kind === "unread_digest"
+            ? await this.unreadDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, ownerKind: row.owner_kind, ownerAccountId, configuration, task })
+            : await this.workspaceDigest(db, { id, revision, scheduledAt, organizationId: row.organization_id, configuration, task });
+          await db.query("RELEASE SAVEPOINT schedule_digest");
+          return this.record(db, { id, revision, key, scheduledAt, configuration, ...outcome });
+        } catch (error) {
+          await db.query("ROLLBACK TO SAVEPOINT schedule_digest");
+          if (error instanceof PlatformError) return this.record(db, { id, revision, key, scheduledAt, status: "failed", errorCode: error.code, configuration });
+          throw error;
+        }
       }
 
       if (configuration.task.kind === "agent_prompt") {
@@ -209,6 +177,59 @@ export class ScheduleRuntime {
     });
   }
 
+  private async unreadDigest(db: PoolClient, input: {
+    id: string; revision: number; scheduledAt: Date; organizationId: string; ownerKind: string; ownerAccountId: string;
+    configuration: StoredSchedule; task: Extract<StoredSchedule["task"], { kind: "unread_digest" }>;
+  }) {
+    const digest = await this.readState.digest({ accountId: input.ownerAccountId, organizationId: input.organizationId }, {
+      channels: input.task.channels,
+      maxItems: input.task.maxItems,
+      includePreviews: input.task.includePreviews,
+    });
+    if (digest.totalUnread === 0) return { status: "completed" as const, result: { noChange: true } };
+    const notification = await this.notifications.createInTransaction(db, {
+      organizationId: input.organizationId,
+      audienceKind: input.ownerKind === "member" ? "member" : "workspace",
+      recipientAccountId: input.ownerKind === "member" ? input.ownerAccountId : null,
+      kind: "schedule_digest",
+      sourceKind: "schedule_occurrence",
+      sourceId: input.id,
+      title: digest.totalUnread === 1 ? "1 unread conversation" : `${digest.totalUnread} unread conversations`,
+      body: digest.truncated ? `Showing ${digest.conversations.length} of ${digest.totalUnread}. Open the inbox to review.` : "Open the inbox to review.",
+      data: digest,
+      channels: input.configuration.delivery.channels,
+      acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
+      idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
+    });
+    return { status: "completed" as const, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } };
+  }
+
+  private async workspaceDigest(db: PoolClient, input: {
+    id: string; revision: number; scheduledAt: Date; organizationId: string;
+    configuration: StoredSchedule; task: Extract<StoredSchedule["task"], { kind: "workspace_digest" }>;
+  }) {
+    const digest = await this.readState.workspaceDigest(input.organizationId, {
+      states: input.task.states,
+      maxItems: input.task.maxItems,
+    });
+    if (digest.totalUnread === 0) return { status: "completed" as const, result: { noChange: true } };
+    const notification = await this.notifications.createInTransaction(db, {
+      organizationId: input.organizationId,
+      audienceKind: "workspace",
+      recipientAccountId: null,
+      kind: "schedule_digest",
+      sourceKind: "schedule_occurrence",
+      sourceId: input.id,
+      title: digest.totalUnread === 1 ? "1 conversation needs attention" : `${digest.totalUnread} conversations need attention`,
+      body: "Open the inbox to review.",
+      data: digest,
+      channels: input.configuration.delivery.channels,
+      acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
+      idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
+    });
+    return { status: "completed" as const, notificationId: notification.id, result: { totalUnread: digest.totalUnread, truncated: digest.truncated } };
+  }
+
   private async record(db: PoolClient, input: {
     id: string;
     revision: number;
@@ -232,11 +253,42 @@ export class ScheduleRuntime {
     scheduleEvent("schedule.occurrence", { scheduleId: input.id, revision: input.revision, status: input.status,
       errorCode: input.errorCode ?? null, notificationId: input.notificationId ?? null, taskId: input.taskId ?? null });
     if (!inserted) return (await db.query("SELECT * FROM agents_platform.schedule_occurrences WHERE schedule_id=$1 AND occurrence_key=$2", [input.id, input.key])).rows[0];
-    if (state) {
-      await db.query("UPDATE agents_platform.schedules SET state=$2,last_occurrence_at=$3,next_occurrence_at=NULL,updated_at=now() WHERE id=$1", [input.id, state, input.scheduledAt]);
+
+    const failure = input.status === "failed" || input.status === "blocked_authority";
+    const success = input.status === "completed" || input.status === "accepted";
+    const current = (await db.query("SELECT organization_id,owner_kind,owner_account_id,failure_streak,failure_incident_key FROM agents_platform.schedules WHERE id=$1 FOR UPDATE", [input.id])).rows[0];
+    const streak = success ? 0 : failure ? Number(current?.failure_streak ?? 0) + 1 : Number(current?.failure_streak ?? 0);
+    const paused = failure && streak >= 5;
+    const day = new Date(input.scheduledAt).toISOString().slice(0, 10);
+    const incidentKey = failure ? `${input.id}:${input.revision}:${day}` : current?.failure_incident_key ?? null;
+
+    if (state || paused) {
+      await db.query("UPDATE agents_platform.schedules SET state=$2,auto_paused_reason=$3,last_occurrence_at=$4,next_occurrence_at=NULL,failure_streak=$5,failure_incident_key=$6,updated_at=now() WHERE id=$1",
+        [input.id, paused ? "paused" : state, paused ? "repeated_failures" : null, input.scheduledAt, streak, success ? null : incidentKey]);
     } else {
-      await db.query("UPDATE agents_platform.schedules SET last_occurrence_at=$2,next_occurrence_at=$3,updated_at=now() WHERE id=$1",
-        [input.id, input.scheduledAt, next === null ? null : new Date(next)]);
+      await db.query("UPDATE agents_platform.schedules SET last_occurrence_at=$2,next_occurrence_at=$3,failure_streak=$4,failure_incident_key=$5,updated_at=now() WHERE id=$1",
+        [input.id, input.scheduledAt, next === null ? null : new Date(next), streak, success ? null : incidentKey]);
+    }
+
+    if (failure && current) {
+      const ownerAccountId = current.owner_kind === "member" ? current.owner_account_id : input.configuration.authority.creatorAccountId;
+      const dailyNotice = !paused && current.failure_incident_key !== incidentKey;
+      if (paused || dailyNotice) {
+        await this.notifications.createInTransaction(db, {
+          organizationId: current.organization_id,
+          audienceKind: current.owner_kind === "member" ? "member" : "workspace",
+          recipientAccountId: current.owner_kind === "member" ? ownerAccountId : null,
+          kind: "schedule_failure",
+          sourceKind: "schedule_occurrence",
+          sourceId: input.id,
+          title: paused ? "Schedule paused after repeated failures" : "Schedule needs attention",
+          body: paused ? `${input.configuration.name}: check the schedule and resume it.` : `${input.configuration.name}: a run did not complete.`,
+          data: { scheduleId: input.id, occurrenceId: inserted.id, errorCode: input.errorCode ?? null },
+          channels: ["in_app"],
+          acknowledgementWindowHours: 72,
+          idempotencyKey: paused ? `schedule:${input.id}:${input.revision}:failure:terminal` : `schedule:${input.id}:${input.revision}:failure:${day}`,
+        });
+      }
     }
     return inserted;
   }
