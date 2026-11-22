@@ -234,7 +234,7 @@ export class ScheduleService {
         JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
         WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.kind=$3 AND c.state='active' LIMIT 1`,
         [scope.organizationId, scope.accountId, channel]);
-      if (!linked.rowCount) throw new PlatformError("SCHEDULE_DESTINATION_UNAVAILABLE", 409, `Link ${channel} before using it for reminders`);
+      if (!linked.rowCount) throw new PlatformError("SCHEDULE_DESTINATION_UNAVAILABLE", 409, `Link ${channel === "whatsapp" ? "WhatsApp" : "Telegram"} before using it for reminders`);
       if (channel === "whatsapp" && parsed.task.kind !== "agent_prompt") {
         const template = await db.query(`SELECT 1 FROM agents_platform.member_channel_links l
           JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id

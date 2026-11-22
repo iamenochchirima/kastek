@@ -180,7 +180,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
   it("requires a linked WhatsApp channel and an approved template", async () => {
     const f = await fixture();
     await expect(service.create(f.scope, randomUUID(), input(f, { delivery: { channels: ["whatsapp"] } })))
-      .rejects.toMatchObject({ code: "SCHEDULE_DESTINATION_UNAVAILABLE", message: expect.stringContaining("Link whatsapp") });
+      .rejects.toMatchObject({ code: "SCHEDULE_DESTINATION_UNAVAILABLE", message: expect.stringContaining("Link WhatsApp") });
     const connection = randomUUID();
     await pool.query(`INSERT INTO agents_platform.channel_connections(id,organization_id,created_by,kind,name,asset_id,mode,state,revision,credential_revision)
       VALUES($1,$2,$3,'whatsapp','WhatsApp',$4,'cloud_api','active',1,0)`, [connection, f.org.id, f.account.id, `fixture-${connection}`]);
