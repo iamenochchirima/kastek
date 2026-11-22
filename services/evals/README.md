@@ -64,6 +64,7 @@ services/evals/
 | `EVALS_IDENTITY_MODE` | no | Must be `seed`. |
 | `EVALS_NETWORK_POLICY` | no | Must be `loopback`. |
 | `EVALS_REPO_ROOT` | no | Repository root for schema and git metadata. |
+| `EVALS_JOB_DIR` | no | Job bundle root. Default `<repo>/.runtime/evals/jobs`. |
 | `EVALS_CODE_REVISION` | no | Override the git revision when git metadata is unavailable. |
 | `EVALS_IMAGE_DIGEST` | no | Image identity. Default `local-build`. |
 | `EVALS_RUNTIME_VERSION` | no | Runtime version. Default `1.7.13`. |
