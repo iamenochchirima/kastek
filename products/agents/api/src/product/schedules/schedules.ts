@@ -23,6 +23,7 @@ import {
   isTimeZone,
   nextOccurrence,
   nextOccurrences,
+  occurrenceKey,
   parseLocalTime,
   type ScheduleRule,
 } from "./rules";
@@ -378,6 +379,33 @@ export class ScheduleService {
       coalescedCount: row.coalesced_count,
       createdAt: row.created_at,
     }));
+  }
+
+  async skipNext(scope: ScheduleScope, id: string, operationId: string) {
+    z.uuid().parse(operationId);
+    return transaction(this.pool, async (db) => {
+      await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR UPDATE", [scope.organizationId]);
+      const row = await this.owned(db, scope, id, true);
+      const configuration = storedScheduleSchema.parse(row.configuration);
+      const digest = requestDigest({ kind: "skip-next" });
+      const prior = (await db.query("SELECT digest,result FROM agents_platform.schedule_mutations WHERE schedule_id=$1 AND operation_id=$2", [id, operationId])).rows[0];
+      if (prior) {
+        if (prior.digest !== digest) throw new PlatformError("IDEMPOTENCY_CONFLICT", 409, "Operation changed");
+        return prior.result;
+      }
+      if (row.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can skip a run");
+      const scheduledAt = row.next_occurrence_at ? new Date(row.next_occurrence_at) : new Date();
+      await db.query(`INSERT INTO agents_platform.schedule_occurrences
+        (id,schedule_id,revision,occurrence_key,scheduled_at,status,error_code,started_at,completed_at)
+        VALUES(gen_random_uuid(),$1,$2,$3,$4,'skipped_stale','SCHEDULE_SKIPPED_BY_OWNER',now(),now())
+        ON CONFLICT(schedule_id,occurrence_key) DO NOTHING`,
+        [id, row.revision, occurrenceKey(row.revision, scheduledAt.getTime()), scheduledAt]);
+      const next = nextOccurrence(configuration.rule, scheduledAt.getTime());
+      await db.query("UPDATE agents_platform.schedules SET next_occurrence_at=$2,updated_at=now() WHERE id=$1", [id, next === null ? null : new Date(next)]);
+      const result = dto({ ...row, next_occurrence_at: next === null ? null : new Date(next), updated_at: new Date() }, configuration);
+      await db.query("INSERT INTO agents_platform.schedule_mutations VALUES($1,$2,$3,$4)", [id, operationId, digest, result]);
+      return result;
+    });
   }
 
   async preview(scope: ScheduleScope, id: string) {

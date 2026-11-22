@@ -99,6 +99,16 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(service.change(f.scope, created.id, randomUUID(), 1, "resume")).rejects.toMatchObject({ code: "SCHEDULE_REVISION_CONFLICT" });
   });
 
+  it("skips the next occurrence and advances the rule idempotently", async () => {
+    const f = await fixture();
+    const created = await service.create(f.scope, randomUUID(), input(f));
+    const operationId = randomUUID();
+    const skipped = await service.skipNext(f.scope, created.id, operationId);
+    expect(Date.parse(skipped.nextOccurrenceAt)).toBeGreaterThan(Date.parse(created.nextOccurrenceAt!));
+    expect((await service.occurrences(f.scope, created.id))[0]).toMatchObject({ status: "skipped_stale", errorCode: "SCHEDULE_SKIPPED_BY_OWNER" });
+    expect(await service.skipNext(f.scope, created.id, operationId)).toEqual(skipped);
+  });
+
   it("rejects past once times, excessive expiry and short intervals", async () => {
     const f = await fixture();
     await expect(service.create(f.scope, randomUUID(), input(f, { rule: { kind: "once", at: new Date(Date.now() - 1000).toISOString() } }))).rejects.toMatchObject({ code: "SCHEDULE_INVALID" });
