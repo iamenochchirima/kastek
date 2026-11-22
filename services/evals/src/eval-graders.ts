@@ -1,4 +1,5 @@
 import type { EvalCase, GraderSpec } from "./eval-store.js";
+import { judgeAnswer } from "./judge.js";
 import type { AgentTrace, ProductChatMessage } from "./chat-types.js";
 
 type Json = Record<string, unknown>;
@@ -221,4 +222,72 @@ export function gradeDeterministic(context: GradeContext): GradeResult[] {
       rationale: `Unsupported grader type: ${type}`,
     };
   });
+}
+
+export async function gradeJudged(
+  context: GradeContext,
+  model: string | null,
+): Promise<GradeResult[]> {
+  const results: GradeResult[] = [];
+  const transcriptText = context.transcript
+    .map((message) => `${message.role}: ${message.text}`)
+    .join("\n\n");
+  const final = finalOutput(context.transcript);
+  for (const [index, grader] of context.evalCase.graders.entries()) {
+    if (grader.type !== "judge") continue;
+    const rubric = typeof grader.rubric === "string" ? grader.rubric.trim() : "";
+    if (!rubric) {
+      results.push({
+        ...grade(grader, index),
+        passed: false,
+        score: 0,
+        evidence: { model },
+        rationale: "Judge rubric is required",
+      });
+      continue;
+    }
+    if (!model) {
+      results.push({
+        ...grade(grader, index),
+        passed: false,
+        score: 0,
+        evidence: { model: null },
+        rationale: "No judge model was selected for this run",
+      });
+      continue;
+    }
+    try {
+      const verdict = await judgeAnswer({
+        model,
+        rubric,
+        caseName: context.evalCase.name,
+        turns: context.evalCase.turns,
+        transcript: transcriptText,
+        finalAnswer: final,
+      });
+      const min = Number.isFinite(Number(grader.min)) ? Number(grader.min) : 0.7;
+      results.push({
+        ...grade(grader, index),
+        passed: verdict.passed && verdict.score >= min,
+        score: verdict.score,
+        evidence: {
+          quote: verdict.evidence,
+          model: verdict.model,
+          judgeTokens: verdict.tokens,
+          judgeLatencyMs: verdict.latencyMs,
+          min,
+        },
+        rationale: verdict.rationale || null,
+      });
+    } catch (value) {
+      results.push({
+        ...grade(grader, index),
+        passed: false,
+        score: 0,
+        evidence: { model },
+        rationale: value instanceof Error ? value.message : String(value),
+      });
+    }
+  }
+  return results;
 }

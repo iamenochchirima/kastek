@@ -91,6 +91,7 @@ import {
   updateCase,
 } from "./eval-store.js";
 import { compareRuns, summarizeRun } from "./eval-summary.js";
+import { defaultJudgeModel, JudgeError, listJudgeModels } from "./judge.js";
 
 class HttpError extends Error {
   constructor(
@@ -317,6 +318,12 @@ export function buildApi(
       });
     }
     if (error instanceof EvalStoreError) {
+      return reply.code(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+      });
+    }
+    if (error instanceof JudgeError) {
       return reply.code(error.statusCode).send({
         error: error.message,
         code: error.code,
@@ -1036,6 +1043,11 @@ export function buildApi(
     return detail;
   });
 
+
+  app.get("/v1/judge-models", async () => ({
+    models: await listJudgeModels(),
+    defaultModel: defaultJudgeModel,
+  }));
 
   app.get("/v1/eval-agents", async () => {
     const sandboxes = await listSandboxes(pool, 200);

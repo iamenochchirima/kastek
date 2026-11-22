@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import type { EvalsConfig } from "./config.js";
 import type { AgentTrace, ProductChatMessage } from "./chat-types.js";
 import { runAgentTurn } from "./agent-execution.js";
-import { gradeDeterministic, type OutcomeRecord } from "./eval-graders.js";
+import { gradeDeterministic, gradeJudged, type OutcomeRecord } from "./eval-graders.js";
 import {
   claimAttempts,
   completeAttempt,
@@ -125,14 +125,26 @@ export async function executeEvalAttempt(
       context.run.agentRefId,
       taskIds,
     );
+    const deterministicCase = {
+      ...context.evalCase,
+      graders: context.evalCase.graders.filter((grader) => grader.type !== "judge"),
+    };
     const grades = gradeDeterministic({
-      evalCase: context.evalCase,
+      evalCase: deterministicCase,
       transcript,
       traces,
       latencyMs,
       tokens: tokens > 0 ? tokens : null,
       outcomes,
     });
+    grades.push(...await gradeJudged({
+      evalCase: context.evalCase,
+      transcript,
+      traces,
+      latencyMs,
+      tokens: tokens > 0 ? tokens : null,
+      outcomes,
+    }, context.run.judgeModel));
     await completeAttempt(pool, attemptId, {
       status,
       conversationId: conversationId ?? null,

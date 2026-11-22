@@ -165,6 +165,7 @@ app.setErrorHandler((error, _request, reply) => {
 });
 
 app.get("/api/health", async () => health());
+app.get("/api/judge-models", async () => service("/v1/judge-models"));
 app.get("/api/eval-agents", async () => service("/v1/eval-agents"));
 app.get("/api/eval-datasets", async () => service("/v1/eval-datasets"));
 app.post("/api/eval-datasets", async (request, reply) => {
