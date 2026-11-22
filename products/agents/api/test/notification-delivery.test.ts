@@ -110,6 +110,17 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("expired");
   });
 
+  it("keeps in-app delivery when the email attempt fails", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };
+    const notification = await notifications.create(input(f, ["in_app", "email"]));
+    const delivery = new NotificationDelivery(pool, sender);
+    await delivery.deliverPending();
+    const attempts = (await pool.query("SELECT channel,state FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
+    expect(attempts).toEqual([{ channel: "email", state: "failed" }, { channel: "in_app", state: "delivered" }]);
+    expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
+  });
+
   it("records a rejected email as failed and leaves no pending attempt", async () => {
     const f = await fixture();
     const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };

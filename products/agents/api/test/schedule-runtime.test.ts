@@ -124,6 +124,25 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(second.id).toBe(first.id);
   });
 
+  it("counts only visitor messages and keeps read state per member", async () => {
+    const f = await fixture();
+    const member = await store.ensureAccount({ issuer: "https://fixture.example", subject: randomUUID(), email: "member@example.test", displayName: "Member" });
+    await pool.query("INSERT INTO agents_platform.memberships(organization_id,account_id,role) VALUES($1,$2,'member')", [f.org.id, member.id]);
+    const memberScope = { accountId: member.id, organizationId: f.org.id };
+    const conversation = await visitorMessage(f, "Visitor message");
+    await pool.query(`INSERT INTO agents_platform.customer_messages(id,conversation_id,sequence,author_kind,body,request_key,request_digest,ownership_generation)
+      VALUES($1,$2,2,'assistant','Assistant reply',$3,$4,1)`, [randomUUID(), conversation, randomUUID(), createHash("sha256").update(randomUUID()).digest("hex")]);
+    await pool.query("UPDATE agents_platform.customer_conversations SET next_sequence=3 WHERE id=$1", [conversation]);
+    const digest = await readState.digest(f.scope, { maxItems: 20, includePreviews: false });
+    expect(digest.totalUnread).toBe(1);
+    expect(digest.conversations[0]).toMatchObject({ id: conversation, unreadCount: 1 });
+    await readState.markRead(f.scope, conversation, 2);
+    expect((await readState.unreadCount(f.scope)).unread).toBe(0);
+    expect((await readState.unreadCount(memberScope)).unread).toBe(1);
+    expect((await readState.digest(f.scope, { maxItems: 20, includePreviews: false })).totalUnread).toBe(0);
+    expect((await readState.digest(memberScope, { maxItems: 20, includePreviews: false })).totalUnread).toBe(1);
+  });
+
   it("marks every conversation read for the acting member", async () => {
     const f = await fixture();
     await visitorMessage(f, "One");
