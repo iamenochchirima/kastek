@@ -56,7 +56,7 @@ Post-release review date: after the owner approves a production rollout
 
 The remaining rollout work cannot be completed from the repository:
 
-- WhatsApp business-initiated utility-template approval and provider acceptance.
+- WhatsApp business-initiated utility-template approval and provider acceptance, plus a member-notification template send path. The current member notice sender rejects outside the 24-hour window; the existing template service is for staff replies in customer conversations.
 - Internal, canary and full organization enablement, including the one-week live 08:00 observation.
 - A pre-migration backup restore drill, only if a destructive rollback is required.
 
