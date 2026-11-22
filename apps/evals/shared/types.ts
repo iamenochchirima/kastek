@@ -500,3 +500,11 @@ export interface EvalComparison {
   newCases: number;
   missingCases: number;
 }
+
+export interface JudgeModel {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  promptPrice: string | null;
+  completionPrice: string | null;
+}

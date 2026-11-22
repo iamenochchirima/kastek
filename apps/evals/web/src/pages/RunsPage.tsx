@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { FlaskConical, Plus, X } from "lucide-react";
-import type { EvalAgent, EvalDataset, EvalRun } from "../../../shared/types";
+import type { EvalAgent, EvalDataset, EvalRun, JudgeModel } from "../../../shared/types";
 import { api, errorMessage, formatDate, shortId } from "../api";
 import { EmptyState, ErrorBox, Loading, PageHeader, StatCard, StatusBadge } from "../components";
 
@@ -12,6 +12,9 @@ export default function RunsPage() {
   const [runs, setRuns] = useState<EvalRun[] | null>(null);
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [agents, setAgents] = useState<EvalAgent[]>([]);
+  const [judgeModels, setJudgeModels] = useState<JudgeModel[]>([
+    { id: defaultJudge, name: "DeepSeek V4.1 Flash 1017", contextLength: null, promptPrice: null, completionPrice: null },
+  ]);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,12 +33,14 @@ export default function RunsPage() {
       api<{ runs: EvalRun[] }>("/api/eval-runs"),
       api<{ datasets: EvalDataset[] }>("/api/eval-datasets"),
       api<{ agents: EvalAgent[] }>("/api/eval-agents"),
+      api<{ models: JudgeModel[]; defaultModel: string }>("/api/judge-models").catch(() => null),
     ])
-      .then(([runValue, datasetValue, agentValue]) => {
+      .then(([runValue, datasetValue, agentValue, judgeValue]) => {
         if (cancelled) return;
         setRuns(runValue.runs);
         setDatasets(datasetValue.datasets);
         setAgents(agentValue.agents);
+        if (judgeValue?.models.length) setJudgeModels(judgeValue.models);
         setError(null);
       })
       .catch((value) => { if (!cancelled) setError(errorMessage(value)); });
@@ -195,9 +200,18 @@ export default function RunsPage() {
                   </label>
                   <label className="field">
                     <span className="field-label">Judge model</span>
-                    <select className="select" value={form.judgeModel} onChange={(event) => setForm((current) => ({ ...current, judgeModel: event.target.value }))} disabled={busy}>
-                      <option value={defaultJudge}>DeepSeek V4.1 Flash 1017</option>
-                    </select>
+                    <input
+                      className="input mono"
+                      list="judge-model-options"
+                      value={form.judgeModel}
+                      onChange={(event) => setForm((current) => ({ ...current, judgeModel: event.target.value }))}
+                      placeholder={defaultJudge}
+                      disabled={busy}
+                    />
+                    <datalist id="judge-model-options">
+                      {judgeModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+                    </datalist>
+                    <span className="field-hint">{judgeModels.find((model) => model.id === form.judgeModel)?.name ?? "Search or paste a model id."}</span>
                   </label>
                 </div>
                 {formError && <ErrorBox message={formError} />}
