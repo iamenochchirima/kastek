@@ -15,7 +15,7 @@ import { transaction } from "../../infrastructure/database";
 import { operationsForConfiguration } from "../../platform/access";
 import { PlatformStore } from "../agents/store";
 import type { ReadState } from "../inbox/read-state";
-import type { NotificationService } from "../notifications/notifications";
+import type { NotificationChannel, NotificationService } from "../notifications/notifications";
 import { scheduleEvent } from "./observability";
 import { localDayWindow, nextOccurrence, occurrenceKey } from "./rules";
 import { storedScheduleSchema, type StoredSchedule } from "./schedules";
@@ -24,6 +24,14 @@ export const SCHEDULE_WORKFLOW = "AgentsScheduleV1";
 export interface ScheduleSnapshot extends StoredSchedule { activatedAt: number }
 
 const missing = () => new PlatformError("SCHEDULE_NOT_FOUND", 404, "Schedule not found");
+
+function deliveryChannels(delivery: StoredSchedule["delivery"]): NotificationChannel[] {
+  const order = delivery.fallbackOrder?.length ? delivery.fallbackOrder : delivery.channels;
+  const selected = new Set<NotificationChannel>(delivery.channels);
+  const ordered = order.filter((channel) => selected.has(channel));
+  for (const channel of delivery.channels) if (!ordered.includes(channel)) ordered.push(channel);
+  return ordered;
+}
 
 export class ScheduleRuntime {
   constructor(readonly pool: Pool, readonly readState: ReadState, readonly notifications: NotificationService, readonly assertAvailable?: (configuration: AgentConfiguration) => Promise<void>) {}
@@ -187,6 +195,9 @@ export class ScheduleRuntime {
       includePreviews: input.task.includePreviews,
     });
     if (digest.totalUnread === 0) return { status: "completed" as const, result: { noChange: true } };
+    const preference = (await db.query("SELECT channels FROM agents_platform.member_notification_preferences WHERE organization_id=$1 AND account_id=$2", [input.organizationId, input.ownerAccountId])).rows[0];
+    const allowed = new Set<string>(preference?.channels ?? ["in_app", "email"]);
+    const preferred = deliveryChannels(input.configuration.delivery).filter((channel) => channel === "in_app" || allowed.has(channel));
     const notification = await this.notifications.createInTransaction(db, {
       organizationId: input.organizationId,
       audienceKind: input.ownerKind === "member" ? "member" : "workspace",
@@ -197,7 +208,7 @@ export class ScheduleRuntime {
       title: digest.totalUnread === 1 ? "1 unread conversation" : `${digest.totalUnread} unread conversations`,
       body: digest.truncated ? `Showing ${digest.conversations.length} of ${digest.totalUnread}. Open the inbox to review.` : "Open the inbox to review.",
       data: digest,
-      channels: input.configuration.delivery.channels,
+      channels: preferred.length ? preferred : ["in_app"],
       acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
       idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
     });
@@ -223,7 +234,7 @@ export class ScheduleRuntime {
       title: digest.totalUnread === 1 ? "1 conversation needs attention" : `${digest.totalUnread} conversations need attention`,
       body: "Open the inbox to review.",
       data: digest,
-      channels: input.configuration.delivery.channels,
+      channels: deliveryChannels(input.configuration.delivery),
       acknowledgementWindowHours: input.configuration.delivery.acknowledgementWindowHours,
       idempotencyKey: `schedule:${input.id}:${input.revision}:${input.scheduledAt.getTime()}`,
     });

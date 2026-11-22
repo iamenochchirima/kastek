@@ -121,6 +121,49 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await pool.query("SELECT state FROM agents_platform.notifications WHERE id=$1", [notification.id])).rows[0].state).toBe("delivered");
   });
 
+  it("falls back to the next channel only after a failure", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };
+    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: "link-1", channel: "whatsapp" })) };
+    const notification = await notifications.create(input(f, ["email", "whatsapp"]));
+    const delivery = new NotificationDelivery(pool, sender, members);
+    expect(await delivery.deliverPending()).toBe(2);
+    expect(sender.send).toHaveBeenCalledOnce();
+    expect(members.notify).toHaveBeenCalledOnce();
+    const attempts = (await pool.query("SELECT channel,state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
+    expect(attempts).toEqual([
+      { channel: "email", state: "failed", error_code: "EMAIL_REJECTED" },
+      { channel: "whatsapp", state: "sent", error_code: null },
+    ]);
+  });
+
+  it("stops at the first delivered channel", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "accepted" as const, providerId: "provider-1" })) };
+    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: "link-1", channel: "whatsapp" })) };
+    const notification = await notifications.create(input(f, ["email", "whatsapp"]));
+    const delivery = new NotificationDelivery(pool, sender, members);
+    expect(await delivery.deliverPending()).toBe(1);
+    expect(members.notify).not.toHaveBeenCalled();
+    const skipped = (await pool.query("SELECT state,error_code FROM agents_platform.notification_attempts WHERE notification_id=$1 AND channel='whatsapp'", [notification.id])).rows[0];
+    expect(skipped).toEqual({ state: "failed", error_code: "NOTIFICATION_FALLBACK_NOT_USED" });
+  });
+
+  it("stops escalation when a channel outcome is uncertain", async () => {
+    const f = await fixture();
+    const sender = { send: vi.fn(async () => ({ state: "unknown" as const })) };
+    const members = { notify: vi.fn(async () => ({ delivered: true as const, linkId: "link-1", channel: "whatsapp" })) };
+    const notification = await notifications.create(input(f, ["email", "whatsapp"]));
+    const delivery = new NotificationDelivery(pool, sender, members);
+    expect(await delivery.deliverPending()).toBe(1);
+    expect(members.notify).not.toHaveBeenCalled();
+    const attempts = (await pool.query("SELECT channel,state FROM agents_platform.notification_attempts WHERE notification_id=$1 ORDER BY channel", [notification.id])).rows;
+    expect(attempts).toEqual([
+      { channel: "email", state: "uncertain" },
+      { channel: "whatsapp", state: "failed" },
+    ]);
+  });
+
   it("records a rejected email as failed and leaves no pending attempt", async () => {
     const f = await fixture();
     const sender = { send: vi.fn(async () => ({ state: "rejected" as const, status: 422 })) };

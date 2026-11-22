@@ -95,6 +95,25 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect((await readState.unreadCount(f.scope)).unread).toBe(1);
   });
 
+  it("applies member notification preferences to a digest", async () => {
+    const f = await fixture();
+    await notifications.putPreferences(f.scope, { channels: ["in_app"], fallbackOrder: ["in_app"], timeZone: "UTC" });
+    const emailOnly = await schedules.create(f.scope, randomUUID(), {
+      name: "Email digest",
+      scope: "member",
+      agentId: f.agent.id,
+      versionId: f.version.id,
+      task: { kind: "unread_digest", maxItems: 20 },
+      rule: { kind: "daily", timeZone: "Africa/Johannesburg", localTime: "08:00" },
+      delivery: { channels: ["email"] },
+      maxOccurrencesPerDay: 20,
+    });
+    await visitorMessage(f, "Preference checked");
+    expect((await runtime.occur(emailOnly.id, 1, new Date())).status).toBe("completed");
+    const list = await notifications.list(f.scope);
+    expect(list[0].channelsRequested).toEqual(["in_app"]);
+  });
+
   it("marks read through the conversation sequence and sends nothing on a quiet run", async () => {
     const f = await fixture();
     const conversation = await visitorMessage(f, "First");
