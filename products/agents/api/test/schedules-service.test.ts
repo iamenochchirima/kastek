@@ -130,6 +130,12 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(service.change(memberScope, workspace.id, randomUUID(), 1, "pause")).rejects.toMatchObject({ code: "SCHEDULE_ACCESS_DENIED" });
   });
 
+  it("caps active personal schedules", async () => {
+    const f = await fixture();
+    for (let index = 0; index < 10; index++) await service.create(f.scope, randomUUID(), input(f, { name: `Digest ${index}` }));
+    await expect(service.create(f.scope, randomUUID(), input(f, { name: "Too many" }))).rejects.toMatchObject({ code: "SCHEDULE_LIMIT" });
+  });
+
   it("requires the schedules capability and an allowed task kind", async () => {
     const f = await fixture();
     const disabledAgent = await store.createAgent({ accountId: f.account.id, organizationId: f.org.id, name: "No schedules", configuration: defaultBusinessConfiguration() });
