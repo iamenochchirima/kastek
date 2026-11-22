@@ -14,7 +14,9 @@
     "client": "tsx src/cli.ts",
     "client:built": "node dist/cli.js",
     "migrate": "node dist/migrate-main.js",
-    "dev": "tsx watch src/api-main.ts"
+    "dev": "tsx watch src/api-main.ts",
+    "eval": "tsx src/eval-cli.ts",
+    "eval:built": "node dist/eval-cli.js"
   },
   "dependencies": {
     "dotenv": "^16.6.1",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
-import type { EvalRunDetail, ProductActivity } from "../../../shared/types";
+import type { EvalComparison, EvalRun, EvalRunDetail, ProductActivity } from "../../../shared/types";
 import { ActivityPanel } from "../ActivityPanel";
 import { Markdown } from "../Markdown";
 import { api, errorMessage, formatDate, shortId } from "../api";
@@ -26,6 +26,11 @@ export default function RunDetailPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [baselineBusy, setBaselineBusy] = useState(false);
   const [baselineError, setBaselineError] = useState<string | null>(null);
+  const [runs, setRuns] = useState<EvalRun[]>([]);
+  const [baselineId, setBaselineId] = useState("");
+  const [comparison, setComparison] = useState<EvalComparison | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
@@ -52,6 +57,21 @@ export default function RunDetailPage() {
     const timer = setTimeout(() => setRefresh((value) => value + 1), 2_000);
     return () => clearTimeout(timer);
   }, [run]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ runs: EvalRun[] }>("/api/eval-runs")
+      .then((value) => {
+        if (cancelled) return;
+        const candidates = value.runs.filter((item) =>
+          item.id !== id && item.status === "completed");
+        setRuns(candidates);
+        setBaselineId((current) =>
+          candidates.some((item) => item.id === current) ? current : candidates[0]?.id ?? "");
+      })
+      .catch(() => { if (!cancelled) setRuns([]); });
+    return () => { cancelled = true; };
+  }, [id, refresh]);
 
   const attempt = useMemo(
     () => run?.attempts.find((item) => item.id === selected) ?? null,
@@ -82,6 +102,22 @@ export default function RunDetailPage() {
       setBaselineError(errorMessage(value));
     } finally {
       setBaselineBusy(false);
+    }
+  }
+
+  async function compare() {
+    if (!baselineId || comparing) return;
+    setComparing(true);
+    setCompareError(null);
+    try {
+      const result = await api<{ comparison: EvalComparison }>(
+        `/api/eval-runs/${encodeURIComponent(id)}/compare?baseline=${encodeURIComponent(baselineId)}`,
+      );
+      setComparison(result.comparison);
+    } catch (value) {
+      setCompareError(errorMessage(value));
+    } finally {
+      setComparing(false);
     }
   }
 
@@ -126,6 +162,53 @@ export default function RunDetailPage() {
           </div>
           <span className="muted small">{formatDate(run.createdAt)}</span>
         </div>
+      </section>
+      <section className="panel">
+        <div className="panel-head">
+          <div><h2>Compare</h2><p className="muted">Against a completed baseline run.</p></div>
+          {comparison && (
+            <span className="muted small">
+              {comparison.regressed} regressed · {comparison.fixed} fixed · {comparison.unchanged} unchanged
+            </span>
+          )}
+        </div>
+        <div className="config-grid">
+          <label className="field">
+            <span className="field-label">Baseline</span>
+            <select className="select" value={baselineId} onChange={(event) => { setBaselineId(event.target.value); setComparison(null); }}>
+              {runs.map((item) => <option key={item.id} value={item.id}>{shortId(item.id)} · {formatDate(item.createdAt)}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">&nbsp;</span>
+            <button className="button" onClick={compare} disabled={!baselineId || comparing}>
+              {comparing ? "Comparing…" : "Compare"}
+            </button>
+          </label>
+        </div>
+        {runs.length === 0 && <p className="muted small">No completed runs to compare.</p>}
+        {compareError && <ErrorBox message={compareError} />}
+        {comparison && (
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="table">
+              <thead><tr><th>Case</th><th>Baseline</th><th>Candidate</th><th>Status</th></tr></thead>
+              <tbody>
+                {comparison.cases.map((item) => (
+                  <tr key={item.caseKey}>
+                    <td><span>{item.caseName}</span><div className="muted small mono">{item.caseKey}</div></td>
+                    <td>{item.baseline}</td>
+                    <td>{item.candidate}</td>
+                    <td>
+                      <span className={`badge ${item.status === "fixed" ? "passed" : item.status === "regressed" ? "failed" : item.status === "new" ? "running" : "neutral"}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       <section className="panel">
         <div className="panel-head"><div><h2>Attempts</h2><p className="muted">Select an attempt to inspect its transcript and grades.</p></div></div>
