@@ -451,6 +451,8 @@ export interface EvalAttempt {
   caseName: string;
   severity: string;
   tags: string[];
+  turns: string[];
+  graders: Array<{ type: string; [key: string]: unknown }>;
   grades: EvalGrade[];
 }
 
@@ -531,4 +533,111 @@ export interface JudgeCalibration {
   reviewed: number;
   agreed: number;
   agreement: number | null;
+}
+
+export interface EvalPassRateInterval {
+  low: number;
+  high: number;
+  confidence: 0.95;
+}
+
+export interface EvalCaseInsight {
+  caseKey: string;
+  caseName: string;
+  severity: string;
+  tags: string[];
+  attempts: number;
+  graded: number;
+  passed: number;
+  failed: number;
+  passRate: number | null;
+  passAtK: boolean | null;
+  passPowerK: boolean | null;
+  averageScore: number | null;
+  averageLatencyMs: number | null;
+  tokens: number;
+  turns: number;
+  toolCalls: number;
+}
+
+export interface EvalGraderInsight {
+  criterion: string;
+  graderType: string;
+  passed: number;
+  failed: number;
+  averageScore: number | null;
+  representativeFailure: string | null;
+}
+
+export interface EvalToolInsight {
+  name: string;
+  calls: number;
+  failed: number;
+}
+
+export interface EvalFailureInsight {
+  caseKey: string;
+  caseName: string;
+  attempt: number;
+  attemptId: string;
+  criterion: string;
+  graderType: string;
+  score: number | null;
+  rationale: string | null;
+  evidence: Record<string, unknown>;
+}
+
+export interface EvalRunInsights {
+  summary: EvalRunSummary;
+  outcomes: {
+    casesPassed: number;
+    casesTotal: number;
+    attemptsPassed: number;
+    attemptsGraded: number;
+    averageScore: number | null;
+    passRateInterval: EvalPassRateInterval | null;
+  };
+  totals: {
+    turns: number;
+    operations: number;
+    toolCalls: number;
+    modelCalls: number;
+    failedOperations: number;
+    events: number;
+  };
+  cases: EvalCaseInsight[];
+  graders: EvalGraderInsight[];
+  tools: EvalToolInsight[];
+  failures: EvalFailureInsight[];
+}
+
+export interface EvalJobHistoryEntry {
+  runId: string;
+  batchId: string;
+  status: string;
+  k: number;
+  createdAt: string;
+  cases: number;
+  attempts: number;
+  passRate: number | null;
+  passAtK: number | null;
+  passPowerK: number | null;
+}
+
+export interface EvalJobHistory {
+  total: number;
+  jobs: EvalJobHistoryEntry[];
+}
+
+export interface EvalArtifactFile {
+  path: string;
+  size: number;
+}
+
+export interface EvalArtifactIndex {
+  runId: string;
+  jobName: string;
+  directory: string;
+  generatedAt: string | null;
+  files: EvalArtifactFile[];
 }

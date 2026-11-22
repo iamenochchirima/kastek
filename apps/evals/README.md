@@ -132,8 +132,14 @@ the way to exercise product tools and platform behaviour.
 ## Evaluation harness
 
 - **Datasets** lists versioned case sets. A dataset detail shows each version, its cases and a JSON editor for turns, graders, tags and severity. New versions copy the current cases so an in-use version stays immutable.
-- **Runs** starts a dataset against one or more agents, with `k` attempts and a searchable judge model picker. The list shows the batch id.
-- **Run detail** shows pass rate, `pass@k`, `pass^k`, latency and tokens; every attempt with its transcript, trace and grade evidence; a failures-only filter; baseline marking; comparison; judge calibration reviews; and **Save as case** to add the attempt's user turns to a new dataset version.
-- **Compare** selects a completed baseline run and reports fixed, regressed and unchanged cases with a judge score delta. Regressions are listed first.
+- **Jobs** starts a dataset against one or more agents, with `k` trials and a searchable judge model picker. The list shows the batch id.
+- **Job detail** has tabs:
+  - **Summary** — pass rate with a Wilson 95% interval, `pass@k`, `pass^k`, case outcomes, verifier counts, tool usage, failures and recent job history.
+  - **Trials** — every trial with its trajectory, verifier evidence, transcript and config. A failures-only filter selects failing trials. **Save as case** adds the trial's user turns to a new dataset version.
+  - **Compare** — a completed baseline and fixed, regressed and unchanged cases with judge score deltas. Regressions are listed first.
+  - **Calibration** — judge review agreement, when judge grades exist.
+  - **Config** — the resolved config and lock.
+  - **Artifacts** — the job bundle file tree, sizes and downloads, with generate/regenerate for terminal jobs.
+- **Trial tabs** are **Trajectory**, **Verifier**, **Transcript** and **Config**.
 
-API routes mirror the within-client paths: `/api/eval-agents`, `/api/judge-models`, `/api/eval-datasets`, `/api/eval-runs`, `/api/eval-runs/:id/compare`, `/api/eval-runs/:id/calibration`, `/api/eval-grades/:id/review` and `/api/eval-runs/:id/attempts/:attemptId/case`.
+API routes mirror the within-client paths: `/api/eval-agents`, `/api/judge-models`, `/api/eval-datasets`, `/api/eval-runs`, `/api/eval-runs/:id/compare`, `/api/eval-runs/:id/calibration`, `/api/eval-runs/:id/insights`, `/api/eval-runs/:id/history`, `/api/eval-runs/:id/artifacts`, `/api/eval-runs/:id/artifacts/file`, `/api/eval-grades/:id/review` and `/api/eval-runs/:id/attempts/:attemptId/case`.

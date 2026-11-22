@@ -59,6 +59,39 @@ async function service<T>(path: string, init: ServiceInit = {}): Promise<T> {
   return value as T;
 }
 
+async function serviceFile(path: string): Promise<{
+  content: Buffer;
+  contentType: string;
+  contentDisposition: string | null;
+}> {
+  if (!operatorToken) {
+    throw new ServiceError(503, "EVALS_OPERATOR_TOKEN is not configured for the client server");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${serviceUrl}${path}`, {
+      headers: { authorization: `Bearer ${operatorToken}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new ServiceError(502, `Evaluation service is unreachable at ${serviceUrl}`);
+  }
+  if (!response.ok) {
+    const raw = await response.text();
+    let value: unknown = null;
+    try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
+    const error = value && typeof value === "object" && "error" in value
+      ? String((value as { error: unknown }).error)
+      : `Evaluation service returned ${response.status}`;
+    throw new ServiceError(response.status, error);
+  }
+  return {
+    content: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") ?? "application/octet-stream",
+    contentDisposition: response.headers.get("content-disposition"),
+  };
+}
+
 async function sandboxSummary(detail: Omit<SandboxDetail, "counts" | "agents" | "sessions" | "outcomes">): Promise<SandboxSummary> {
   const id = encodeURIComponent(detail.sandbox.id);
   const [agents, sessions, outcomes] = await Promise.all([
@@ -231,6 +264,38 @@ app.post("/api/eval-runs/:id/baseline", async (request) => {
 app.get("/api/eval-runs/:id/calibration", async (request) => {
   const { id } = request.params as { id: string };
   return service(`/v1/eval-runs/${encodeURIComponent(id)}/calibration`);
+});
+app.get("/api/eval-runs/:id/insights", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/insights`);
+});
+app.get("/api/eval-runs/:id/history", async (request) => {
+  const { id } = request.params as { id: string };
+  const { limit } = request.query as { limit?: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/history${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);
+});
+app.get("/api/eval-runs/:id/artifacts", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/artifacts`);
+});
+app.post("/api/eval-runs/:id/artifacts", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-runs/${encodeURIComponent(id)}/artifacts`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+  return reply.code(201).send(value);
+});
+app.get("/api/eval-runs/:id/artifacts/file", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const { path } = request.query as { path?: string };
+  if (!path) throw new ServiceError(400, "path is required");
+  const file = await serviceFile(
+    `/v1/eval-runs/${encodeURIComponent(id)}/artifacts/file?path=${encodeURIComponent(path)}`,
+  );
+  reply.type(file.contentType);
+  if (file.contentDisposition) reply.header("content-disposition", file.contentDisposition);
+  return reply.send(file.content);
 });
 app.post("/api/eval-grades/:id/review", async (request, reply) => {
   const { id } = request.params as { id: string };

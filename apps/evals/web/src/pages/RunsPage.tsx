@@ -116,27 +116,27 @@ export default function RunsPage() {
   }
 
   if (error) return <ErrorBox message={error} />;
-  if (!runs) return <Loading label="Loading runs" />;
+  if (!runs) return <Loading label="Loading jobs" />;
 
   return (
     <>
       <PageHeader
         eyebrow="Evaluation"
-        title="Runs"
-        description="Dataset runs against sandbox and API agents."
+        title="Jobs"
+        description="Evaluation jobs against sandbox and API agents."
         actions={<button className="button" onClick={openCreate} disabled={!versions.length}><Plus size={15} /> New run</button>}
       />
       <section className="stat-grid">
-        <StatCard label="Runs" value={runs.length} hint={`${runs.filter((run) => run.status === "running").length} running`} icon={<FlaskConical size={16} />} />
+        <StatCard label="Jobs" value={runs.length} hint={`${runs.filter((run) => run.status === "running").length} running`} icon={<FlaskConical size={16} />} />
         <StatCard label="Baselines" value={runs.filter((run) => run.baseline).length} hint="Comparison anchors" icon={<FlaskConical size={16} />} />
       </section>
       {runs.length === 0 ? (
-        <section className="panel"><EmptyState title="No runs yet" /></section>
+        <section className="panel"><EmptyState title="No jobs yet" /></section>
       ) : (
         <section className="panel">
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Run</th><th>Batch</th><th>Agent</th><th>Dataset</th><th>k</th><th>Status</th><th>Created</th></tr></thead>
+              <thead><tr><th>Job</th><th>Batch</th><th>Agent</th><th>Dataset</th><th>k</th><th>Status</th><th>Created</th></tr></thead>
               <tbody>
                 {runs.map((run) => {
                   const dataset = run.manifest.dataset as Record<string, unknown> | undefined;
