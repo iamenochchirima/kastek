@@ -77,6 +77,8 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const detail = await comments.get(f.scope, f.agent.id, summary!.id);
     expect(detail.state).toBe("replied");
     expect(detail.replies.some(reply => reply.state === "draft")).toBe(false);
+    await expect(comments.reply(f.scope, f.agent.id, summary!.id, { body: "Second reply", requestKey: randomUUID() }))
+      .rejects.toMatchObject({ code: "COMMENT_ALREADY_REPLIED" });
   });
   it("records rejected and unknown reply outcomes without retrying", async () => {
     const f = await fixture("instagram");

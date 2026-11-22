@@ -26,10 +26,23 @@ export function registerChannelCommentRoutes(app: FastifyInstance, options: {
   });
   app.post(`${base}/:commentId/draft`, async request => {
     const { agentId, commentId } = params(request);
-    return { reply: await options.comments.draftReply(await options.resolveScope(request), agentId, commentId) };
+    const scope = await options.resolveScope(request);
+    const reply = await options.comments.draftReply(scope, agentId, commentId);
+    request.log.info({ event: "agents.social_comment.drafted", organizationId: scope.organizationId, agentId, commentId, replyId: reply.id }, "Comment draft created");
+    return { reply };
   });
   app.post(`${base}/:commentId/replies`, async request => {
     const { agentId, commentId } = params(request);
-    return { reply: await options.comments.reply(await options.resolveScope(request), agentId, commentId, request.body) };
+    const scope = await options.resolveScope(request);
+    try {
+      const reply = await options.comments.reply(scope, agentId, commentId, request.body);
+      request.log.info({ event: "agents.social_comment.replied", organizationId: scope.organizationId, agentId, commentId,
+        replyId: reply.id, outcome: reply.state }, "Comment reply recorded");
+      return { reply };
+    } catch (error) {
+      request.log.warn({ event: "agents.social_comment.reply_failed", organizationId: scope.organizationId, agentId, commentId,
+        error_code: error instanceof Error && "code" in error ? String((error as { code?: unknown }).code) : "unknown" }, "Comment reply failed");
+      throw error;
+    }
   });
 }

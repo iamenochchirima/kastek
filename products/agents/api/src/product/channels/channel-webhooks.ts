@@ -92,6 +92,7 @@ export async function registerChannelWebhooks(app: FastifyInstance,options:{chan
           if(!options.comments)throw new PlatformError("CHANNEL_COMMENTS_UNAVAILABLE",503,"Comment ingestion is unavailable");
           if(kind!=="facebook"&&kind!=="instagram")throw new PlatformError("CHANNEL_WEBHOOK_INVALID",400,"Invalid comment provider");
           await options.comments.ingest(kind,comments,profile?.mode,profile?metaSetupProfileDigest(profile):undefined);
+          request.log.info({event:"agents.channel.comment.ingest",provider:kind,outcome:"accepted",admitted_events:comments.length},"Channel comments ingested");
         }
         return reply.code(200).send({received:true});
       } catch(error) {
