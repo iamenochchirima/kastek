@@ -40,6 +40,11 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
 
   app.get(`${base}/:scheduleId/occurrences`, async (request) => ({ occurrences: await service.occurrences(await scope(request), id(request)) }));
 
+  app.post(`${base}/:scheduleId/dry-run`, async (request) => {
+    await service.get(await scope(request), id(request));
+    return runtime.dryRun(id(request));
+  });
+
   app.post(`${base}/:scheduleId/run-now`, async (request) => {
     const current = await service.get(await scope(request), id(request));
     if (current.state !== "active") throw new PlatformError("SCHEDULE_INACTIVE", 409, "Only an active schedule can run now");
