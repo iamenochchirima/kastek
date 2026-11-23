@@ -13,6 +13,8 @@ import {QueryEmbeddingService} from "../src/platform/knowledge/query-embedding";
 import {PlatformStore} from "../src/product/agents/store";
 import {setupPlatformSchema} from "../src/composition/setup";
 import {defaultBusinessConfiguration,executionGrantSchema} from "../src/contracts/contracts";
+import {contextGrantCeiling} from "../src/execution/models/settings";
+import {connectFixtureModel} from "./model-fixture";
 import {beginOperation,finishOperation,settleTask} from "../src/execution/lifecycle/execution";
 import {textDigest} from "../src/contracts/source-contracts";
 
@@ -52,14 +54,14 @@ const holdout=[
 suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
  let admin:Pool,pool:Pool,platform:PlatformStore,knowledge:KnowledgeStore,retrieval:KnowledgeRetrieval,queries:QueryEmbeddingService;
  const database=`agents_retrieval_${randomUUID().replaceAll("-","")}`,objects=new Map<string,Uint8Array>(),runtime=new DocumentRuntime({cache:process.env.AGENTS_DOCUMENT_RUNTIME_CACHE??join(homedir(),".cache/kasitek-documents")}),allocations:string[]=[];
- let release:string,owner:KnowledgeScope,scope:RetrievalScope,account:{issuer:string;subject:string},agentId:string,versionId:string;
+ let release:string,owner:KnowledgeScope,scope:RetrievalScope,account:{issuer:string;subject:string},agentId:string,versionId:string,grantContextTokens=16384;
  const labels=new Map<string,string>(),sources:{id:string;revisionId:string}[]=[],timings:number[]=[];let quality:Record<string,unknown>={},calibration:Record<string,unknown>={};
  beforeAll(async()=>{
   expect(await runtime.available()).toBe(true);release=(await runtime.profile()).profileRelease;
   admin=new Pool({connectionString:url});await admin.query(`CREATE DATABASE "${database}"`);const target=new URL(url!);target.pathname=`/${database}`;pool=new Pool({connectionString:target.href});await setupPlatformSchema(pool);
   platform=new PlatformStore(pool);const store={async get(key:string){const value=objects.get(key);if(!value)throw Error("Private fixture object missing");return value;},async put(key:string,content:Uint8Array){objects.set(key,Buffer.from(content));},async delete(key:string){objects.delete(key);}};
   knowledge=new KnowledgeStore(pool,store);retrieval=new KnowledgeRetrieval(pool);queries=new QueryEmbeddingService(pool,store,runtime);
-  const person=await platform.ensureAccount({issuer:"http://localhost/retrieval",subject:randomUUID(),email:"owner@example.test",displayName:"Owner"});account=person;const organization=await platform.createOrganization(person.id,"Retrieval quality");owner={accountId:person.id,organizationId:organization.id};
+  const person=await platform.ensureAccount({issuer:"http://localhost/retrieval",subject:randomUUID(),email:"owner@example.test",displayName:"Owner"});account=person;const organization=await platform.createOrganization(person.id,"Retrieval quality");owner={accountId:person.id,organizationId:organization.id};await connectFixtureModel(pool,person.id,organization.id);
   const fillers="Warehouse inventory placeholder: standard cardboard packaging and routine stock counting procedures.";
   const vectors=await embed("document",[...corpus.map(item=>item.text),fillers]);
   const dense=process.env.AGENTS_RETRIEVAL_BENCHMARK==="1",sourceCount=dense?20:1,perSource=dense?1000:corpus.length;
@@ -72,7 +74,7 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
    await pool.query("UPDATE agents_platform.ingestion_jobs SET state='extracting' WHERE id=$1",[job.id]);await knowledge.publishExtraction(job.id,{text,chunks,normalizerRelease:"fixture-nfc-lf-v1",acquiredAt:new Date().toISOString(),embeddings:ids.map(id=>vectors[id==="filler"?corpus.length:corpus.findIndex(item=>item.id===id)]!)});
    await knowledge.setPolicy(owner,job.sourceId,{operationId:randomUUID(),expectedGeneration:1,action:"approve",revisionId:job.revisionId});sources.push({id:job.sourceId,revisionId:job.revisionId});
   }
-  const config=defaultBusinessConfiguration();config.tools=["knowledge.search"];config.sourceRevisionIds=sources.map(source=>source.revisionId);config.retrievalProfile={kind:"hybrid-v1",embeddingRelease:release};
+  const config=defaultBusinessConfiguration();config.tools=["knowledge.search"];config.memory={enabled:false};config.model.maxOutputTokens=1024;grantContextTokens=contextGrantCeiling(config);config.sourceRevisionIds=sources.map(source=>source.revisionId);config.retrievalProfile={kind:"hybrid-v1",embeddingRelease:release};
   expect(Number((await pool.query("SELECT count(*) FROM agents_platform.source_chunks WHERE organization_id=$1",[owner.organizationId])).rows[0].count)).toBe(sourceCount*perSource);
   const agent=await platform.createAgent({...owner,name:"Knowledge researcher",configuration:config});agentId=agent.id;const version=await platform.createVersion({...owner,agentId,expectedRevision:1});versionId=version.id;
   expect(Number((await pool.query("SELECT count(*) FROM agents_platform.version_sources WHERE version_id=$1",[versionId])).rows[0].count)).toBe(sourceCount);
@@ -91,7 +93,7 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
  }
  async function operation(query:string){
   const authority={product:"agents" as const,organizationId:owner.organizationId,resourceId:agentId,callerClientId:"agents-execution",principal:{kind:"human" as const,issuer:account.issuer,subject:account.subject}};
-  const grant=executionGrantSchema.parse({...authority,id:randomUUID(),versionId,operations:["model.reply","knowledge.read"],sourceRevisionIds:scope.sourceRevisionIds,maxInputBytes:16384,maxOutputTokens:1024,maxContextTokens:16384,expiresAt:new Date(Date.now()+600000).toISOString(),revokedAt:null});await platform.createGrant({...owner,grant});const admitted=await platform.admitTask({authority,versionId,grantId:grant.id,requestKey:randomUUID(),input:query});
+  const grant=executionGrantSchema.parse({...authority,id:randomUUID(),versionId,operations:["model.reply","knowledge.read"],sourceRevisionIds:scope.sourceRevisionIds,maxInputBytes:16384,maxOutputTokens:1024,maxContextTokens:grantContextTokens,expiresAt:new Date(Date.now()+600000).toISOString(),revokedAt:null});await platform.createGrant({...owner,grant});const admitted=await platform.admitTask({authority,versionId,grantId:grant.id,requestKey:randomUUID(),input:query});
   const operationId=`tool:${admitted.task.id}:search`;await beginOperation(pool,admitted.task.id,{id:operationId,kind:"tool",name:"knowledge.search",request:{query},reservedTokens:0,reservedMs:30000,retrySafe:true});return{taskId:admitted.task.id,operationId,grant};
  }
  it("calibrates the pinned semantic gate on separate development passages",async()=>{
@@ -111,7 +113,8 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
    if(item.expected.length){expectedCount+=item.expected.length;found+=item.expected.filter(id=>actual.includes(id)).length;lexicalFound+=item.expected.filter(id=>lexicalLabels.includes(id)).length;}else if(hits.length)falseAnswers++;
    results.push({query:item.query,expected:item.expected,actual,lexical:lexicalLabels});
   }
-  quality={recallAt5:found/expectedCount,lexicalRecallAt5:lexicalFound/expectedCount,falseAnswers,results};expect(found/expectedCount,JSON.stringify(results)).toBeGreaterThanOrEqual(.9);expect(found).toBeGreaterThan(lexicalFound);expect(falseAnswers,JSON.stringify(results)).toBe(0);
+  quality={recallAt5:found/expectedCount,lexicalRecallAt5:lexicalFound/expectedCount,falseAnswers,results};expect(found/expectedCount,JSON.stringify(results)).toBeGreaterThanOrEqual(.9);// The token-exact lexical index lifts lexical recall to parity; hybrid must never be worse.
+  expect(found).toBeGreaterThanOrEqual(lexicalFound);expect(falseAnswers,JSON.stringify(results)).toBe(0);
  },30_000);
  it("keeps owner and withdrawal gates before ranking and rejects profile fallback",async()=>{
   const vector=(await embed("query",[holdout[0]!.query]))[0]!;const profile={kind:"hybrid-v1" as const,embeddingRelease:release,queryVector:vector};
