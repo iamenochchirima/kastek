@@ -12,6 +12,7 @@ import {setupPlatformSchema} from "../src/composition/setup";
 import {beginOperation,assertCurrentAuthority,loadExecution} from "../src/execution/lifecycle/execution";
 import {defaultBusinessConfiguration,executionGrantSchema,requestDigest} from "../src/contracts/contracts";
 import {textDigest} from "../src/contracts/source-contracts";
+import {listKnowledgeGaps} from "../src/platform/knowledge/gaps";
 
 const url=process.env.AGENTS_TEST_DATABASE_URL;
 (url?describe:describe.skip)("knowledge runtime evidence and bounded source reads with PostgreSQL",()=>{
@@ -77,6 +78,7 @@ const url=process.env.AGENTS_TEST_DATABASE_URL;
   const f=await fixture(),id=await operation(f.task.id,"knowledge.search",{query:"unobtainiumquasar"});expect(await runtime.search(f.task.id,id,"unobtainiumquasar")).toEqual({profile:"lexical-v1",passages:[],omitted:0,outcome:"no_evidence",topScore:null});
   expect((await pool.query("SELECT count(*) FROM agents_platform.evidence_references WHERE task_id=$1",[f.task.id])).rows[0].count).toBe("0");
   expect((await pool.query("SELECT count(*)::int AS count FROM agents_platform.knowledge_gaps WHERE organization_id=$1 AND agent_id=$2",[f.scope.organizationId,f.task.resource_id])).rows[0].count).toBe(1);
+  const gaps=await listKnowledgeGaps(pool,f.scope.organizationId);expect(gaps).toHaveLength(1);expect(gaps[0]!.count).toBe(1);expect(gaps[0]!.topScore).toBeNull();expect(gaps[0]!.digest).toHaveLength(64);
   const hybrid=await fixture(true),hybridId=await operation(hybrid.task.id);await expect(runtime.search(hybrid.task.id,hybridId,"zircon")).rejects.toMatchObject({code:"RETRIEVAL_BACKEND_UNAVAILABLE"});
   const hits=await runtime.retrieval.search({organizationId:hybrid.scope.organizationId,versionId:hybrid.version.id,sourceRevisionIds:[hybrid.job.revisionId]},"Could you explain how the zircon samples should be refrigerated?",{kind:"hybrid-v1",embeddingRelease:"document-processing-v1@"+"a".repeat(64),queryVector:Array.from({length:384},(_,index)=>index===0?1:0)},async db=>assertCurrentAuthority(db,await loadExecution(db,hybrid.task.id)));
   expect(hits[0]!.text).toContain("Zircon refrigeration");expect(hits.length).toBeLessThanOrEqual(5);

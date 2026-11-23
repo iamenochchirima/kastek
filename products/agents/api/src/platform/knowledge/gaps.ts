@@ -20,6 +20,18 @@ export async function recordKnowledgeGap(pool: Pool, input: {
     [randomUUID(), input.organizationId, input.agentId, input.taskId ?? null, digest, text, input.topScore]);
 }
 
+export interface KnowledgeGapSummary { digest: string; query: string | null; count: number; topScore: number | null; lastSeen: string }
+
+/** Most frequent unanswered questions for one organization, newest first on ties. */
+export async function listKnowledgeGaps(pool: Pool, organizationId: string, limit = 50): Promise<KnowledgeGapSummary[]> {
+  const rows = (await pool.query(`SELECT query_digest,max(query_text) AS query,count(*)::int AS count,
+      max(top_score) AS top_score,max(created_at) AS last_seen
+    FROM agents_platform.knowledge_gaps WHERE organization_id=$1
+    GROUP BY query_digest ORDER BY count DESC,last_seen DESC LIMIT $2`, [organizationId, limit])).rows;
+  return rows.map(row => ({ digest: String(row.query_digest), query: row.query ?? null, count: Number(row.count),
+    topScore: row.top_score === null ? null : Number(row.top_score), lastSeen: new Date(row.last_seen).toISOString() }));
+}
+
 export async function pruneKnowledgeGaps(pool: Pool, days = KNOWLEDGE_GAP_RETENTION_DAYS): Promise<number> {
   const result = await pool.query(
     `DELETE FROM agents_platform.knowledge_gaps WHERE created_at < now() - ($1::int * interval '1 day')`, [days]);
