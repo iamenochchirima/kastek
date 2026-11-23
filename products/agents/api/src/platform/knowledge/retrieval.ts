@@ -42,15 +42,23 @@ export class KnowledgeRetrieval {
       ), lexical_query AS (
         SELECT string_agg(quote_literal(term),' | ')::tsquery AS expression
         FROM unnest(tsvector_to_array(to_tsvector('english',$4))) AS terms(term)
+      ), simple_query AS (
+        SELECT string_agg(quote_literal(term),' | ')::tsquery AS expression
+        FROM unnest(tsvector_to_array(to_tsvector('simple',$4))) AS terms(term)
       ), lexical_candidates AS (
-        SELECT id,ts_rank_cd(search_document,q.expression) AS score FROM eligible CROSS JOIN lexical_query q
-        WHERE search_document @@ q.expression
+        SELECT id,greatest(ts_rank_cd(search_document,q.expression),ts_rank_cd(search_document_simple,s.expression)) AS score
+        FROM eligible CROSS JOIN lexical_query q CROSS JOIN simple_query s
+        WHERE search_document @@ q.expression OR search_document_simple @@ s.expression
         ORDER BY score DESC,id LIMIT 20
       ), lexical AS (SELECT id,row_number() OVER(ORDER BY score DESC,id) AS rank FROM lexical_candidates)`;
       const headingBoost = `CROSS JOIN LATERAL (SELECT CASE WHEN sec.heading_path IS NULL THEN 0::float8 ELSE
-        0.05 * (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))) t(term)
-          WHERE to_tsvector('english',sec.heading_path) @@ to_tsquery('english',t.term))::float8
-        / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4)))))::float8 END AS boost) hb`;
+        0.05 * greatest(
+          (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))) t(term)
+            WHERE to_tsvector('english',sec.heading_path) @@ to_tsquery('english',t.term))::float8
+            / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))))),
+          (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('simple',$4))) t(term)
+            WHERE to_tsvector('simple',sec.heading_path) @@ to_tsquery('simple',t.term))::float8
+            / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('simple',$4)))))) END AS boost) hb`;
       let sql: string;
       if (profile.kind === "hybrid-v1") {
         params.push(profile.embeddingRelease, `[${profile.queryVector.join(",")}]`, RETRIEVAL_PROFILE.semanticMinSimilarity);
