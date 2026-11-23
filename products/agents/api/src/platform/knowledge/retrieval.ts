@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
 import { transaction } from "../../infrastructure/database";
 import { assertEmbeddingVector } from "./knowledge";
+import { rerankCandidates, RERANK_PROFILE } from "./rerank";
 
 export interface RetrievalScope { organizationId: string; versionId: string; sourceRevisionIds: string[] }
 export type RetrievalProfile = { kind: "lexical-v1" } | { kind: "hybrid-v1"; embeddingRelease: string; queryVector: number[] };
@@ -11,9 +12,9 @@ export interface RetrievalHit { chunkId: string; sourceId: string; revisionId: s
   sectionId: string | null; sectionOrdinal: number | null; sectionPart: number | null; headingPath: string | null }
 /** Sections are returned whole: a hit list is a section list, not a window list. */
 export const RETRIEVAL_PROFILE = Object.freeze({ fusionK: 60, candidatesPerMethod: 20, candidateChunks: 40, maxSections: 4, maxPassages: 8,
-  maxBytes: 8192, perSectionBytes: 4096, maxHits: 5, semanticMinSimilarity: 0.5, version: "hybrid-rrf60-v2" });
+  maxBytes: 8192, perSectionBytes: 4096, maxHits: 5, semanticMinSimilarity: 0.5, rerank: RERANK_PROFILE.version, version: "hybrid-rrf60-rerank-v1" });
 
-interface CandidateRow { id: string; revision_id: string; rank_score: number; section_id: string | null; section_ordinal: number | null;
+interface CandidateRow { id: string; revision_id: string; rank_score: number; content: string; section_id: string | null; section_ordinal: number | null;
   parent_ordinal: number | null; heading_path: string | null; part: number | null; chars: number | null; parent_chars: number | null }
 
 const sectionKey = (revisionId: string, ordinal: number) => `${revisionId}:${ordinal}`;
@@ -71,7 +72,7 @@ export class KnowledgeRetrieval {
         fused AS (SELECT id,sum(score) AS score FROM (
           SELECT id,1.0/(60+rank) AS score FROM lexical UNION ALL SELECT id,1.0/(60+rank) AS score FROM semantic
         ) candidates GROUP BY id)
-        SELECT c.id,c.revision_id,f.score + hb.boost AS rank_score,
+        SELECT c.id,c.revision_id,c.content,f.score + hb.boost AS rank_score,
           sec.id AS section_id,sec.ordinal AS section_ordinal,sec.parent_ordinal,sec.heading_path,sec.part,sec.chars,
           par.chars AS parent_chars
         FROM fused f JOIN eligible c ON c.id=f.id
@@ -84,7 +85,7 @@ export class KnowledgeRetrieval {
         ${headingBoost}
         ORDER BY rank_score DESC,c.id LIMIT ${RETRIEVAL_PROFILE.candidateChunks}`;
       } else sql = `${scoped}
-        SELECT c.id,c.revision_id,1.0/(60+l.rank) + hb.boost AS rank_score,
+        SELECT c.id,c.revision_id,c.content,1.0/(60+l.rank) + hb.boost AS rank_score,
           sec.id AS section_id,sec.ordinal AS section_ordinal,sec.parent_ordinal,sec.heading_path,sec.part,sec.chars,
           par.chars AS parent_chars
         FROM lexical l JOIN eligible c ON c.id=l.id
@@ -97,11 +98,13 @@ export class KnowledgeRetrieval {
         ${headingBoost}
         ORDER BY rank_score DESC,c.id LIMIT ${RETRIEVAL_PROFILE.candidateChunks}`;
       const candidates = (await db.query(sql, params)).rows as CandidateRow[];
+      const ordered = rerankCandidates(query, candidates.map(row => ({ ...row, text: row.content,
+        headingPath: row.heading_path, fusedScore: Number(row.rank_score) })));
       const leafScore = new Map<string, number>(), leafParent = new Map<string, string | null>(), parentFits = new Map<string, boolean>();
-      for (const row of candidates) {
+      for (const row of ordered) {
         if (!row.section_id || row.section_ordinal === null) continue;
         const key = sectionKey(row.revision_id, row.section_ordinal);
-        leafScore.set(key, Math.max(leafScore.get(key) ?? 0, Number(row.rank_score)));
+        leafScore.set(key, Math.max(leafScore.get(key) ?? 0, row.rerankScore));
         const parent = row.parent_ordinal === null ? null : sectionKey(row.revision_id, row.parent_ordinal);
         leafParent.set(key, parent);
         if (parent) {
@@ -124,7 +127,7 @@ export class KnowledgeRetrieval {
       }
       const chosen = [...selected.entries()].sort((left, right) => right[1] - left[1]).slice(0, RETRIEVAL_PROFILE.maxSections);
       if (!chosen.length) {
-        const ids = candidates.slice(0, RETRIEVAL_PROFILE.maxHits).map(row => row.id);
+        const ids = ordered.slice(0, RETRIEVAL_PROFILE.maxHits).map(row => row.id);
         if (!ids.length) return [];
         const rows = (await db.query(`SELECT c.id,r.source_id,c.revision_id,src.generation,src.title,
             c.start_offset,c.end_offset,c.page,c.content,c.content_digest,r.acquired_at
@@ -133,7 +136,7 @@ export class KnowledgeRetrieval {
           JOIN agents_platform.sources src ON src.id=r.source_id AND src.organization_id=r.organization_id
           WHERE c.organization_id=$1 AND c.id=ANY($2::uuid[])`, [scope.organizationId, ids])).rows;
         const order = new Map(ids.map((id, index) => [id, index]));
-        const score = new Map(candidates.map(row => [row.id, Number(row.rank_score)]));
+        const score = new Map(ordered.map(row => [row.id, row.rerankScore]));
         return rows.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0)).map(row => ({
           chunkId: row.id, sourceId: row.source_id, revisionId: row.revision_id, sourceGeneration: Number(row.generation),
           title: row.title, start: Number(row.start_offset), end: Number(row.end_offset),

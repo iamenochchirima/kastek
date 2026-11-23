@@ -6,7 +6,8 @@ import { isCustomerPrincipal, PlatformError } from "../../contracts/contracts";
 import { EvidenceStore,type EvidencePassage } from "../../execution/context/evidence";
 import { assertCurrentAuthority,loadExecution } from "../../execution/lifecycle/execution";
 import type { QueryEmbeddingService } from "./query-embedding";
-import { KnowledgeRetrieval,type RetrievalHit } from "./retrieval";
+import { KnowledgeRetrieval,RETRIEVAL_PROFILE,type RetrievalHit } from "./retrieval";
+import { RERANK_PROFILE } from "./rerank";
 
 export interface EvidenceSnippet { evidenceId: string; label: string; citation: string; sourceId: string | null; revisionId: string | null;
   title: string; page: number | null; acquiredAt: string; start: number; end: number; text: string;
@@ -46,11 +47,17 @@ export class KnowledgeRuntime implements KnowledgeContextReader, KnowledgeRuntim
       if (!this.embeddings) throw new PlatformError("RETRIEVAL_BACKEND_UNAVAILABLE", 503, "Semantic retrieval is unavailable");
       vector = (await this.embeddings.embed({ taskId, operationId, profileRelease: config.retrievalProfile.embeddingRelease, query })).vector;
     }
+    const startedAt = Date.now();
     const hits = await this.retrieval.search({ organizationId: execution.task.organization_id, versionId: execution.task.version_id,
       sourceRevisionIds: config.sourceRevisionIds }, query,
     profile ?? { kind: "hybrid-v1", embeddingRelease: config.retrievalProfile.kind === "hybrid-v1" ? config.retrievalProfile.embeddingRelease : "", queryVector: vector! },
     async db => { await assertCurrentAuthority(db, await loadExecution(db, taskId)); });
-    const observation: KnowledgeObservation = { profile: config.retrievalProfile.kind, passages: [], omitted: hits.length };
+    const topScore = hits.length ? Math.max(...hits.map(hit => hit.rankScore)) : null;
+    const outcome = topScore !== null && topScore >= RERANK_PROFILE.evidenceFloor ? "supported" as const : "no_evidence" as const;
+    console.log(JSON.stringify({ event: "knowledge.retrieval", organizationId: execution.task.organization_id, taskId, operationId,
+      profile: config.retrievalProfile.kind, rerank: RETRIEVAL_PROFILE.rerank, candidates: hits.length, outcome, topScore,
+      durationMs: Date.now() - startedAt }));
+    const observation: KnowledgeObservation = { profile: config.retrievalProfile.kind, passages: [], omitted: hits.length, outcome, topScore };
     for (const [index, hit] of hits.entries()) {
       const remaining = 8192 - Buffer.byteLength(JSON.stringify(observation));
       if (remaining < 900) break;
