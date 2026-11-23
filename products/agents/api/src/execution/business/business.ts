@@ -261,7 +261,7 @@ async function pendingActionFor(pool:Pool,task:{conversation_id:string;turn_sequ
 
 /** Conservative rendered estimate for a knowledge passage, including its message wrapper. */
 function capKnowledge(observation:KnowledgeObservation,maxTokens:number):KnowledgeObservation{
-  if(maxTokens<=0)return{...observation,passages:[],omitted:observation.omitted+observation.passages.length};
+  if(maxTokens<=0)return{...observation,passages:[],omitted:observation.omitted+observation.passages.length,outcome:"no_evidence",topScore:null};
   let used=0;const passages=[];
   for(const passage of observation.passages){
     const content=`[${passage.label}] ${passage.title} (${passage.acquiredAt})\n${passage.text}`;
@@ -269,7 +269,8 @@ function capKnowledge(observation:KnowledgeObservation,maxTokens:number):Knowled
     if(used+estimate>maxTokens)break;
     used+=estimate;passages.push(passage);
   }
-  return{...observation,passages,omitted:observation.omitted+observation.passages.length-passages.length};
+  return{...observation,passages,omitted:observation.omitted+observation.passages.length-passages.length,
+    ...(passages.length?{}:{outcome:"no_evidence" as const,topScore:null})};
 }
 
 async function buildSnapshot(pool: Pool, taskId: string, step: number, working: ContextGroup[], summary: ContextSource | undefined,

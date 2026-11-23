@@ -53,7 +53,7 @@ function define(input: Pick<Definition, "id" | "kind" | "name" | "description" |
 }
 // Only local reviewed metadata establishes these identities. Remote descriptions never merge into it.
 const reviewedDefinitions = [
-  define({ id: "knowledge-search", kind: "builtin", name: "Search knowledge", description: "Find passages in approved knowledge.", purposes: ["faq", "customer-service", "research"], tools: ["knowledge.search"] }),
+  define({ id: "knowledge-search", kind: "builtin", name: "Search knowledge", description: "Find passages in approved knowledge. When the result reports no_evidence, the knowledge does not support an answer; say so instead of guessing.", purposes: ["faq", "customer-service", "research"], tools: ["knowledge.search"] }),
   define({ id: "knowledge-read", kind: "builtin", name: "Read knowledge", description: "Read approved knowledge passages.", purposes: ["faq", "customer-service", "research"], tools: ["knowledge.read"] }),
   define({ id: "human-handoff", kind: "builtin", name: "Human support", description: "Request human support in the shared inbox.", purposes: ["faq", "customer-service"], tools: ["channel.request_handoff", "support.request_handoff_v2"] }),
 
