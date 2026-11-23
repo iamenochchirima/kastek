@@ -46,6 +46,17 @@ export function registerKnowledgeRoutes(app: FastifyInstance, options: { knowled
       hits: hits.map(hit => ({ sourceId: hit.sourceId, revisionId: hit.revisionId, title: hit.title, text: hit.text.slice(0, 1200),
         start: hit.start, page: hit.page, rankScore: hit.rankScore })) };
   });
+  /** Owner-facing view of questions the corpus could not support, grouped by query digest. */
+  app.get(`${base}/gaps`, async request => {
+    const scope = await options.resolveScope(request);
+    await requireKnowledgeMember(options.knowledge.pool, scope, true);
+    const rows = (await options.knowledge.pool.query(`SELECT query_digest,max(query_text) AS query,count(*)::int AS count,
+        max(top_score) AS top_score,max(created_at) AS last_seen
+      FROM agents_platform.knowledge_gaps WHERE organization_id=$1
+      GROUP BY query_digest ORDER BY count DESC,last_seen DESC LIMIT 50`, [scope.organizationId])).rows;
+    return { gaps: rows.map(row => ({ digest: row.query_digest, query: row.query ?? null, count: Number(row.count),
+      topScore: row.top_score === null ? null : Number(row.top_score), lastSeen: new Date(row.last_seen).toISOString() })) };
+  });
   const common = { operationId: z.string().min(1).max(128), title: z.string().trim().min(1).max(200), sourceId: z.uuid().optional() };
   app.post(`${base}/imports`, { bodyLimit: 14_100_000 }, async (request, reply) => {
     const scope = await options.resolveScope(request);
