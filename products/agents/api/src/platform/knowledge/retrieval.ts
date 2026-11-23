@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
 import { transaction } from "../../infrastructure/database";
 import { assertEmbeddingVector } from "./knowledge";
-import { rerankCandidates, RERANK_PROFILE } from "./rerank";
+import { queryTerms, rerankCandidates, RERANK_PROFILE } from "./rerank";
 
 export interface RetrievalScope { organizationId: string; versionId: string; sourceRevisionIds: string[] }
 export type RetrievalProfile = { kind: "lexical-v1" } | { kind: "hybrid-v1"; embeddingRelease: string; queryVector: number[] };
@@ -30,7 +30,7 @@ export class KnowledgeRetrieval {
     return transaction(this.pool, async db => {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR SHARE", [scope.organizationId]);
       await authorize(db);
-      const params: unknown[] = [scope.organizationId, scope.versionId, scope.sourceRevisionIds, query];
+      const params: unknown[] = [scope.organizationId, scope.versionId, scope.sourceRevisionIds, query, queryTerms(query)];
       const scoped = `WITH eligible AS MATERIALIZED (
         SELECT c.*,s.id AS source_id,s.generation,s.title,r.acquired_at,r.embedding_release
         FROM agents_platform.source_chunks c
@@ -44,7 +44,7 @@ export class KnowledgeRetrieval {
         FROM unnest(tsvector_to_array(to_tsvector('english',$4))) AS terms(term)
       ), simple_query AS (
         SELECT string_agg(quote_literal(term),' | ')::tsquery AS expression
-        FROM unnest(tsvector_to_array(to_tsvector('simple',$4))) AS terms(term)
+        FROM unnest($5::text[]) AS terms(term)
       ), lexical_candidates AS (
         SELECT id,greatest(ts_rank_cd(search_document,q.expression),ts_rank_cd(search_document_simple,s.expression)) AS score
         FROM eligible CROSS JOIN lexical_query q CROSS JOIN simple_query s
@@ -56,9 +56,9 @@ export class KnowledgeRetrieval {
           (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))) t(term)
             WHERE to_tsvector('english',sec.heading_path) @@ to_tsquery('english',t.term))::float8
             / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))))),
-          (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('simple',$4))) t(term)
+          (SELECT count(*) FROM unnest($5::text[]) t(term)
             WHERE to_tsvector('simple',sec.heading_path) @@ to_tsquery('simple',t.term))::float8
-            / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('simple',$4)))))) END AS boost) hb`;
+            / greatest(1,(SELECT count(*) FROM unnest($5::text[])))) END AS boost) hb`;
       let sql: string;
       if (profile.kind === "hybrid-v1") {
         params.push(profile.embeddingRelease, `[${profile.queryVector.join(",")}]`, RETRIEVAL_PROFILE.semanticMinSimilarity);
@@ -72,9 +72,9 @@ export class KnowledgeRetrieval {
             WHERE c.revision_id=r.id AND (e.chunk_id IS NULL OR e.embedding_release<>$4)))`, [scope.organizationId, scope.versionId, scope.sourceRevisionIds, profile.embeddingRelease])).rows[0];
         if (Number(available.missing)) throw new PlatformError("RETRIEVAL_BACKEND_UNAVAILABLE", 503, "The selected knowledge index is unavailable");
         sql = `${scoped}, semantic_candidates AS (
-          SELECT c.id,(e.embedding <=> $6::public.vector) AS distance FROM eligible c
+          SELECT c.id,(e.embedding <=> $7::public.vector) AS distance FROM eligible c
           JOIN agents_platform.chunk_embeddings e ON e.chunk_id=c.id AND e.organization_id=c.organization_id
-          WHERE e.embedding_release=$5 AND c.embedding_release=$5 AND (e.embedding <=> $6::public.vector)<=1-$7::double precision
+          WHERE e.embedding_release=$6 AND c.embedding_release=$6 AND (e.embedding <=> $7::public.vector)<=1-$8::double precision
           ORDER BY distance,c.id LIMIT 20
         ), semantic AS (SELECT id,row_number() OVER(ORDER BY distance,id) AS rank FROM semantic_candidates),
         fused AS (SELECT id,sum(score) AS score FROM (
