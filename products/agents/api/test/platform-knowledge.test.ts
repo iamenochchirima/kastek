@@ -2,7 +2,9 @@ import {dropClosedTestDatabase} from "./support/database-cleanup";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { KnowledgeStore, type KnowledgeScope } from "../src/platform/knowledge/knowledge";
+import { KnowledgeStore, requireKnowledgeMember, type KnowledgeScope } from "../src/platform/knowledge/knowledge";
+import { KnowledgeRetrieval } from "../src/platform/knowledge/retrieval";
+import { defaultBusinessConfiguration } from "../src/contracts/contracts";
 import { PlatformStore } from "../src/product/agents/store";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { textDigest, type IngestionJob } from "../src/contracts/source-contracts";
@@ -123,5 +125,26 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(store.setPolicy(scope, jobs[1]!.sourceId, { operationId: randomUUID(), expectedGeneration: 1, action: "withdraw" })).rejects.toMatchObject({ code: "SOURCE_POLICY_CONFLICT" });
     await start(jobs[1]!);
     await expect(store.publishExtraction(jobs[1]!.id, extraction(jobs[1]!))).rejects.toMatchObject({ code: "INGESTION_INVALIDATED" });
+  });
+
+  it("matches isiZulu and Afrikaans tokens through the token-exact index", async () => {
+    const scope = await fixture();
+    const text = "Umphakathi uyasebenza eKapa. Die winkel is Maandag oop vir die gemeenskap.";
+    const job = await store.admitUpload(scope, { operationId: randomUUID(), title: "Gemeenskapsgids", contentType: "text/plain",
+      content: Buffer.from(text), parserRelease: "document-v1" });
+    await start(job);
+    await store.publishExtraction(job.id, extraction(job, text));
+    await store.setPolicy(scope, job.sourceId, { operationId: randomUUID(), expectedGeneration: 1, action: "approve", revisionId: job.revisionId });
+    const indexed = (await pool.query("SELECT search_document_simple IS NOT NULL AS token_index FROM agents_platform.source_chunks WHERE revision_id=$1", [job.revisionId])).rows[0];
+    expect(indexed.token_index).toBe(true);
+    const configuration = defaultBusinessConfiguration(); configuration.sourceRevisionIds = [job.revisionId]; configuration.tools = ["knowledge.search"];
+    const agent = await platform.createAgent({ ...scope, name: "Gids", configuration });
+    const version = await platform.createVersion({ ...scope, agentId: agent.id, expectedRevision: 1 });
+    const retrieval = new KnowledgeRetrieval(pool);
+    for (const query of ["uyasebenza", "winkel"]) {
+      const hits = await retrieval.search({ organizationId: scope.organizationId, versionId: version.id, sourceRevisionIds: [job.revisionId] },
+        query, { kind: "lexical-v1" }, db => requireKnowledgeMember(db, scope));
+      expect(hits.length, query).toBeGreaterThan(0);
+    }
   });
 });

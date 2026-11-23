@@ -5,6 +5,7 @@ import { KnowledgeStore,requireKnowledgeMember,type KnowledgeScope } from "../..
 import { KnowledgeRetrieval } from "../../platform/knowledge";
 import { agentConfigurationSchema, PlatformError } from "../../contracts/contracts";
 import { knowledgeCapability } from "../../platform/knowledge";
+import { listKnowledgeGaps } from "../../platform/knowledge/gaps";
 
 export function registerKnowledgeRoutes(app: FastifyInstance, options: { knowledge: KnowledgeStore; runtime?: Pick<DocumentRuntime,"available"|"profile">; resolveScope(request: FastifyRequest): Promise<KnowledgeScope> }) {
   const organizationBase = "/api/organizations/:organizationId", base = knowledgeCapability.basePath, params = (request: FastifyRequest) => request.params as Record<string, string>;
@@ -50,12 +51,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, options: { knowled
   app.get(`${base}/gaps`, async request => {
     const scope = await options.resolveScope(request);
     await requireKnowledgeMember(options.knowledge.pool, scope, true);
-    const rows = (await options.knowledge.pool.query(`SELECT query_digest,max(query_text) AS query,count(*)::int AS count,
-        max(top_score) AS top_score,max(created_at) AS last_seen
-      FROM agents_platform.knowledge_gaps WHERE organization_id=$1
-      GROUP BY query_digest ORDER BY count DESC,last_seen DESC LIMIT 50`, [scope.organizationId])).rows;
-    return { gaps: rows.map(row => ({ digest: row.query_digest, query: row.query ?? null, count: Number(row.count),
-      topScore: row.top_score === null ? null : Number(row.top_score), lastSeen: new Date(row.last_seen).toISOString() })) };
+    return { gaps: await listKnowledgeGaps(options.knowledge.pool, scope.organizationId) };
   });
   const common = { operationId: z.string().min(1).max(128), title: z.string().trim().min(1).max(200), sourceId: z.uuid().optional() };
   app.post(`${base}/imports`, { bodyLimit: 14_100_000 }, async (request, reply) => {
