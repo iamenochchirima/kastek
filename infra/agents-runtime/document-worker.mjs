@@ -5,6 +5,43 @@ const sha=value=>createHash("sha256").update(value).digest("hex");
 const invalid=code=>{const error=new Error(code);error.code=code;throw error;};
 const normalize=text=>text.normalize("NFC").replace(/\r\n?/g,"\n");
 const withinText=text=>{if(Buffer.byteLength(text)>LIMIT.text)invalid("DOCUMENT_TEXT_LIMIT");if(text.includes("\0"))invalid("DOCUMENT_INVALID");return text;};
+const median=values=>{const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]??0;};
+/** Rebuilds lines, headings and table rows from pdfjs text items and their coordinates. */
+function renderPdfPage(items,view){
+ const pageWidth=Math.max(1,Math.abs(view[2]-view[0])),tableGap=Math.max(12,pageWidth*0.03);
+ const entries=items.filter(item=>typeof item.str==="string"&&item.str.length&&Array.isArray(item.transform)).map(item=>{
+  const height=Math.abs(item.height)||10,width=Math.abs(item.width)||item.str.length*height*0.5;
+  return{str:item.str,x:item.transform[4],y:item.transform[5],width,height};
+ });
+ if(!entries.length)return "";
+ const bodyHeight=median(entries.map(entry=>entry.height).filter(height=>height>0))||10;
+ entries.sort((left,right)=>right.y-left.y||left.x-right.x);
+ const lines=[];
+ for(const entry of entries){const line=lines.at(-1);if(line&&Math.abs(line.y-entry.y)<=Math.max(2,entry.height*0.35))line.items.push(entry);else lines.push({y:entry.y,items:[entry]});}
+ const rendered=[];let inTable=false;
+ for(const line of lines){
+  line.items.sort((left,right)=>left.x-right.x);
+  const cells=[];let current="",table=false;
+  for(const [index,entry] of line.items.entries()){
+   const previous=line.items[index-1];
+   if(previous){const gap=entry.x-(previous.x+previous.width);if(gap>=tableGap){table=true;cells.push(current.trim());current="";}else if(gap>1&&!current.endsWith(" ")&&!entry.str.startsWith(" "))current+=" ";}
+   current+=entry.str;
+  }
+  if(current.trim())cells.push(current.trim());
+  const text=cells.join(" ").replace(/\s+/g," ").trim();if(!text)continue;
+  if(table&&cells.length>1){
+   const escaped=cells.map(cell=>cell.replace(/\|/g,"\\|"));
+   rendered.push(`| ${escaped.join(" | ")} |`);
+   if(!inTable)rendered.push(`| ${cells.map(()=>"---").join(" | ")} |`);
+   inTable=true;
+  }else{
+   inTable=false;
+   const heading=Math.max(...line.items.map(entry=>entry.height))>=bodyHeight*1.25&&text.length<=200;
+   rendered.push(heading?`## ${text}`:text);
+  }
+ }
+ return rendered.join("\n");
+}
 async function parse(input){
  const bytes=fs.readFileSync("/input/document.bin");if(!bytes.length||bytes.length>LIMIT.raw)invalid("DOCUMENT_INPUT_LIMIT");
  let values=[];
@@ -24,9 +61,9 @@ async function parse(input){
   const loading=pdfjs.getDocument({data:new Uint8Array(bytes),verbosity:0,isEvalSupported:false,enableXfa:false,disableFontFace:true,useSystemFonts:false,useWasm:false,stopAtErrors:true,disableAutoFetch:true,disableStream:true});
   let document;
   try{document=await loading.promise;if(document.numPages>LIMIT.pages)invalid("DOCUMENT_PAGE_LIMIT");let total=0;
-   for(let page=1;page<=document.numPages;page++){const item=await document.getPage(page),content=await item.getTextContent();let text="";
-    for(const token of content.items){if(typeof token.str==="string")text+=token.str+(token.hasEOL?"\n":" ");if(Buffer.byteLength(text)>LIMIT.text)invalid("DOCUMENT_TEXT_LIMIT");}
-    text=text.trim();total+=Buffer.byteLength(text)+2;if(total>LIMIT.text)invalid("DOCUMENT_TEXT_LIMIT");values.push(text);item.cleanup();
+   for(let page=1;page<=document.numPages;page++){const item=await document.getPage(page),content=await item.getTextContent();
+    const text=renderPdfPage(content.items,item.view);
+    total+=Buffer.byteLength(text)+2;if(total>LIMIT.text)invalid("DOCUMENT_TEXT_LIMIT");values.push(text);item.cleanup();
    }
   }catch(error){if(error.name==="PasswordException")invalid("DOCUMENT_ENCRYPTED");throw error;}finally{await loading.destroy();}
  }else invalid("DOCUMENT_UNSUPPORTED");
