@@ -55,7 +55,7 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
  let admin:Pool,pool:Pool,platform:PlatformStore,knowledge:KnowledgeStore,retrieval:KnowledgeRetrieval,queries:QueryEmbeddingService;
  const database=`agents_retrieval_${randomUUID().replaceAll("-","")}`,objects=new Map<string,Uint8Array>(),runtime=new DocumentRuntime({cache:process.env.AGENTS_DOCUMENT_RUNTIME_CACHE??join(homedir(),".cache/kasitek-documents")}),allocations:string[]=[];
  let release:string,owner:KnowledgeScope,scope:RetrievalScope,account:{issuer:string;subject:string},agentId:string,versionId:string,grantContextTokens=16384;
- const labels=new Map<string,string>(),sources:{id:string;revisionId:string}[]=[],timings:number[]=[];let quality:Record<string,unknown>={},calibration:Record<string,unknown>={};
+ const labels=new Map<string,string>(),sources:{id:string;revisionId:string}[]=[],timings:number[]=[],searchTimings:number[]=[],embeddingTimings:number[]=[];let quality:Record<string,unknown>={},calibration:Record<string,unknown>={};
  beforeAll(async()=>{
   expect(await runtime.available()).toBe(true);release=(await runtime.profile()).profileRelease;
   admin=new Pool({connectionString:url});await admin.query(`CREATE DATABASE "${database}"`);const target=new URL(url!);target.pathname=`/${database}`;pool=new Pool({connectionString:target.href});await setupPlatformSchema(pool);
@@ -63,6 +63,8 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
   knowledge=new KnowledgeStore(pool,store);retrieval=new KnowledgeRetrieval(pool);queries=new QueryEmbeddingService(pool,store,runtime);
   const person=await platform.ensureAccount({issuer:"http://localhost/retrieval",subject:randomUUID(),email:"owner@example.test",displayName:"Owner"});account=person;const organization=await platform.createOrganization(person.id,"Retrieval quality");owner={accountId:person.id,organizationId:organization.id};await connectFixtureModel(pool,person.id,organization.id);
   const fillers="Warehouse inventory placeholder: standard cardboard packaging and routine stock counting procedures.";
+  // Distinct unit vectors per filler chunk: one repeated vector does not exercise a real ANN index.
+  const fillerVector=(source:number,ordinal:number)=>{let state=(source*1000+ordinal+1)>>>0;const random=()=>{state=(state+0x6D2B79F5)|0;let value=Math.imul(state^(state>>>15),1|state);value=(value+Math.imul(value^(value>>>7),61|value))^value;return((value^(value>>>14))>>>0)/4294967296;};const values=Array.from({length:384},()=>random()-0.5);const norm=Math.hypot(...values)||1;return values.map(value=>value/norm);};
   const vectors=await embed("document",[...corpus.map(item=>item.text),fillers]);
   const dense=process.env.AGENTS_RETRIEVAL_BENCHMARK==="1",sourceCount=dense?20:1,perSource=dense?1000:corpus.length;
   for(let number=0;number<sourceCount;number++){
@@ -71,7 +73,7 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
    if(number===sourceCount-1){values[perSource-1]=corpus.at(-1)!.text;ids[perSource-1]=corpus.at(-1)!.id;}
    const text=values.join("\n\n"),job=await knowledge.admitUpload(owner,{operationId:randomUUID(),title:`Handbook ${number+1}`,contentType:"text/plain",content:Buffer.from(text),parserRelease:release,embeddingRelease:release});
    let offset=0;const chunks=values.map((value,ordinal)=>{const id=randomUUID();labels.set(id,ids[ordinal]!);const chunk={id,revisionId:job.revisionId,ordinal,start:offset,end:offset+value.length,page:Math.floor(ordinal/5)+1,section:null,text:value,digest:textDigest(value),tokens:40};offset=chunk.end+2;return chunk;});
-   await pool.query("UPDATE agents_platform.ingestion_jobs SET state='extracting' WHERE id=$1",[job.id]);await knowledge.publishExtraction(job.id,{text,chunks,normalizerRelease:"fixture-nfc-lf-v1",acquiredAt:new Date().toISOString(),embeddings:ids.map(id=>vectors[id==="filler"?corpus.length:corpus.findIndex(item=>item.id===id)]!)});
+   await pool.query("UPDATE agents_platform.ingestion_jobs SET state='extracting' WHERE id=$1",[job.id]);await knowledge.publishExtraction(job.id,{text,chunks,normalizerRelease:"fixture-nfc-lf-v1",acquiredAt:new Date().toISOString(),embeddings:ids.map((id,ordinal)=>id==="filler"?fillerVector(number,ordinal):vectors[corpus.findIndex(item=>item.id===id)]!)});
    await knowledge.setPolicy(owner,job.sourceId,{operationId:randomUUID(),expectedGeneration:1,action:"approve",revisionId:job.revisionId});sources.push({id:job.sourceId,revisionId:job.revisionId});
   }
   const config=defaultBusinessConfiguration();config.tools=["knowledge.search"];config.memory={enabled:false};config.model.maxOutputTokens=1024;grantContextTokens=contextGrantCeiling(config);config.sourceRevisionIds=sources.map(source=>source.revisionId);config.retrievalProfile={kind:"hybrid-v1",embeddingRelease:release};
@@ -83,7 +85,8 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
  },120_000);
  afterAll(async()=>{
   for(const id of allocations)await runtime.destroy(id);if(queries)await queries.reap();
-  if(timings.length){const ordered=timings.toSorted((a,b)=>a-b),report={profile:RETRIEVAL_PROFILE,embeddingRelease:release,eligibleChunks:process.env.AGENTS_RETRIEVAL_BENCHMARK==="1"?20000:corpus.length,fixture:"13 actual distinct passage vectors; exact duplicate boilerplate reuses its identical vector; real PostgreSQL and gVisor; fixture private object map",calibration,quality,samples:timings.length,p50Ms:ordered[Math.floor(ordered.length*.5)],p95Ms:ordered[Math.min(ordered.length-1,Math.ceil(ordered.length*.95)-1)]};
+  if(timings.length){const ordered=timings.toSorted((a,b)=>a-b);const percentile=(values:number[],fraction:number)=>values[Math.min(values.length-1,Math.ceil(values.length*fraction)-1)];
+  const report={profile:RETRIEVAL_PROFILE,embeddingRelease:release,eligibleChunks:process.env.AGENTS_RETRIEVAL_BENCHMARK==="1"?20000:corpus.length,fixture:"Distinct chunk vectors: labelled passage vectors plus deterministic filler vectors; load and latency only, not a corpus-quality metric; real PostgreSQL and gVisor; fixture private object map",calibration,quality,samples:timings.length,p50Ms:ordered[Math.floor(ordered.length*.5)],p95Ms:percentile(ordered,.95),searchP50Ms:percentile(searchTimings.toSorted((a,b)=>a-b),.5),searchP95Ms:percentile(searchTimings.toSorted((a,b)=>a-b),.95),embeddingP50Ms:percentile(embeddingTimings.toSorted((a,b)=>a-b),.5),embeddingP95Ms:percentile(embeddingTimings.toSorted((a,b)=>a-b),.95)};
    await mkdir(resolve(__dirname,"../../../../.audit"),{recursive:true});await writeFile(resolve(__dirname,`../../../../.audit/knowledge-retrieval-benchmark-${report.eligibleChunks}.json`),JSON.stringify(report,null,2));console.log("RETRIEVAL_BENCHMARK",JSON.stringify(report));}
   await pool?.end();if(admin){await dropClosedTestDatabase(admin,database);await admin.end();}
  });
@@ -126,11 +129,13 @@ suite("local hybrid retrieval quality, eligibility and resource recovery",()=>{
   const samples=process.env.AGENTS_RETRIEVAL_BENCHMARK==="1"?20:3;
   for(let index=0;index<samples;index++){
    const query=holdout[index%11]!.query,{taskId,operationId}=await operation(query),input={taskId,operationId,profileRelease:release,query};
-   const started=performance.now(),result=index===0?await Promise.all([queries.embed(input),queries.embed(input)]).then(values=>{expect(values[0]).toEqual(values[1]);return values[0]!;}):await queries.embed(input);const hits=await retrieval.search(scope,query,{kind:"hybrid-v1",embeddingRelease:release,queryVector:result.vector},db=>requireKnowledgeMember(db,owner));timings.push(performance.now()-started);expect(hits.length).toBeGreaterThan(0);
+   const embedStarted=performance.now(),result=index===0?await Promise.all([queries.embed(input),queries.embed(input)]).then(values=>{expect(values[0]).toEqual(values[1]);return values[0]!;}):await queries.embed(input);const searchStarted=performance.now();const hits=await retrieval.search(scope,query,{kind:"hybrid-v1",embeddingRelease:release,queryVector:result.vector},db=>requireKnowledgeMember(db,owner));embeddingTimings.push(searchStarted-embedStarted);searchTimings.push(performance.now()-searchStarted);timings.push(performance.now()-embedStarted);expect(hits.length).toBeGreaterThan(0);
    expect(await new QueryEmbeddingService(pool,queries.objects,runtime).embed(input)).toEqual(result);expect((await pool.query("SELECT state FROM agents_platform.query_embedding_allocations WHERE operation_id=$1",[operationId])).rows[0].state).toBe("destroyed");
    await finishOperation(pool,taskId,operationId,"completed",{count:hits.length},null,0);await settleTask(pool,taskId,{state:"completed",output:"Search complete"});
   }
-  const sorted=timings.toSorted((a,b)=>a-b);expect(sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*.95)-1)]).toBeLessThan(2000);
+  const sorted=timings.toSorted((a,b)=>a-b),searchSorted=searchTimings.toSorted((a,b)=>a-b),embeddingSorted=embeddingTimings.toSorted((a,b)=>a-b);
+  expect(sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*.95)-1)]).toBeLessThan(2000);
+  expect(searchSorted[Math.min(searchSorted.length-1,Math.ceil(searchSorted.length*.95)-1)]).toBeLessThan(500);
  },90_000);
  it("keeps uncertain cleanup charged, denies changed operation inputs and reaps the same allocation",async()=>{
   const query=holdout[0]!.query,{taskId,operationId}=await operation(`  ${query}  `),input={taskId,operationId,profileRelease:release,query};
