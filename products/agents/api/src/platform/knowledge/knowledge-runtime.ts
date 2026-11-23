@@ -8,6 +8,7 @@ import { assertCurrentAuthority,loadExecution } from "../../execution/lifecycle/
 import type { QueryEmbeddingService } from "./query-embedding";
 import { KnowledgeRetrieval,RETRIEVAL_PROFILE,type RetrievalHit } from "./retrieval";
 import { RERANK_PROFILE } from "./rerank";
+import { recordKnowledgeGap } from "./gaps";
 
 export interface EvidenceSnippet { evidenceId: string; label: string; citation: string; sourceId: string | null; revisionId: string | null;
   title: string; page: number | null; acquiredAt: string; start: number; end: number; text: string;
@@ -53,10 +54,17 @@ export class KnowledgeRuntime implements KnowledgeContextReader, KnowledgeRuntim
     profile ?? { kind: "hybrid-v1", embeddingRelease: config.retrievalProfile.kind === "hybrid-v1" ? config.retrievalProfile.embeddingRelease : "", queryVector: vector! },
     async db => { await assertCurrentAuthority(db, await loadExecution(db, taskId)); });
     const topScore = hits.length ? Math.max(...hits.map(hit => hit.rankScore)) : null;
-    const outcome = topScore !== null && topScore >= RERANK_PROFILE.evidenceFloor ? "supported" as const : "no_evidence" as const;
+    // The search already enforces a lexical match or a semantic floor. A hit is therefore evidence;
+    // the blended score is recorded for calibration, not used to refuse a supported answer.
+    const outcome = hits.length ? "supported" as const : "no_evidence" as const;
     console.log(JSON.stringify({ event: "knowledge.retrieval", organizationId: execution.task.organization_id, taskId, operationId,
       profile: config.retrievalProfile.kind, rerank: RETRIEVAL_PROFILE.rerank, candidates: hits.length, outcome, topScore,
-      durationMs: Date.now() - startedAt }));
+      weak: topScore !== null && topScore < RERANK_PROFILE.evidenceFloor, durationMs: Date.now() - startedAt }));
+    if (outcome === "no_evidence") await recordKnowledgeGap(this.pool, { organizationId: execution.task.organization_id,
+      agentId: String(execution.agentId), taskId, query, topScore }).catch(error => {
+      console.error(JSON.stringify({ event: "knowledge.gap.record_failed", taskId,
+        message: error instanceof Error ? error.message : "unknown" }));
+    });
     const observation: KnowledgeObservation = { profile: config.retrievalProfile.kind, passages: [], omitted: hits.length, outcome, topScore };
     for (const [index, hit] of hits.entries()) {
       const remaining = 8192 - Buffer.byteLength(JSON.stringify(observation));
