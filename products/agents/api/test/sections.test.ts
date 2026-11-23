@@ -30,4 +30,17 @@ describe("section part splitting", () => {
     expect(built.length).toBeGreaterThan(1);
     expect(built.map(part => part.content).join("")).toBe(text);
   });
+
+  it("splits a headingless PDF into page sections", () => {
+    const text = "First page body.\n\nSecond page body.\n\nThird page body.";
+    const first = text.indexOf("First page body."), second = text.indexOf("Second page body."), third = text.indexOf("Third page body.");
+    const chunks = [
+      { id: "a", start: first, end: first + 15, page: 1 },
+      { id: "b", start: second, end: second + 16, page: 2 },
+      { id: "c", start: third, end: third + 15, page: 3 },
+    ];
+    const built = buildSections({ revisionId, text, chunks });
+    expect(built.sections.map(part => part.heading)).toEqual(["Page 1", "Page 2", "Page 3"]);
+    expect(built.chunks.map(mapping => mapping.sectionOrdinal)).toEqual([0, 1, 2]);
+  });
 });

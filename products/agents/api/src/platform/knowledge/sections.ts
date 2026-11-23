@@ -92,6 +92,22 @@ function splitParts(offset: number, content: string): Array<{ start: number; end
   return parts.length ? parts : [{ start: offset, end: offset + content.length }];
 }
 
+/** A PDF carries no markdown headings; page boundaries are the only structure it has. */
+function pageSections(chunks: ReadonlyArray<{ start: number; end: number; page?: number | null }>): LogicalSection[] {
+  const byPage = new Map<number, { start: number; end: number }>();
+  for (const chunk of chunks) {
+    if (typeof chunk.page !== "number" || chunk.page < 1) return [];
+    const current = byPage.get(chunk.page);
+    byPage.set(chunk.page, current
+      ? { start: Math.min(current.start, chunk.start), end: Math.max(current.end, chunk.end) }
+      : { start: chunk.start, end: chunk.end });
+  }
+  if (byPage.size < 2) return [];
+  return [...byPage.entries()].sort((left, right) => left[0] - right[0]).map(([page, span]) => ({
+    start: span.start, end: span.end, level: 1, heading: `Page ${page}`, headingPath: `Page ${page}`, parentOrdinal: null,
+  }));
+}
+
 interface LogicalSection { start: number; end: number; level: number; heading: string; headingPath: string; parentOrdinal: number | null }
 
 function logicalSections(text: string): LogicalSection[] {
@@ -127,7 +143,9 @@ export function buildSections(input: {
   chunks: ReadonlyArray<{ id: string; start: number; end: number }>;
 }): BuiltSections {
   const { revisionId, text, chunks } = input;
-  const logical = logicalSections(text);
+  const headings = logicalSections(text);
+  const pages = headings.length === 1 && headings[0]!.heading === "Document" ? pageSections(chunks) : [];
+  const logical = pages.length ? pages : headings;
   const sections: SectionPart[] = [];
   const spans: Array<{ ordinal: number; start: number; end: number; parts: Array<{ part: number; start: number; end: number }> }> = [];
   for (const [ordinal, section] of logical.entries()) {
