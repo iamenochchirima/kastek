@@ -48,6 +48,7 @@ export interface WebSearchPolicy {
 
 const CACHE_TTL_MS = 10 * 60_000;
 const CACHE_LIMIT = 100;
+const TASK_SEARCH_LIMIT = 5;
 const cache = new Map<string, { at: number; value: WebSearchOutput }>();
 
 const freshnessDays: Record<WebSearchFreshness, number> = { day: 1, week: 7, month: 30, year: 365 };
@@ -86,6 +87,8 @@ export class WebSearchService {
     const domains = requested.length ? requested : policy.allowedDomains;
     const key = JSON.stringify([this.provider.name, query.toLowerCase(), limit, input.freshness ?? null, domains ?? [], policy.blockedDomains ?? []]);
     if (context) {
+      const taskSearches = Number((await this.pool.query("SELECT count(*)::int AS count FROM agents_platform.operations WHERE task_id=$1 AND name='web.search'", [context.taskId])).rows[0]?.count ?? 0);
+      if (taskSearches > TASK_SEARCH_LIMIT) throw new PlatformError("WEB_SEARCH_LIMIT", 429, "This task reached its web search limit");
       await assertAgentsBillingFeature(this.pool, context.organizationId, "web_search");
       const usage = (await this.pool.query("SELECT searches FROM agents_platform.web_search_usage WHERE organization_id=$1 AND period_start=date_trunc('month',now())::date", [context.organizationId])).rows[0]?.searches ?? 0;
       await assertAgentsBillingLimit(this.pool, context.organizationId, "limit.web_search_monthly", Number(usage), 1);
@@ -166,13 +169,16 @@ export class TavilyWebSearchProvider implements WebSearchProvider {
     }
     if (response.status === 429) throw new PlatformError("WEB_SEARCH_RATE_LIMITED", 429, "Web search is busy. Try again shortly");
     if (!response.ok) throw new PlatformError("WEB_SEARCH_UNAVAILABLE", 503, "Web search is unavailable");
-    let data: { results?: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> };
+    let data: { results?: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }>; error?: unknown };
     try { data = await response.json() as typeof data; } catch { throw new PlatformError("WEB_SEARCH_UNAVAILABLE", 502, "Web search returned an invalid response"); }
-    if (!Array.isArray(data.results)) throw new PlatformError("WEB_SEARCH_UNAVAILABLE", 502, "Web search returned an invalid response");
-    return data.results.map((item) => ({
-      title: cleanTitle(item.title), url: String(item.url ?? ""), snippet: cleanSnippet(item.content),
-      publishedAt: typeof item.published_date === "string" ? item.published_date : null,
-    }));
+    if (data.error || !Array.isArray(data.results)) throw new PlatformError("WEB_SEARCH_UNAVAILABLE", 502, "Web search returned an invalid response");
+    return data.results.map((item) => {
+      const published = typeof item.published_date === "string" ? new Date(item.published_date) : null;
+      return {
+        title: cleanTitle(item.title), url: String(item.url ?? ""), snippet: cleanSnippet(item.content),
+        publishedAt: published && Number.isFinite(published.getTime()) ? published.toISOString() : null,
+      };
+    });
   }
 }
 

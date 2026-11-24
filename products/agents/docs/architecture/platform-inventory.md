@@ -131,7 +131,7 @@ registered in `composition/worker.ts`.
 
 ## Persisted record groups
 
-The current schema declares 231 tables. The groups below inventory existing records and their
+The current schema declares 233 tables. The groups below inventory existing records and their
 intended module owners; they do not require old product-specific schemas or records in the fresh
 platform. The owner has chosen a fresh Agents implementation without legacy migration or
 backward-compatibility prerequisites. This source inventory does not authorize deleting any
@@ -346,13 +346,23 @@ narrowed to the parent's own sources and connections, and remain subject to `max
 on an open roster. The request schema keeps `bindingId` as the selector, so published tool
 contracts do not change.
 
+## Web search
+
+`capabilities.web.enabled` adds `web.search` to the published tool set. The Tavily adapter runs
+through `product/web-search`, caches results for 10 minutes and writes `web_search_results` for the
+task plus `web_search_usage` for the organization month. The billing feature `web_search` and limit
+`limit.web_search_monthly` gate the call when billing enforcement is enabled. The provider key is
+deployment configuration, never a model or task input.
+
+`web_search_usage`, `web_search_results` (2)
+
 ## Skills and deferred capabilities
 
 Skills operations are owned by `capabilities/skills`: `skills.activate`/`skills.read` run through the
 skill runtime with authority checks, and `skills.run` resolves through the capability handler
 registry (`capabilities/skills/handler.ts`) instead of the sandbox branch in the business loop.
-Agent setup lists Schedules, Code execution and Browser use as unavailable. The capability
-registry keeps them deferred, and `operationCapabilityDeferred` rejects any `schedule.*`,
+Agent setup lists Schedules, Code execution and Browser use as unavailable. Web search is
+available and opt-in per agent. The capability registry keeps the deferred entries, and `operationCapabilityDeferred` rejects any `schedule.*`,
 `code.*` or `browser.*` operation before dispatch. Legacy automation records and routes remain
 readable until the section 10 consumer cutover; they are not reachable through the capability
 surface.
