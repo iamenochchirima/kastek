@@ -12,7 +12,7 @@
   align-items: end;
 }
 .labs-landing .playground .eyebrow { margin-bottom: 28px; }
-.labs-landing .playground-intro h2 { font-size: clamp(38px, 4.25vw, 60px); }
+.labs-landing .playground-intro h1 { font-size: clamp(38px, 4.25vw, 60px); }
 .labs-landing .playground-intro-copy { max-width: 340px; justify-self: end; }
 .labs-landing .playground-intro-copy p { font-size: 14px; line-height: 1.8; color: var(--muted); margin-bottom: 16px; }
 .labs-landing .pg-window {
@@ -139,3 +139,16 @@
   .labs-landing .pg-channels > div { gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .labs-landing .pg-typing i { animation: none; opacity: .6; } }
+
+.labs-landing.playground-page { min-height: 100svh; }
+.labs-landing .pg-page-header { display: flex; align-items: center; justify-content: space-between; min-height: 94px; gap: 24px; }
+.labs-landing .pg-page-header nav { display: flex; gap: 28px; align-items: center; font-size: 12px; }
+.labs-landing .pg-page-header nav a:hover { color: var(--signal); }
+.labs-landing.playground-page .playground { border-top: 0; padding-top: 40px; }
+.labs-landing .playground-intro h1 { margin: 0; line-height: 1.05; }
+@media (max-width: 520px) {
+  .labs-landing .pg-page-header { min-height: 78px; }
+  .labs-landing .pg-page-header nav { gap: 16px; }
+  .labs-landing.playground-page .playground { padding-top: 28px; }
+  .labs-landing .playground-intro h1 { font-size: 38px; }
+}
