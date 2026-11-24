@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AgentExecutionView, AgentSubagentModal, agentRuntimePresentation, type AgentExecution, type AgentSubagent } from "@kasitek-labs/ui/agent";
 import { api, ApiError, loadTaskDetail, message, terminal, type Task, type TaskDetail, type TaskOperation } from "./api";
 import { Button } from "@/components/ui/button";
-import { TaskSources } from "./cited-passages";
+import { TaskSources, WebSources } from "./cited-passages";
 import { MessageContent } from "./message-content";
 import { TaskActivity } from "./task-activity";
 import { TaskEvents } from "./task-events";
@@ -41,7 +41,7 @@ export function taskExecution(task: Task): AgentExecution {
 function withDetails(detail: TaskDetail): Task {
   return { ...detail.task, publicUpdates: detail.updates, updatesTruncated: detail.updatesTruncated, operationsNextCursor: detail.operationsNextCursor, eventsNextCursor: detail.eventsNextCursor, orchestration: detail.orchestration, canSteer: detail.canSteer,
     operations: detail.operations, events: detail.events, children: detail.children,
-    resources: detail.resources, artifacts: detail.canDownloadArtifacts === false ? [] : detail.artifacts, actions: detail.actions };
+    resources: detail.resources, artifacts: detail.canDownloadArtifacts === false ? [] : detail.artifacts, actions: detail.actions, webSources: detail.webSources };
 }
 
 export function TaskExecutionBody({ task, endpoint, token, onRefresh, onUnavailable }: {
@@ -146,6 +146,7 @@ function ExecutionRecord({ task, endpoint, token, onUnavailable, onRefresh, onOp
     {task.updatesTruncated ? <p className="text-xs text-muted-foreground">Showing recent updates.</p> : null}
     {task.outputAvailability === "unavailable" ? <p className="text-sm text-muted-foreground">This response is no longer available.</p> : null}
     <TaskSources key={task.id + task.output} endpoint={endpoint} token={token} output={task.output} onUnavailable={cause => { setHistory(null); onUnavailable(cause); }} />
+    <WebSources sources={task.webSources} />
     <TaskActivity task={task} onRefresh={onRefresh} readOnly={!showStatus} />
     <TaskEvents endpoint={endpoint} token={token} initial={task.events ?? []} initialCursor={task.eventsNextCursor ?? null} onUnavailable={onUnavailable} />
   </AgentExecutionView>;

@@ -27,7 +27,7 @@ function TaskDetailPage({ endpoint }: { endpoint: string }) {
       try {
         const detail = await loadTaskDetail(endpoint);
         if (closed) return;
-        const current = { ...detail.task, publicUpdates: detail.updates, updatesTruncated: detail.updatesTruncated, operationsNextCursor: detail.operationsNextCursor, eventsNextCursor: detail.eventsNextCursor, operations: detail.operations, events: detail.events, children: detail.children, resources: detail.resources, artifacts: detail.canDownloadArtifacts === false ? [] : detail.artifacts, actions: detail.actions };
+        const current = { ...detail.task, webSources: detail.webSources, publicUpdates: detail.updates, updatesTruncated: detail.updatesTruncated, operationsNextCursor: detail.operationsNextCursor, eventsNextCursor: detail.eventsNextCursor, operations: detail.operations, events: detail.events, children: detail.children, resources: detail.resources, artifacts: detail.canDownloadArtifacts === false ? [] : detail.artifacts, actions: detail.actions };
         setTask(current); setCanControl(detail.canControl !== false); setError("");
         const uncertain = current.state === "uncertain" || current.resources?.some(resource => resource.cleanupState === "uncertain") || current.actions?.some(action => action.state === "uncertain");
         if (uncertain && ++unknownPolls >= 3) return;
