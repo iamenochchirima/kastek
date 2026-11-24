@@ -9,7 +9,7 @@ import { PlatformError,requestDigest } from "../../contracts/contracts";
 import { assertDependencyManifest } from "../../contracts/source-contracts";
 import { TaskArtifactStore } from "../../execution/artifacts/task-artifacts";
 import { assertCurrentEvidence } from "../../execution/context/evidence";
-import { resolveAutomationOwner,resolveAutomationReviewer } from "../../execution/lifecycle/automation-authority";
+import { resolveScheduleOwner,resolveScheduleReviewer } from "../../execution/lifecycle/schedule-authority";
 import { assertCurrentAuthority,event,loadExecution } from "../../execution/lifecycle/execution";
 import { actionMissing,notifyActionTask,requireActionMember } from "../../infrastructure/action-authority";
 import { transaction } from "../../infrastructure/database";
@@ -31,7 +31,7 @@ export class ActionService {
   }catch(error){if(!(error instanceof PlatformError))throw error;dto.preview.content="[Report source unavailable]";dto.citedPassages=[];}return dto;
  }
  private async owner(db:Pool|PoolClient,task:Record<string,any>):Promise<string>{
-  if(task.principal.kind==="automation")return resolveAutomationOwner(db,task.organization_id,task.principal);
+  if(task.principal.kind==="schedule")return resolveScheduleOwner(db,task.organization_id,task.principal);
   if(task.principal.kind!=="human")throw actionMissing();
   const account=(await db.query("SELECT id FROM agents_platform.accounts WHERE issuer=$1 AND subject=$2",[task.principal.issuer,task.principal.subject])).rows[0];if(!account)throw actionMissing();return account.id;
  }
@@ -93,7 +93,7 @@ export class ActionService {
    const id=randomUUID(),title=input.title??report.artifact.name;
    const payload:ReportPayload={schema:"report-delivery-v1",resource:target.resource,title,report:{name:report.artifact.name,contentType:report.artifact.contentType,digest:report.artifact.contentDigest,contentBase64:Buffer.from(report.content).toString("base64")}};
    const payloadDigest=requestDigest(payload),expiresAt=new Date(Math.min(deadlineMillis(task.deadline_at),Date.now()+24*60*60*1000,new Date(connection.expires_at).getTime()));
-   const reviewer=task.principal.kind==="automation"?await resolveAutomationReviewer(db,task.organization_id,task.root_task_id):execution.accountId;
+   const reviewer=task.principal.kind==="schedule"?await resolveScheduleReviewer(db,task.organization_id,task.root_task_id):execution.accountId;
    await requireActionMember(db,{organizationId:task.organization_id,accountId:reviewer});
    const bindingDigest=this.bindingDigest(execution,reviewer);
    await this.options.artifacts.assertEvidence(db,taskId,input.artifactId);

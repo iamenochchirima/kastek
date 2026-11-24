@@ -240,7 +240,7 @@ The controlled tests use owned disposable PostgreSQL databases, isolated Restate
 worker processes, and local provider/OIDC fixtures. Live Google consent and production operation
 require separate acceptance.
 
-## Connected action and automation authority
+## Connected action and schedule authority
 
 Connection secrets use AES-256-GCM with an external keyring and authenticated
 organization/connection/revision context. Missing keys and failed decryption deny
@@ -256,13 +256,13 @@ blocks network writes; revocation after claim permits only receipt reconciliatio
 Durability alone cannot prove provider acceptance. An absent/unavailable receipt
 stays uncertain, with no automatic repeat POST.
 
-Automation bearer keys are hashed and scoped to one automation. Event data is
-untrusted bounded input, never authority. Occurrence uniqueness and shared
-admission transactions prevent duplicate tasks and quota reservations. An accepted
-automation retains a distinct principal and immutable authorization snapshot;
-current owner membership, revocation and snapshot expiry still govern every claim.
-Personal memory and owner history are excluded. A designated reviewer needs current
-membership and exact packet identity, independently of execution ownership. Reviewer downloads are limited to the prepared report artifact; other root inputs remain owner-only.
+Occurrence uniqueness and shared admission transactions prevent duplicate tasks and
+quota reservations. A schedule retains a distinct `schedule` principal and immutable
+authorization snapshot; current owner or workspace-admin membership, revocation and
+snapshot expiry still govern every claim. Personal memory and owner history are
+excluded. A designated reviewer needs current membership and exact packet identity,
+independently of execution ownership. Reviewer downloads are limited to the prepared
+report artifact; other root inputs remain owner-only.
 
 The local persistent HTTP receiver establishes idempotency/status behavior for
 ReportDeliveryHTTP. Report delivery does not implement arbitrary provider OAuth. Production key custody/rotation, destination provisioning, durable

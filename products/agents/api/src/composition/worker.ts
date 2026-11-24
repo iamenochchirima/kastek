@@ -24,7 +24,7 @@ import { QueryEmbeddingService } from "../platform/knowledge";
 import { resourceBackends } from "./resource-backends";
 import { createSandboxExecutor } from "../capabilities/sandbox/sandbox-executor";
 import { capabilityBindingSchema } from "../contracts/capability-catalog";
-import { PlatformError,connectedToolAuthorityIds } from "../contracts/contracts";import { TaskArtifactStore } from "../execution/artifacts/task-artifacts";
+import { PlatformError,connectedToolAuthorityIds,type AgentConfiguration } from "../contracts/contracts";import { TaskArtifactStore } from "../execution/artifacts/task-artifacts";
 import { createBusinessWorkflow, type BusinessOptions } from "../execution/business/business";
 import { PlatformConversationHistory } from "../platform/conversations";
 import { PlatformRunStateReader } from "../platform/runs";
@@ -44,8 +44,10 @@ import { WORKFLOW_NAME, reconcileInterruptedPreparations } from "../execution/li
 import { createMaintenanceLoop } from "./maintenance-loop";
 import { HARNESS_RELEASE, HANDOFF_HARNESS_RELEASE, HANDOFF_WORKFLOW_NAME, ADAPTIVE_HARNESS_RELEASE, ADAPTIVE_WORKFLOW_NAME,LEGACY_ADAPTIVE_HARNESS_RELEASE,LEGACY_ADAPTIVE_WORKFLOW_NAME,SHARED_HARNESS_RELEASE,SHARED_WORKFLOW_NAME } from "../contracts/execution";
 import { privateStoreFromEnvironment } from "../infrastructure/object-store";
-import { createAutomationWorkflow,startAutomationDispatcher } from "../product/automations/automation-runtime";
-import { AutomationService } from "../product/automations/automations";
+import { createScheduleWorkflow,startScheduleDispatcher,ScheduleRuntime } from "../product/schedules/schedule-runtime";
+import { ReadState } from "../product/inbox/read-state";
+import { NotificationService } from "../product/notifications/notifications";
+import { NotificationDelivery } from "../product/notifications/delivery";
 import { SupportWaitingService } from "../product/inbox/support-waiting";
 import { captureConnectedUncertainBatch,processConnectedUncertainBatch } from "../product/inbox/connected-uncertain-recovery";
 import { publishConnectedUncertaintyBatch } from "../product/inbox/connected-uncertainty-notice";
@@ -107,7 +109,7 @@ async function main(): Promise<void> {
     genericReview:toolReviews.port(),
   }):undefined;
   const apiConnections:ApiConnectionStore|undefined=actionServices?new ApiConnectionStore(pool,actionServices.connections.vault,{registry:connected?.registry,createCatalog:createNativeApiCapabilityCatalog}):undefined;
-  const automations=new AutomationService(pool,async configuration=>{
+  const assertScheduleServices=async(configuration:AgentConfiguration)=>{
     if((configuration.capabilities.sandbox.enabled||configuration.capabilities.workflows.enabled)&&!objects)throw new PlatformError('OBJECT_STORE_UNAVAILABLE',503,'Private storage is unavailable');
     if(configuration.capabilities.workflows.enabled&&!actionServices)throw new PlatformError('ACTIONS_UNAVAILABLE',503,'Delivery is unavailable');
     if(configuration.capabilities.sandbox.enabled&&(!sandbox||!await sandbox.available()))throw new PlatformError('SANDBOX_UNAVAILABLE',503,'Analysis is unavailable');
@@ -121,19 +123,24 @@ async function main(): Promise<void> {
       assertConnectedBindingDependencies(bindings.filter(binding=>configuration.connectedToolBindingIds.includes(binding.id)));
       connected.assertAvailable(bindings);
     }
-  });
+  };
   const followupConfig = customerFollowupConfig(process.env);
   const inbox = composeInbox(pool, { publicOrigin: new URL(process.env.AGENTS_PUBLIC_URL ?? "http://localhost:3100").origin, followupAccessEnabled:true,followupEnabled: Boolean(followupConfig),supportStatusEnabled:true,
     assertServices: async () => {} });
   const followupSender = followupConfig ? new ResendNotificationSender(followupConfig.apiKey,followupConfig.sender,{timeoutMs:10000}) : undefined;
   const followups = followupConfig && followupSender ? new CustomerFollowupNotifications(pool,(message,beforeAttempt)=>followupSender.send(message,beforeAttempt),followupConfig.publicUrl) : undefined;
   const supportWaiting = new SupportWaitingService(pool,(db,input)=>inbox.publishWaitingNotice(db,input));
+  const readState = new ReadState(pool);
+  const notifications = new NotificationService(pool);
+  const scheduleRuntime = new ScheduleRuntime(pool, readState, notifications, assertScheduleServices);
   const channelServices=composeChannels(pool,inbox,process.env.AGENTS_PUBLIC_URL??"http://localhost:3100",abort.signal);
   // Independent maintenance loops: a slow provider send must not postpone cancellation or timeout work.
   const fail=(code:string)=>()=>console.error(JSON.stringify({...diagnosticIdentity,event:"channel_maintenance_failed",code}));
   const cancellationMaintenance=createMaintenanceLoop(()=>inbox.drainCancellations(),fail("CANCELLATION_DRAIN_UNAVAILABLE"));
   const timeoutMaintenance=createMaintenanceLoop(()=>publishCustomerTimeoutBatch(pool,20,code=>console.error(JSON.stringify({...diagnosticIdentity,event:"customer_timeout_notice_failed",code}))),fail("TIMEOUT_NOTICE_UNAVAILABLE"));
   const deliveryMaintenance=createMaintenanceLoop(()=>channelServices.delivery.drain(),fail("DELIVERY_DRAIN_UNAVAILABLE"));
+  const notificationDelivery=new NotificationDelivery(pool,followupSender,channelServices.delivery.members);
+  const notificationMaintenance=createMaintenanceLoop(()=>notificationDelivery.deliverPending(),fail("NOTIFICATION_DELIVERY_UNAVAILABLE"));
   let uncertainPending: Promise<unknown> | undefined;
   const uncertainTimer=setInterval(()=>{
     if(process.env.AGENTS_CONNECTED_UNCERTAIN_RECOVERY!=='false' && !uncertainPending)uncertainPending=(async()=>{
@@ -210,7 +217,7 @@ async function main(): Promise<void> {
       { id: "adaptive-legacy", service: legacyAdaptiveWorkflow }, { id: "adaptive", service: adaptiveWorkflow },
       { id: "shared", service: sharedWorkflow }, { id: "compaction", service: compactionWorkflow },
       { id: "handoff-receipt", service: receiptWorkflow }, { id: "support-status", service: statusWorkflow },
-      { id: "automation", service: createAutomationWorkflow(automations) },
+      { id: "schedule", service: createScheduleWorkflow(scheduleRuntime) },
       { id: "support-waiting", service: createSupportWaitingWorkflow(supportWaiting) },
       ...(followups ? [{ id: "customer-followup", service: createCustomerFollowupWorkflow(followups) }] : []),
     ] : []),
@@ -236,8 +243,8 @@ async function main(): Promise<void> {
     onError: code => console.error(JSON.stringify({ ...diagnosticIdentity, event: "runtime_publisher_error", code })),
     onPhase: metrics?.dispatcherPhase,
   }) : undefined;
-  const automationDispatcher=workerRunsBusiness(workerRole)?startAutomationDispatcher(pool,automations,process.env.RESTATE_INGRESS_URL??"http://127.0.0.1:18080",
-    code=>console.error(JSON.stringify({...diagnosticIdentity,event:"automation_publisher_error",code})),()=>actionServices?.actions.reconcilePending()??Promise.resolve()):undefined;
+  const scheduleDispatcher=workerRunsBusiness(workerRole)?startScheduleDispatcher(pool,scheduleRuntime,process.env.RESTATE_INGRESS_URL??"http://127.0.0.1:18080",
+    code=>console.error(JSON.stringify({...diagnosticIdentity,event:"schedule_publisher_error",code}))):undefined;
   const supportDispatcher=workerRunsBusiness(workerRole)?startSupportWaitingDispatcher(pool,process.env.RESTATE_INGRESS_URL??"http://127.0.0.1:18080",
     code=>console.error(JSON.stringify({...diagnosticIdentity,event:"support_waiting_publisher_error",code}))):undefined;
   const receiptDispatcher=workerRunsBusiness(workerRole)?startHandoffReceiptDispatcher(pool,process.env.RESTATE_INGRESS_URL??"http://127.0.0.1:18080",
@@ -256,8 +263,8 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     abort.abort();
-    cancellationMaintenance.stop();timeoutMaintenance.stop();deliveryMaintenance.stop();clearInterval(uncertainTimer);clearInterval(preparationTimer); await Promise.all([cancellationMaintenance.pending(),timeoutMaintenance.pending(),deliveryMaintenance.pending(),uncertainPending]);
-    await Promise.all([dispatcher?.stop(),automationDispatcher?.stop(),supportDispatcher?.stop(),receiptDispatcher?.stop(),followupDispatcher?.stop(),ingestionDispatcher?.stop(),documentCleanup,sourceCleanup,memoryCleanup]);
+    cancellationMaintenance.stop();timeoutMaintenance.stop();deliveryMaintenance.stop();notificationMaintenance.stop();clearInterval(uncertainTimer);clearInterval(preparationTimer); await Promise.all([cancellationMaintenance.pending(),timeoutMaintenance.pending(),deliveryMaintenance.pending(),notificationMaintenance.pending(),uncertainPending]);
+    await Promise.all([dispatcher?.stop(),scheduleDispatcher?.stop(),supportDispatcher?.stop(),receiptDispatcher?.stop(),followupDispatcher?.stop(),ingestionDispatcher?.stop(),documentCleanup,sourceCleanup,memoryCleanup]);
     await new Promise<void>(resolve => {
       const deadline = setTimeout(() => { for (const session of sessions) session.destroy(); }, 10_000);
       server.close(() => { clearTimeout(deadline); resolve(); });

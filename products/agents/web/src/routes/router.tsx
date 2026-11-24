@@ -5,7 +5,7 @@ import { AgentEditor } from "@/platform/agents";
 import { KnowledgePage } from "@/platform/knowledge";
 import { WebsiteChat } from "@/platform/website";
 
-import { AutomationsPage } from "@/platform/automations";
+import { SchedulesPage } from "@/platform/schedules";
 import { TaskPage } from "@/platform/task";
 import { Landing } from "@/platform/landing";
 import { Login, Signup } from "@/platform/login";
@@ -66,7 +66,7 @@ export const router = createBrowserRouter([
     { path: "upgrade", Component: UpgradePage },
     { path: "knowledge", Component: KnowledgePage },
     { path: "connections", Component: ConnectionsPage },
-    { path: "automations", Component: AutomationsPage },
+    { path: "schedules", Component: SchedulesPage },
     { path: "tasks/:taskId", Component: TaskPage },
   ] },
   { path: "*", Component: NotFound },

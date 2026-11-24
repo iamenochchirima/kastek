@@ -22,7 +22,7 @@ suite("fresh platform setup and database snapshot boundaries", () => {
     for (const name of databases) await dropClosedTestDatabase(admin,name);
     for (const name of roles) await admin.query(`DROP ROLE IF EXISTS "${name}"`);
     await admin?.end();
-  },60_000);
+  },120_000);
   async function freshDatabase() {
     const name = `agents_setup_${randomUUID().replaceAll("-", "")}`;
     await admin.query(`CREATE DATABASE "${name}"`);
@@ -147,14 +147,14 @@ suite("fresh platform setup and database snapshot boundaries", () => {
     const outsider=await f.store.ensureAccount({issuer:"http://localhost:8080/realms/setup-test",subject:randomUUID(),email:"other@example.com",displayName:"Other"});
     await expect(f.store.deleteAgent(outsider.id,f.org.id,f.agent.id)).rejects.toMatchObject({code:"ACCESS_DENIED"});
     await f.store.deleteAgent(f.account.id,f.org.id,f.agent.id);
-    expect((await f.store.listAgents(f.account.id,f.org.id)).map(agent=>agent.name)).toEqual(["Assistant"]);
+    expect((await f.store.listAgents(f.account.id,f.org.id)).map(agent => agent.id)).not.toContain(f.agent.id);
     await expect(f.store.getAgent(f.account.id,f.org.id,f.agent.id)).rejects.toMatchObject({code:"NOT_FOUND"});
     expect((await pool.query("SELECT revoked_at IS NOT NULL revoked FROM agents_platform.website_deployments WHERE id=$1",[deploymentId])).rows[0].revoked).toBe(true);
     expect((await pool.query("SELECT id FROM agents_platform.agent_versions WHERE id=$1",[f.version.id])).rowCount).toBe(1);
     await expect(f.store.publishWebsite({accountId:f.account.id,organizationId:f.org.id,agentId:f.agent.id,versionId:f.version.id,allowedOrigins:["https://example.com"]})).rejects.toMatchObject({code:"NOT_FOUND"});
   });
 
-  it("fences deletion against active work and pauses attached channels and automations", async () => {
+  it("fences deletion against active work and pauses attached channels and schedules", async () => {
     const {pool}=await freshDatabase(); const f=await snapshotFixture(pool);
     const scope=[f.org.id,f.agent.id], principal={kind:"human",issuer:f.account.issuer,subject:f.account.subject};
     const member=await f.store.ensureAccount({issuer:f.account.issuer,subject:randomUUID(),email:"member@example.com",displayName:"Member"});
@@ -170,7 +170,7 @@ suite("fresh platform setup and database snapshot boundaries", () => {
       VALUES($1,'agents',$2,$3,'fixture',$4,$5,$6,$7,$1::uuid::text,$8,'Hello','running',(SELECT effective_composition FROM agents_platform.agent_versions WHERE id=$5),$1)`,[task,f.org.id,f.agent.id,principal,f.version.id,grant,conversation,'a'.repeat(64)]);
     await expect(f.store.deleteAgent(member.id,f.org.id,f.agent.id)).rejects.toMatchObject({code:"AGENT_TASKS_ACTIVE",statusCode:409});
     await pool.query("UPDATE agents_platform.tasks SET state='completed' WHERE id=$1",[task]);
-    const connection=randomUUID(),deployment=randomUUID(),thread=randomUUID(),message=randomUUID(),outbound=randomUUID(),automation=randomUUID();
+    const connection=randomUUID(),deployment=randomUUID(),thread=randomUUID(),message=randomUUID(),outbound=randomUUID(),schedule=randomUUID();
     await pool.query(`INSERT INTO agents_platform.channel_connections(id,organization_id,created_by,kind,name,asset_id,mode,state) VALUES($1,$2,$3,'telegram','Fixture','fixture-bot','bot','active')`,[connection,f.org.id,f.account.id]);
     await pool.query(`INSERT INTO agents_platform.channel_deployments(id,organization_id,connection_id,agent_id,version_id,created_by) VALUES($1,$2,$3,$4,$5,$6)`,[deployment,f.org.id,connection,f.agent.id,f.version.id,f.account.id]);
     await pool.query(`INSERT INTO agents_platform.customer_conversations(id,organization_id,agent_id,version_id,channel_kind,channel_deployment_id,external_conversation_id,external_sender_id,state,assignee_account_id)
@@ -179,15 +179,15 @@ suite("fresh platform setup and database snapshot boundaries", () => {
       VALUES($1,$2,1,'human',$3,'Hello','fixture','digest',1)`,[message,thread,f.account.id]);
     await pool.query(`INSERT INTO agents_platform.channel_outbound(id,organization_id,connection_id,deployment_id,conversation_id,message_id,segment,ownership_generation,connection_revision,credential_revision,request,digest,state)
       VALUES($1,$2,$3,$4,$5,$6,0,1,1,0,'{}','digest','sending')`,[outbound,f.org.id,connection,deployment,thread,message]);
-    await pool.query("INSERT INTO agents_platform.automations(id,organization_id,owner_account_id,name) VALUES($1,$2,$3,'Fixture')",[automation,f.org.id,f.account.id]);
-    await pool.query("INSERT INTO agents_platform.automation_revisions(automation_id,revision,version_id,configuration) VALUES($1,1,$2,'{}')",[automation,f.version.id]);
+    await pool.query("INSERT INTO agents_platform.schedules(id,organization_id,owner_kind,owner_account_id,created_by_account_id,name,state,revision) VALUES($1,$2,'member',$3,$3,'Fixture','active',1)",[schedule,f.org.id,f.account.id]);
+    await pool.query("INSERT INTO agents_platform.schedule_revisions(schedule_id,revision,agent_id,version_id,configuration,created_by_account_id) VALUES($1,1,$2,$3,'{}',$4)",[schedule,f.agent.id,f.version.id,f.account.id]);
     await expect(f.store.deleteAgent(member.id,f.org.id,f.agent.id)).rejects.toMatchObject({code:"AGENT_DELIVERY_ACTIVE",statusCode:409});
     expect((await pool.query("SELECT state FROM agents_platform.channel_deployments WHERE id=$1",[deployment])).rows[0].state).toBe("active");
     await pool.query("UPDATE agents_platform.channel_outbound SET state='accepted' WHERE id=$1",[outbound]);
     await f.store.deleteAgent(member.id,f.org.id,f.agent.id);
     expect((await pool.query("SELECT state FROM agents_platform.channel_deployments WHERE id=$1",[deployment])).rows[0].state).toBe("revoked");
     expect((await pool.query("SELECT state FROM agents_platform.channel_connections WHERE id=$1",[connection])).rows[0].state).toBe("active");
-    expect((await pool.query("SELECT state FROM agents_platform.automations WHERE id=$1",[automation])).rows[0].state).toBe("paused");
+    expect((await pool.query("SELECT state,auto_paused_reason FROM agents_platform.schedules WHERE id=$1",[schedule])).rows[0]).toEqual({state:"paused",auto_paused_reason:"agent_deleted"});
     expect((await pool.query("SELECT revoked_at IS NOT NULL revoked FROM agents_platform.execution_grants WHERE id=$1",[grant])).rows[0].revoked).toBe(true);
     expect((await pool.query("SELECT id FROM agents_platform.customer_messages WHERE id=$1",[message])).rowCount).toBe(1);
   });

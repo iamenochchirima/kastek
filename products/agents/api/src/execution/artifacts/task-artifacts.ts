@@ -11,7 +11,7 @@ import { assertRecipientArtifact } from "../context/recipient-text";
 import { inspectionAuthority } from "../context/evidence-policy";
 import { currentProductInformation } from "../products/product-information";
 import { delegationAncestors } from "../delegation/scope";
-import { resolveAutomationOwner,resolveAutomationReviewer } from "../lifecycle/automation-authority";
+import { resolveScheduleOwner,resolveScheduleReviewer } from "../lifecycle/schedule-authority";
 import { assertCurrentAuthority,loadExecution } from "../lifecycle/execution";
 import { ArtifactStore, type ArtifactOwner } from "./artifacts";
 
@@ -39,10 +39,10 @@ export class TaskArtifactStore {
   private async owner(db: Pool | PoolClient, taskId: string): Promise<{ task: Record<string, any>; scope: ArtifactOwner }> {
     const task = (await db.query(`SELECT t.*,v.agent_id,a.id AS account_id,c.deleted_at AS source_deleted
       FROM agents_platform.tasks t JOIN agents_platform.agent_versions v ON v.id=t.version_id
-      LEFT JOIN agents_platform.accounts a ON t.product='agents' AND ((t.principal->>'kind'='human' AND a.issuer=t.principal->>'issuer' AND a.subject=t.principal->>'subject') OR (t.principal->>'kind'='automation' AND a.id::text=t.principal->>'ownerAccountId'))
+      LEFT JOIN agents_platform.accounts a ON t.product='agents' AND ((t.principal->>'kind'='human' AND a.issuer=t.principal->>'issuer' AND a.subject=t.principal->>'subject') OR (t.principal->>'kind'='schedule' AND a.id::text=t.principal->>'ownerAccountId'))
       JOIN agents_platform.conversations c ON c.id=t.conversation_id
       LEFT JOIN agents_platform.memberships m ON m.organization_id=t.organization_id AND m.account_id=a.id AND m.revoked_at IS NULL
-      WHERE t.id=$1 AND t.principal->>'kind' IN ('human','automation')`, [taskId])).rows[0];
+      WHERE t.id=$1 AND t.principal->>'kind' IN ('human','schedule')`, [taskId])).rows[0];
     if (!task || task.source_deleted) throw missing();
     if(task.product!=="agents"){
       if(!["growth","agencies"].includes(task.product)||task.principal.kind!=="human")throw missing();
@@ -53,7 +53,7 @@ export class TaskArtifactStore {
       return {task,scope:{namespace:"product_task",product:task.product,organizationId:task.organization_id,agentId:task.agent_id,taskId}};
     }
     if(!task.account_id||!(await db.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL",[task.organization_id,task.account_id])).rowCount)throw missing();
-    if(task.principal.kind==="automation")await resolveAutomationOwner(db,task.organization_id,task.principal);
+    if(task.principal.kind==="schedule")await resolveScheduleOwner(db,task.organization_id,task.principal);
     const root = (await db.query(`SELECT t.principal,c.deleted_at,g.revoked_at FROM agents_platform.tasks t
       JOIN agents_platform.conversations c ON c.id=t.conversation_id JOIN agents_platform.execution_grants g ON g.id=t.grant_id
       WHERE t.id=$1 AND t.organization_id=$2`, [task.root_task_id,task.organization_id])).rows[0];
@@ -310,7 +310,7 @@ export class TaskArtifactStore {
     if("namespace" in actor.scope)throw missing();
     if(actor.scope.organizationId!==organizationId)throw missing();
     if(actor.scope.accountId!==accountId) {
-      if(actor.task.principal.kind!=="automation"||await resolveAutomationReviewer(this.pool,organizationId,actor.task.root_task_id)!==accountId)throw missing();
+      if(actor.task.principal.kind!=="schedule"||await resolveScheduleReviewer(this.pool,organizationId,actor.task.root_task_id)!==accountId)throw missing();
       if(!(await this.pool.query("SELECT 1 FROM agents_platform.memberships WHERE organization_id=$1 AND account_id=$2 AND revoked_at IS NULL",[organizationId,accountId])).rowCount)throw missing();
       if(!(await this.pool.query("SELECT 1 FROM agents_platform.actions WHERE root_task_id=$1 AND artifact_id=$2 AND reviewer_account_id=$3",[actor.task.root_task_id,artifactId,accountId])).rowCount)throw missing();
     }

@@ -144,7 +144,7 @@ const enabled = process.env.AGENTS_INBOX_BROWSER === "1" && process.env.AGENTS_T
     const before = Number((await pool.query("SELECT count(*) FROM agents_platform.tasks WHERE organization_id=$1", [org.id])).rows[0].count);
     await visitor.getByRole("textbox", { name: "Message", exact: true }).fill("This message belongs to support while you own the conversation."); await visitor.getByRole("button", { name: "Send message", exact: true }).click();
     await browserExpect(staff.getByText("This message belongs to support while you own the conversation.", { exact: true })).toBeVisible(); expect(Number((await pool.query("SELECT count(*) FROM agents_platform.tasks WHERE organization_id=$1", [org.id])).rows[0].count)).toBe(before);
-    await staff.getByRole("button", { name: "Return to automation", exact: true }).click();
+    await staff.getByRole("button", { name: "Return to Agent", exact: true }).click();
     expect(Number((await pool.query("SELECT count(*) FROM agents_platform.tasks WHERE organization_id=$1", [org.id])).rows[0].count)).toBe(before);
     await visitor.getByRole("textbox", { name: "Message", exact: true }).fill("A new question after the handoff."); await visitor.getByRole("button", { name: "Send message", exact: true }).click();
     await browserExpect(visitor.getByText("We received your update after support helped.", { exact: true })).toBeVisible({ timeout: 30_000 });
