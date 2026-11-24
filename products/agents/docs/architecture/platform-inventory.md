@@ -352,9 +352,12 @@ contracts do not change.
 through `product/web-search`, caches results for 10 minutes and writes `web_search_results` for the
 task plus `web_search_usage` for the organization month. The billing feature `web_search` and limit
 `limit.web_search_monthly` gate the call when billing enforcement is enabled. The provider key is
-deployment configuration, never a model or task input.
+deployment configuration, never a model or task input. `GET /api/organizations/:organizationId/web-search/usage`
+reports the month's searches, limit, reset date and cache rate. Web citations are task-unique
+`[W1]` labels; answer validation rejects a label that has no stored result for the task. Each task-bound call emits a
+query-free `web.search` event and contributes `agents.web_search.*` metrics.
 
-`web_search_usage`, `web_search_results` (2)
+Tables: `web_search_usage`, `web_search_results` (2).
 
 ## Skills and deferred capabilities
 
@@ -362,7 +365,8 @@ Skills operations are owned by `capabilities/skills`: `skills.activate`/`skills.
 skill runtime with authority checks, and `skills.run` resolves through the capability handler
 registry (`capabilities/skills/handler.ts`) instead of the sandbox branch in the business loop.
 Agent setup lists Schedules, Code execution and Browser use as unavailable. Web search is
-available and opt-in per agent. The capability registry keeps the deferred entries, and `operationCapabilityDeferred` rejects any `schedule.*`,
-`code.*` or `browser.*` operation before dispatch. Legacy automation records and routes remain
+available and opt-in per agent. The capability registry keeps the deferred entries, and
+`operationCapabilityDeferred` rejects any `schedule.*`, `code.*` or `browser.*` operation before
+dispatch. Legacy automation records and routes remain
 readable until the section 10 consumer cutover; they are not reachable through the capability
 surface.

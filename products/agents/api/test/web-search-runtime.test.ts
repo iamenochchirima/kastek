@@ -6,6 +6,7 @@ import { contextGrantCeiling } from "../src/execution/models/settings";
 import { operationsForConfiguration } from "../src/platform/access";
 import { setupPlatformSchema } from "../src/composition/setup";
 import { executeTool } from "../src/capabilities/tools";
+import { EvidenceStore } from "../src/execution/context/evidence";
 import { PlatformStore } from "../src/product/agents/store";
 import { connectFixtureModel } from "./model-fixture";
 import { dropClosedTestDatabase } from "./support/database-cleanup";
@@ -61,8 +62,21 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       expect(output.results).toHaveLength(2);
       expect(output.results[0]).toMatchObject({ citation: "W1" });
       expect(output.results[0]!.url).toMatch(/^https:\/\/example\.test\//);
-      expect((await pool.query("SELECT count(*)::int AS count FROM agents_platform.web_search_results WHERE task_id=$1", [task.id])).rows[0].count).toBe(2);
-      expect((await pool.query("SELECT searches FROM agents_platform.web_search_usage WHERE organization_id=$1", [org.id])).rows[0].searches).toBe(1);
+      const stored = (await pool.query(`SELECT citation_label AS citation,title,url,rank FROM agents_platform.web_search_results
+        WHERE task_id=$1 AND organization_id=$2 ORDER BY rank`, [task.id, org.id])).rows;
+      expect(stored).toEqual(output.results.map(result => ({ citation: result.citation, title: result.title, url: result.url, rank: result.rank })));
+      expect((await pool.query("SELECT searches,tool_calls,cache_hits FROM agents_platform.web_search_usage WHERE organization_id=$1", [org.id])).rows[0])
+        .toEqual({ searches: 1, tool_calls: 1, cache_hits: 0 });
+      const evidence = new EvidenceStore(pool);
+      expect(await evidence.validateCitations(task.id, "Grounded [W1] and [W2].")).toEqual([]);
+      await expect(evidence.validateCitations(task.id, "Unsupported [W99].")).rejects.toMatchObject({ code: "CITATION_UNKNOWN" });
+      const cachedOutput = await executeTool(pool, {} as never, task.id, randomUUID(), "web.search", JSON.stringify({ query: "agent schedules", limit: 2 })) as {
+        provider: string; results: Array<{ citation: string }>;
+      };
+      expect(cachedOutput.results.map(result => result.citation)).toEqual(["W3", "W4"]);
+      expect((await pool.query("SELECT searches,tool_calls,cache_hits FROM agents_platform.web_search_usage WHERE organization_id=$1", [org.id])).rows[0])
+        .toEqual({ searches: 1, tool_calls: 2, cache_hits: 1 });
+      expect((await pool.query("SELECT count(*)::int AS count FROM agents_platform.web_search_results WHERE task_id=$1", [task.id])).rows[0].count).toBe(4);
     } finally {
       if (previous === undefined) delete process.env.AGENTS_WEB_SEARCH_PROVIDER;
       else process.env.AGENTS_WEB_SEARCH_PROVIDER = previous;

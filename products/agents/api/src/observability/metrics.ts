@@ -1,4 +1,5 @@
 import { createModelInvocationMetrics } from "./model-telemetry";
+import { createWebSearchMetrics } from "./web-search-telemetry";
 import { subscribeConnectionTelemetry } from "./connection-telemetry";
 import type { Pool } from "pg";
 import { metrics } from "@opentelemetry/sdk-node";
@@ -91,6 +92,9 @@ export async function collectNativeMetrics(pool:Pool,role:string):Promise<Metric
         FROM agents_platform.connected_attempts a JOIN agents_platform.connected_reads r ON r.operation_id=a.operation_id JOIN agents_platform.connections c ON c.id=r.connection_id
         WHERE r.created_at>now()-interval '1 hour' AND a.receipt IS NOT NULL GROUP BY CASE c.profile_id WHEN 'remote-mcp-v1' THEN 'mcp' WHEN 'custom-api-v1' THEN 'native_api' ELSE 'other' END,a.phase
       UNION ALL SELECT 'agents.observation.pending',count(*)::text,'{}'::jsonb FROM agents_platform.observation_exports WHERE exported_at IS NULL
+      UNION ALL SELECT 'agents.web_search.monthly',searches::text,jsonb_build_object('tenant',organization_id,'kind','searches') FROM agents_platform.web_search_usage WHERE period_start=date_trunc('month',now())::date
+      UNION ALL SELECT 'agents.web_search.monthly',tool_calls::text,jsonb_build_object('tenant',organization_id,'kind','tool_calls') FROM agents_platform.web_search_usage WHERE period_start=date_trunc('month',now())::date
+      UNION ALL SELECT 'agents.web_search.monthly',cache_hits::text,jsonb_build_object('tenant',organization_id,'kind','cache_hits') FROM agents_platform.web_search_usage WHERE period_start=date_trunc('month',now())::date
     `);
     const points=result.rows.map(row=>({name:row.name,value:Number(row.value),attributes:row.attributes}));
     points.push(...[{state:"total",value:pool.totalCount},{state:"idle",value:pool.idleCount},{state:"waiting",value:pool.waitingCount}].map(item=>({name:"agents.pool.connections",value:item.value,attributes:{role,state:item.state}})));
@@ -108,7 +112,7 @@ export function createNativeMetrics(pool:Pool,role:string,environment:NodeJS.Pro
   const reader=new metrics.PeriodicExportingMetricReader({exporter,exportIntervalMillis:15000,exportTimeoutMillis:5000});
   const provider=new metrics.MeterProvider({readers:[reader],resource:resourceFromAttributes({"service.name":`agents-${role}`,"service.instance.id":`${process.pid}`,"service.namespace":"kasitek-agents"})});
   const meter=provider.getMeter("kasitek-agents-native-metrics","1");
-  const names=["agents.channels.connections","agents.channels.ingress","agents.channels.delivery","agents.channels.oldest_pending_ms","agents.model.budget_roots","agents.model.unknown_cost_operations","agents.connected.provider.attempts","agents.connected.provider.latency_p95_ms","agents.connections","agents.connection.setup","agents.tool_reviews","agents.tool_reviews.oldest_pending_ms","agents.connected.operations","agents.tasks","agents.capacity.requests","agents.capacity.oldest_wait_ms","agents.capacity.wait_p95_ms","agents.dispatch.pending","agents.dispatch.oldest_ms","agents.dispatch.attempts","agents.dispatch.leases","agents.operations","agents.operations.duration_p95_ms","agents.usage.tokens","agents.inbox.commands","agents.inbox.deliveries","agents.resources","agents.resources.cleanup","agents.observation.pending","agents.database.lock_waiters","agents.database.oldest_lock_wait_ms","agents.pool.connections"];
+  const names=["agents.channels.connections","agents.channels.ingress","agents.channels.delivery","agents.channels.oldest_pending_ms","agents.model.budget_roots","agents.model.unknown_cost_operations","agents.connected.provider.attempts","agents.connected.provider.latency_p95_ms","agents.connections","agents.connection.setup","agents.tool_reviews","agents.tool_reviews.oldest_pending_ms","agents.connected.operations","agents.tasks","agents.capacity.requests","agents.capacity.oldest_wait_ms","agents.capacity.wait_p95_ms","agents.dispatch.pending","agents.dispatch.oldest_ms","agents.dispatch.attempts","agents.dispatch.leases","agents.operations","agents.operations.duration_p95_ms","agents.usage.tokens","agents.inbox.commands","agents.inbox.deliveries","agents.resources","agents.resources.cleanup","agents.observation.pending","agents.web_search.monthly","agents.database.lock_waiters","agents.database.oldest_lock_wait_ms","agents.pool.connections"];
   const instruments=new Map(names.map(name=>[name,meter.createObservableGauge(name,{description:"Native snapshot; rolling windows documented in Agents observability reference"})]));
   let failures=0;
   const failed=meter.createObservableGauge("agents.metrics.collection_failures");
@@ -116,7 +120,7 @@ export function createNativeMetrics(pool:Pool,role:string,environment:NodeJS.Pro
     try{for(const point of await collectNativeMetrics(pool,role))result.observe(instruments.get(point.name)!,point.value,point.attributes);}catch{failures++;}
     result.observe(failed,failures);
   },[...instruments.values(),failed]);
-  const unsubscribe=createConnectionControlMetrics(meter), unsubscribeModels=createModelInvocationMetrics(meter);
+  const unsubscribe=createConnectionControlMetrics(meter), unsubscribeModels=createModelInvocationMetrics(meter), unsubscribeWebSearch=createWebSearchMetrics(meter);
   const invocations=meter.createCounter("agents.worker.invocations");
-  return {dispatcherPhase:createDispatcherPhaseMetrics(meter),invocation:(attributes:Record<string,string>)=>invocations.add(1,attributes),forceFlush:()=>provider.forceFlush(),shutdown:async()=>{unsubscribe();unsubscribeModels();await provider.shutdown();}};
+  return {dispatcherPhase:createDispatcherPhaseMetrics(meter),invocation:(attributes:Record<string,string>)=>invocations.add(1,attributes),forceFlush:()=>provider.forceFlush(),shutdown:async()=>{unsubscribe();unsubscribeModels();unsubscribeWebSearch();await provider.shutdown();}};
 }
