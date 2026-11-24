@@ -95,7 +95,7 @@ async function scope(pool: Pool, taskId: string) {
 async function searchArtifacts(pool:Pool,taskId:string,input:ReturnType<typeof historySearchInputSchema.parse>,evidence:EvidenceStore,operationId:string){
   const execution=await scope(pool,taskId),task=execution.task;
   const grant=(await pool.query("SELECT operations FROM agents_platform.execution_grants WHERE id=$1",[task.grant_id])).rows[0];
-  if(!["human","automation"].includes(task.principal.kind)||!grant?.operations.includes("artifact.read"))throw new PlatformError("HISTORY_SCOPE_DENIED",403,"Artifact history is unavailable");
+  if(!["human","schedule"].includes(task.principal.kind)||!grant?.operations.includes("artifact.read"))throw new PlatformError("HISTORY_SCOPE_DENIED",403,"Artifact history is unavailable");
   const artifacts=new TaskArtifactStore(pool),parameters=[task.organization_id,task.conversation_id,JSON.stringify(task.principal),task.product,task.caller_client_id,task.resource_id,task.turn_sequence,taskId,execution.agentId];
   const candidates=`SELECT DISTINCT ON(a.id) a.id,a.created_at,a.created_at::text AS cursor_time,origin.id AS origin_task_id,origin.turn_sequence::text AS sequence
     FROM agents_platform.tasks origin JOIN agents_platform.conversations c ON c.id=origin.conversation_id AND c.deleted_at IS NULL

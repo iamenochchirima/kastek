@@ -7,7 +7,7 @@ const prefixes: ReadonlyArray<[CapabilityId, string]> = [
   ["delegation", "agents."], ["handoff", "channel.request_handoff"], ["workflows", "workflow."],
   ["schedules", "schedule."], ["code", "code."], ["browser", "browser."],
 ];
-export const deferredCapabilities: ReadonlySet<CapabilityId> = new Set(["schedules", "code", "browser"]);
+export const deferredCapabilities: ReadonlySet<CapabilityId> = new Set(["code", "browser"]);
 
 /** Capability that owns an operation name; plain operations belong to Tools. */
 export function capabilityForOperation(name: string): CapabilityId {
@@ -20,7 +20,7 @@ export function operationCapabilityDeferred(name: string): boolean {
 type ConfigurationLike = {
   tools: readonly string[]; sourceRevisionIds: readonly string[]; connectedToolBindingIds: readonly string[];
   skillIds: readonly string[]; memory: { enabled: boolean };
-  capabilities: { delegation: { enabled: boolean }; workflows?: { enabled: boolean } | null };
+  capabilities: { delegation: { enabled: boolean }; workflows?: { enabled: boolean } | null; schedules?: { enabled: boolean } | null };
 };
 
 /** Capabilities a configuration currently enables. Deferred capabilities are never included. */
@@ -32,6 +32,7 @@ export function enabledCapabilities(configuration: ConfigurationLike): Capabilit
   if (configuration.tools.includes("channel.request_handoff")) enabled.push("handoff");
   if (configuration.capabilities.delegation.enabled) enabled.push("delegation");
   if (configuration.capabilities.workflows?.enabled) enabled.push("workflows");
+  if (configuration.capabilities.schedules?.enabled) enabled.push("schedules");
   if (configuration.skillIds.length) enabled.push("skills");
   return enabled;
 }

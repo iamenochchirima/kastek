@@ -20,7 +20,7 @@ import { ErrorMessage, Loading, useWorkspace } from "./shell";
 export type InboxConversation = { channelAvailable?: boolean; customerName?: string | null; customerContactId?: string | null; lastMessage?: { body: string; authorKind: string; createdAt: string } | null; hasBookings?: boolean; id: string; referenceNumber?: string; agentId: string; agentName?: string; agentAvatar?: string; deploymentId: string | null; channelDeploymentId?: string | null; externalConversationId?: string | null; connectionId?: string | null; connectionName?: string | null; assetId?: string | null; versionId: string;
   channel: "website" | "whatsapp" | "telegram" | "facebook" | "instagram"; state: "automation_active" | "handoff_pending" | "human_owned" | "resolved"; assigneeAccountId: string | null; assigneeDisplayName?: string | null;
   humanRequest?: { id: string; status: "requested" | "human_owned" | "completed" | "withdrawn"; requestedAt: string; brief: { reason: string; brief: string }; contact?: { method: "same_channel" | "email" | "phone"; value?: string; name?: string; preferredTime?: string; evidenceMessageId: string; consentQuote: string } | null; humanOnly: boolean; workflow?: { name: string; status: "active" | "suspended" | "completed" | "cancelled"; missing: string[] } } | null;
-  revision: string; ownershipGeneration: string; createdAt: string; updatedAt: string };
+  revision: string; ownershipGeneration: string; createdAt: string; updatedAt: string; unreadCount?: number };
 type ChannelDelivery = { id:string;segment:number;state:"pending"|"sending"|"accepted"|"sent"|"delivered"|"read"|"failed"|"unknown"|"suppressed";reason:string|null };
 export type CustomerMessage = { displayKind?: "system"; channelFacts?:{occurredAt:string|null;replyToProviderMessageId:string|null;attachments:{kind:string;fileName?:string;index:number}[]};deliveries?:ChannelDelivery[]; id: string; sequence: string; authorKind: "visitor" | "human" | "assistant"; body: string; createdAt: string; authorAccountId?: string; taskId?: string };
 export type CustomerTimeline = { conversation: InboxConversation; handoff?: { requestedAt: string; firstHumanReplyAt: string | null } | null; handoffBrief?: { reason: string; brief: string } | null; uncertainEffects?: Array<{ operationId: string; kind: "contact_save_uncertain"; reconciliation?: {state:'found'|'inconclusive'|'unavailable';observedAt:string} }>; followupFailures?: Array<{ id: string; state: "rejected" | "unknown"; createdAt: string }>; messages: CustomerMessage[]; nextSequence: string; latestSequence?: string; earlierBefore?: string | null };
@@ -118,7 +118,11 @@ export function InboxPage() {
     const current = () => selectedRef.current === id && pageRef.current === expectedPage && historyRequest.current === request;
     try {
       const result = await api<CustomerTimeline>(`${base}/${encodeURIComponent(id)}?limit=100${expectedPage ? `&before=${expectedPage}` : ""}`);
-      if (current()) { setTimeline(result); setTimelineError(""); }
+      if (current()) {
+        setTimeline(result); setTimelineError("");
+        const throughSequence = result.messages.reduce((value, message) => Math.max(value, Number(message.sequence)), 0);
+        if (throughSequence > 0) void api(`${organizationPath(organizationId)}/customer-conversations/${encodeURIComponent(id)}/read`, { throughSequence }).catch(() => undefined);
+      }
     } catch (error) { if (current()) { setTimeline(null); throw error; } }
   }
   useEffect(() => {
@@ -174,10 +178,14 @@ export function InboxPage() {
     finally {setCheckingEffect(null);}
   }
   function reply(event: FormEvent) { event.preventDefault(); if (timeline?.conversation.channelAvailable !== false) void runCommand("reply", { body: body.trim() }); }
+  async function markAllRead() {
+    try { await api(`${organizationPath(organizationId)}/customer-conversations/read-all`, {}); await loadList(); }
+    catch (e) { setError(message(e)); }
+  }
   async function moreAgents() { if (!agentCursor) return; try { const result = await api<{ agents: { id: string; name: string }[]; nextCursor: string | null }>(`${organizationPath(organizationId)}/agents/summaries?limit=100&cursor=${encodeURIComponent(agentCursor)}`); setAgentOptions(old => [...new Map([...old, ...result.agents].map(agent => [agent.id, agent])).values()]); setAgentCursor(result.nextCursor); } catch (e) { setError(message(e)); } }
   const agents = agentOptions.map(agent => [agent.id, agent.name]);
   const activeFilters = [state, agentId, assigned, channel, connectionId].filter(Boolean).length + (sort === "oldest" ? 1 : 0);
-  return <section className="workspace-page inbox-page min-w-0"><ErrorMessage value={error} /><div className="inbox-layout grid min-w-0"><div className={`inbox-queue-column ${selected ? "has-selection" : ""}`}><header className="flex items-center justify-between gap-4"><div><h1 className="text-2xl font-semibold">Inbox</h1><p className="inbox-heading-subtitle">Customer conversations</p></div><Button variant="outline" size="sm" onClick={() => void loadList().catch(e => setListError(message(e)))}><HugeiconsIcon icon={RefreshIcon} size={16} />Refresh</Button></header>
+  return <section className="workspace-page inbox-page min-w-0"><ErrorMessage value={error} /><div className="inbox-layout grid min-w-0"><div className={`inbox-queue-column ${selected ? "has-selection" : ""}`}><header className="flex items-center justify-between gap-4"><div><h1 className="text-2xl font-semibold">Inbox</h1><p className="inbox-heading-subtitle">Customer conversations</p></div><div className="flex flex-wrap gap-2"><Button variant="ghost" size="sm" onClick={() => void markAllRead()}>Mark all read</Button><Button variant="outline" size="sm" onClick={() => void loadList().catch(e => setListError(message(e)))}><HugeiconsIcon icon={RefreshIcon} size={16} />Refresh</Button></div></header>
     <InboxPresence organizationId={organizationId} />
     <details className="inbox-filters">
       <summary className="inbox-filter-toggle"><HugeiconsIcon icon={FilterHorizontalIcon} size={16} aria-hidden="true" /><span>Filters</span>{activeFilters > 0 ? <span className="inbox-filter-count" aria-label={`${activeFilters} active filter${activeFilters === 1 ? "" : "s"}`}>{activeFilters}</span> : null}</summary>

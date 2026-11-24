@@ -48,7 +48,7 @@ entry point registers.
 | `product/connections/api-connection-routes.ts` | 9 | `/api/organizations/:organizationId/api-connections` |
 | `product/mcp/oauth.ts` | 9 | `/oauth/*`, `/.well-known/*`, `/api/mcp/oauth/*` |
 | `product/connections/remote-connection-routes.ts` | 8 | `/api/organizations/:organizationId/remote-connections` |
-| `product/automations/automation-routes.ts` | 7 | `/api/organizations/:organizationId/automations` |
+| `product/schedules/schedule-routes.ts` | 16 | `/api/organizations/:organizationId/schedules` |
 | `product/channels/channel-support-routes.ts` | 7 | `/api/organizations/:organizationId/inbox/:conversationId` |
 | `product/agents/transfer-routes.ts` | 6 | `/api/organizations/:organizationId/agents/:agentId/transfers`, `/api/agent-transfers/:token` |
 | `product/billing/routes.ts` | 6 | `/api/public/plans`, `/api/organizations/:organizationId/billing` |
@@ -119,19 +119,19 @@ registered in `composition/worker.ts`.
 | Adaptive run | Restate workflow | `product-capabilities-v14` / `AgentsBusinessRunV24` | execution/business | Replace with the shared runtime; map existing dependencies before removal |
 | Shared run | Restate workflow | `product-capabilities-v15` / `AgentsBusinessRunV25` | execution/business | Keep |
 | Context compaction | Restate workflow | `AgentsContextCompactionV1` | platform/context | Keep |
-| Automation | Restate workflow | `AgentsAutomationV1` | product/automations | Legacy automation remains exposed in the standalone UI and API; the new Schedules capability is listed as unavailable |
+| Schedules | Restate workflow | `AgentsScheduleV1` | product/schedules | Durable wall-clock timer for typed digest and scheduled agent tasks |
 | Support waiting | Restate workflow | `AgentsSupportWaitingV1` | product/inbox | Keep |
 | Handoff receipt | Restate workflow | `AgentsHandoffReceiptV1` | product/inbox | Keep |
 | Support status | Restate workflow | `AgentsSupportStatusV23` | execution/business | Keep |
 | Customer follow-up | Restate workflow | `AgentsCustomerFollowupV1` | product/customer-followup | Keep |
 | Knowledge import | Restate workflow | `AgentsKnowledgeImportV1` | capabilities/knowledge | Keep |
 | Task dispatcher | Dispatcher loop | Release-to-workflow route map | platform/runs | Keep |
-| Automation, support waiting, handoff receipt, follow-up and ingestion dispatchers | Dispatcher loops | Respective workflow names | Product and capability owners | Keep |
+| Schedules, support waiting, handoff receipt, follow-up and ingestion dispatchers | Dispatcher loops | Respective workflow names | Product and capability owners | Keep |
 | Preparation timer, memory retention, document reaper, source object reaper, billing usage forwarding | Timers and loops | 60s, 15s and per-run schedules | platform, product | Keep |
 
 ## Persisted record groups
 
-The current schema declares 231 tables. The groups below inventory existing records and their
+The current schema declares 234 tables. The groups below inventory existing records and their
 intended module owners; they do not require old product-specific schemas or records in the fresh
 platform. The owner has chosen a fresh Agents implementation without legacy migration or
 backward-compatibility prerequisites. This source inventory does not authorize deleting any
@@ -202,7 +202,7 @@ Owner: capabilities/skills. Current skill records support enabled capabilities.
 
 Owner: platform/models. Provider credentials remain server-side.
 
-`automation_model_routes`, `model_provider_catalogue_controls`, `model_provider_catalogues`, `model_provider_connections`, `model_provider_credentials`, `model_provider_data_policies`, `model_provider_data_policy_restore_fences`, `model_provider_defaults`, `model_provider_manual_models`, `model_provider_use_grants`, `model_provider_verifications`, `product_model_defaults` (12)
+`schedule_model_routes`, `model_provider_catalogue_controls`, `model_provider_catalogues`, `model_provider_connections`, `model_provider_credentials`, `model_provider_data_policies`, `model_provider_data_policy_restore_fences`, `model_provider_defaults`, `model_provider_manual_models`, `model_provider_use_grants`, `model_provider_verifications`, `product_model_defaults` (12)
 
 ### Channels, inbox and support
 
@@ -228,11 +228,11 @@ Owner: capabilities/ (workflows, sandbox). Procedure instances and sandbox alloc
 
 `business_procedure_commands`, `business_procedure_instances`, `google_calendar_connections`, `google_calendar_oauth_attempts`, `resource_executor_hosts`, `resource_executor_owners`, `sandbox_allocations`, `sandbox_commands` (8)
 
-### Automations
+### Schedules
 
-Owner: product/automations (listed capability). Legacy automation records remain in the current schema; Schedules is unavailable in the target setup.
+Owner: product/schedules. A schedule pins a published agent version and a typed task; occurrences are separate from notifications and read state.
 
-`action_decisions`, `actions`, `automation_mutations`, `automation_occurrences`, `automation_revisions`, `automation_timer_outbox`, `automations` (7)
+`schedules`, `schedule_revisions`, `schedule_occurrences`, `schedule_state`, `schedule_mutations`, `schedule_timer_outbox`, `schedule_model_routes`, `schedule_rate_limits`, `conversation_read_cursors`, `membership_read_epochs`, `notifications`, `notification_attempts`, `workspace_notification_acknowledgements`, `member_notification_preferences`, `workspace_notification_defaults`, `member_notification_templates` (16)
 
 ### MCP OAuth and reviews
 
@@ -284,14 +284,15 @@ Owner: product/assistant, product/reporting. Private assistant and admin views a
 
 | Initiator | Entry and handler | Execution and consumer |
 | --- | --- | --- |
-| Agents workspace member | `web/src/platform/automations.tsx` and `automation-form.tsx` call `/api/organizations/:organizationId/automations`; `product/automations/automation-routes.ts` calls `AutomationService` | `automation-runtime.ts` dispatches due timer records to `AgentsAutomationV1`; that workflow admits agent work and records occurrences. The UI reads occurrence and action status. |
-| External event sender holding an automation event key | `POST /api/automation-events/:automationId` in `automation-routes.ts` calls `AutomationService.event` | The service validates the key and directly admits an occurrence via `AutomationService.occur`; the caller receives an occurrence acknowledgement. No repository-owned external sender was found. |
+| Agents workspace member | `web/src/platform/schedules.tsx` and `schedule-form.tsx` call `/api/organizations/:organizationId/schedules`; `product/schedules/schedule-routes.ts` calls `ScheduleService` | `schedule-runtime.ts` dispatches due timer records to `AgentsScheduleV1`; the workflow runs the typed task and records occurrences. The UI reads occurrence, preview and notification status. |
+| Agent schedule tool | `capabilities/schedule-tools.ts` calls `ScheduleService` and `ScheduleRuntime` | The tool is self-scoped to the acting member. Workspace writes require an owner or admin at creation and at every occurrence. |
 | Evaluation service and UI | `services/evals/src/product-agents.ts`, `product-models.ts` and `product-chat.ts` use the Agents organization API; `services/evals/src/harness/interactive.ts` sends and reads tasks | The ordinary task admission and worker routes execute the run; the evaluation service reads status, output and evidence for `apps/evals`. Growth evaluation paths also use Growth's own API. |
 | Knowledge ingestion | Knowledge API admits a job and writes an ingestion outbox entry | `composition/worker.ts` registers the knowledge import workflow and its dispatcher; the standalone knowledge UI reads job and source status. |
 
-This inventory records the currently wired legacy automation paths; it does not enable the deferred
-Schedules capability or make event-driven execution part of the new platform contract. Unknown
-external callers and live deployment registrations require separate discovery.
+This inventory records the current Schedules path. Event-driven schedules are not implemented; the
+creation schema rejects event rules. Outcome reconciliation, bounded retries, review pauses,
+private-channel settlement, notification history and an organization-level flag are implemented. Unknown external callers and live deployment registrations
+require separate discovery.
 
 On 18 November 2026, a read-only query of the configured local Agents database found no tasks in
 non-terminal states. This is a local snapshot, not evidence about another environment.
@@ -351,8 +352,16 @@ contracts do not change.
 Skills operations are owned by `capabilities/skills`: `skills.activate`/`skills.read` run through the
 skill runtime with authority checks, and `skills.run` resolves through the capability handler
 registry (`capabilities/skills/handler.ts`) instead of the sandbox branch in the business loop.
-Agent setup lists Schedules, Code execution and Browser use as unavailable. The capability
-registry keeps them deferred, and `operationCapabilityDeferred` rejects any `schedule.*`,
-`code.*` or `browser.*` operation before dispatch. Legacy automation records and routes remain
-readable until the section 10 consumer cutover; they are not reachable through the capability
-surface.
+Schedules is available. Agent setup lists Code execution and Browser use as unavailable, and the
+capability registry keeps those deferred. `operationCapabilityDeferred` rejects `code.*` and
+`browser.*` before dispatch.
+
+A schedule pins a published agent version and a typed task: `agent_prompt`, `unread_digest` or
+`workspace_digest`. Daily and weekly rules use an IANA timezone. `AgentsScheduleV1` owns the durable
+timer and `schedule_occurrences` records every accepted, skipped and blocked occurrence. A digest is
+a deterministic platform query; the model does not discover unread conversations. Read state is per
+member through `conversation_read_cursors` and `membership_read_epochs`. Delivery is separate from
+execution through `notifications` and `notification_attempts`.
+
+Reports use the same schedule path. The agent's report delivery tool keeps its reviewed delivery
+step; schedule authority supplies the owner and reviewer.

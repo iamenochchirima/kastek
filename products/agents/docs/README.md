@@ -70,7 +70,7 @@ A live Google OAuth application has not been accepted.
 The current business harness supports contextual conversations, reviewed personal
 memory injected before the first model call, pinned skills, configured tool rounds, and recoverable compaction. New configurations use
 Automatic model-aware context; explicit older limits remain binding. Optional
-delegation, isolated analysis, approved Python package scripts, reviewed report delivery, durable automation, approved knowledge revisions and connected read tools are opt-in. These documents describe the maintained
+delegation, isolated analysis, approved Python package scripts, reviewed report delivery, durable schedules, approved knowledge revisions and connected read tools are opt-in. These documents describe the maintained
 implementation and boundaries:
 
 - [Platform interface](../README.md#platform-interface): landing, chat, history, task review and management navigation.

@@ -232,7 +232,17 @@ export class MemberChannels {
     if(link.organization_id!==row.organization_id||link.connection_id!==row.connection_id||String(link.generation)!==String(row.ownership_generation)||requestDigest(row.request)!==row.digest||row.request.assetId!==link.asset_id||row.request.recipientId!==link.chat_id)throw deny();
     const connection=(await db.query("SELECT * FROM agents_platform.channel_connections WHERE id=$1",[link.connection_id])).rows[0];
     if(connection.revision!==row.connection_revision||connection.credential_revision!==row.credential_revision)throw deny();
-    if(link.kind==='whatsapp'&&(!link.latest_inbound_at||Date.now()-link.latest_inbound_at.getTime()>=86400000||link.latest_inbound_at.getTime()>Date.now()))throw new PlatformError("CHANNEL_TEMPLATE_REQUIRED",409,"The result is available in the app");
+    if(link.kind==='whatsapp') {
+      const template=row.request.template;
+      if(template){
+        if(row.request.text||!template.name||!template.language)throw deny();
+        const body=(Array.isArray(template.components)?template.components:[]).find((part:Row)=>String(part.type).toLowerCase()==="body");
+        const count=Array.isArray(body?.parameters)?body.parameters.length:0;
+        const configs=(await db.query(`SELECT name,language,parameters FROM agents_platform.member_notification_templates
+          WHERE organization_id=$1 AND connection_id=$2`,[row.organization_id,row.connection_id])).rows;
+        if(!configs.some((config:Row)=>config.name===template.name&&config.language===template.language&&(config.parameters as string[]).length===count))throw deny();
+      } else if(this.outsideWhatsappWindow(link))throw new PlatformError("CHANNEL_TEMPLATE_REQUIRED",409,"The result is available in the app");
+    }
     if(row.request.memberReview) {
       const review=(await db.query(`SELECT * FROM agents_platform.tool_invocation_reviews WHERE id=$1 AND root_task_id=$2
         AND reviewer_account_id=$3 AND state='pending' AND expires_at>now()`,[row.request.memberReview.id,row.member_task_id,link.account_id])).rows[0];
@@ -252,9 +262,47 @@ export class MemberChannels {
     }
     return {connection,message:{member_link_id:link.id,latest_inbound_at:link.latest_inbound_at,author_kind:'assistant',body:row.request.text,task_id:row.member_task_id}};
   }
+  private outsideWhatsappWindow(link:Row) {
+    return link.kind==="whatsapp"&&(!link.latest_inbound_at||Date.now()-link.latest_inbound_at.getTime()>=86400000||link.latest_inbound_at.getTime()>Date.now());
+  }
+
+  private async notificationTemplate(db:PoolClient,organizationId:string,connectionId:string,kind:string|undefined) {
+    if(!kind)return undefined;
+    return (await db.query(`SELECT name,language,parameters FROM agents_platform.member_notification_templates
+      WHERE organization_id=$1 AND connection_id=$2 AND kind=$3`,[organizationId,connectionId,kind])).rows[0] as {name:string;language:string;parameters:string[]}|undefined;
+  }
+
+  private template(values:{title:string;body:string;link:string},config:{name:string;language:string;parameters:string[]}) {
+    const parameters=config.parameters.map(name=>values[name as keyof typeof values]??"");
+    return { name:config.name,language:config.language,...(parameters.length?{components:[{type:"body",parameters:parameters.map(text=>({type:"text",text}))}]}:{}) };
+  }
+
+  /** Send a private notice to a linked member channel without creating a customer conversation. */
+  async notify(scope:Scope&{channel:"whatsapp"|"telegram";key:string;body:string;title?:string;link?:string;kind?:string;taskId?:string|null}) {
+    if(!memberAssistantEnabled(scope.organizationId))return {delivered:false as const,reason:"disabled" as const};
+    return transaction(this.pool,async db=>{
+      try{await member(db,scope);}catch(error){if(error instanceof PlatformError&&error.statusCode<500)return {delivered:false as const,reason:"link_unavailable" as const};throw error;}
+      const link=(await db.query(`SELECT l.*,c.kind FROM agents_platform.member_channel_links l
+        JOIN agents_platform.channel_connections c ON c.id=l.connection_id AND c.organization_id=l.organization_id
+        WHERE l.organization_id=$1 AND l.account_id=$2 AND l.state='active' AND c.state='active' AND c.kind=$3
+        AND c.revision=l.connection_revision AND c.credential_revision=l.credential_revision
+        ORDER BY l.created_at DESC,l.id LIMIT 1 FOR SHARE OF l,c`,[scope.organizationId,scope.accountId,scope.channel])).rows[0];
+      if(!link)return {delivered:false as const,reason:"link_unavailable" as const};
+      try{
+        if(link.kind==="whatsapp"&&this.outsideWhatsappWindow(link)){
+          const config=await this.notificationTemplate(db,scope.organizationId,link.connection_id,scope.kind);
+          if(!config)return {delivered:false as const,reason:"approved_template_required" as const};
+          await this.enqueue(db,link,scope.taskId??null,scope.key,"",{template:this.template({title:scope.title??scope.body,body:scope.body,link:scope.link??""},config)});
+        } else await this.enqueue(db,link,scope.taskId??null,scope.key,scope.body);
+      }catch(error){if(error instanceof PlatformError&&error.statusCode<500)return {delivered:false as const,reason:"link_unavailable" as const};throw error;}
+      return {delivered:true as const,linkId:link.id as string,channel:link.kind as string};
+    });
+  }
+
   private async enqueue(db:PoolClient,link:Row,taskId:string|null,key:string,body:string,extra:Record<string,unknown>={}) {
     const current=await this.authorizedLink(db,link.id);
-    for(const [segment,text] of channelSegments(body,4000).entries()) {
+    const parts=body?channelSegments(body,4000):[""];
+    for(const [segment,text] of parts.entries()) {
       const request={assetId:current.asset_id,recipientId:current.chat_id,text,...extra};
       await db.query(`INSERT INTO agents_platform.channel_outbound(id,organization_id,connection_id,member_link_id,member_task_id,member_notice_key,
         segment,ownership_generation,connection_revision,credential_revision,request,digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)

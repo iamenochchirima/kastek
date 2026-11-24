@@ -52,7 +52,7 @@ export async function specialistResultMetadata(db: PoolClient, parent: Execution
   const grant = (await db.query("SELECT operations FROM agents_platform.execution_grants WHERE id=$1", [parent.task.grant_id])).rows[0];
   let artifacts: Record<string, unknown>[] = [];
   if (grant?.operations.includes("artifact.read") &&
-      ["human", "automation"].includes(parent.task.principal.kind)) {
+      ["human", "schedule"].includes(parent.task.principal.kind)) {
     artifacts = (await db.query(`SELECT a.id,a.task_id,a.name,a.content_type,a.bytes,a.content_digest
       FROM agents_platform.artifacts a WHERE a.organization_id=$1 AND a.root_task_id=$2 AND a.task_id=ANY($3::uuid[])
         AND a.state='available' AND (a.task_id=$4 OR $4=$2 OR EXISTS(

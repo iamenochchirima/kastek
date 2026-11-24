@@ -45,11 +45,14 @@ describe("fresh platform execution contract", () => {
 
   it("keeps an ordinary FAQ small while denying every unavailable capability", () => {
     expect(agentConfigurationSchema.parse(defaultBusinessConfiguration()).executionKind).toBe("business");
-    for (const capability of ["delegation", "sandbox", "businessActions", "workflows", "schedules"] as const) {
+    for (const capability of ["delegation", "sandbox", "businessActions", "workflows"] as const) {
       const configuration = defaultBusinessConfiguration();
       (configuration.capabilities[capability] as { enabled: boolean }).enabled = true;
       expect(agentConfigurationSchema.safeParse(configuration).success).toBe(false);
     }
+    const scheduled = defaultBusinessConfiguration();
+    scheduled.capabilities.schedules = { enabled: true, maxActive: 10, taskKinds: ["agent_prompt", "unread_digest"] };
+    expect(agentConfigurationSchema.safeParse(scheduled).success).toBe(true);
     expect(agentConfigurationSchema.safeParse({ ...defaultBusinessConfiguration(), tools: ["execute"] }).success).toBe(false);
     const hidden = defaultBusinessConfiguration();
     Object.assign(hidden.capabilities.sandbox, { operation: "shell" });

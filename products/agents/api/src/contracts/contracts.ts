@@ -35,7 +35,7 @@ export const modelSchema = z.strictObject({
 export const calendarOperationsSchema=z.array(z.enum(["calendar.availability","calendar.book"])).min(1).max(2).refine(values=>new Set(values).size===values.length&&values.includes("calendar.availability"),"Availability is required for calendar access").default(["calendar.availability","calendar.book"]);
 const unavailableCapability = z.strictObject({ enabled: z.literal(false) });
 export const baseToolNameSchema = z.enum(["knowledge.search", "knowledge.read", "memory.search", "memory.read", "memory.propose"]);
-export const toolNameSchema = z.enum(["knowledge.search", "knowledge.read", "memory.search", "memory.read", "memory.propose", "artifact.create", "agents.delegate", ...orchestrationTools, "sandbox.analyze", "channel.request_handoff", "support.request_handoff", "support.request_handoff_v2", "support.get_status", "support.get_status_v2", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.search", "records.update", "tasks.inspect", "tasks.cancel"]);
+export const toolNameSchema = z.enum(["knowledge.search", "knowledge.read", "memory.search", "memory.read", "memory.propose", "artifact.create", "agents.delegate", ...orchestrationTools, "sandbox.analyze", "channel.request_handoff", "support.request_handoff", "support.request_handoff_v2", "support.get_status", "support.get_status_v2", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.search", "records.update", "tasks.inspect", "tasks.cancel", "schedule.list", "schedule.get", "schedule.create", "schedule.update", "schedule.pause", "schedule.resume", "schedule.revoke", "schedule.preview", "schedule.run_now", "schedule.skip_next"]);
 export const delegationBindingSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), versionId: z.uuid(),
   sourceRevisionIds: z.array(z.uuid()).max(20).default([]), connectedToolBindingIds: z.array(z.uuid()).max(8).default([]),
@@ -54,7 +54,12 @@ export const businessCapabilitiesSchema = z.strictObject({
   workflows: z.discriminatedUnion("enabled", [unavailableCapability, z.strictObject({enabled:z.literal(true),profileId:z.literal("report-delivery-v1"),
     connectionId:z.uuid(),reportArtifactName:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/).default("report.md"),title:z.string().trim().min(1).max(120).default("Report")})]),
   enquiries: z.discriminatedUnion("enabled", [unavailableCapability, z.strictObject({enabled:z.literal(true),fields:z.array(z.enum(["name","email","phone","service","message"])).min(1).max(5).refine(values=>new Set(values).size===values.length,"Choose each enquiry field once")})]).optional(),
-  schedules: unavailableCapability,
+  schedules: z.discriminatedUnion("enabled", [unavailableCapability, z.strictObject({
+    enabled: z.literal(true), maxActive: z.number().int().min(1).max(50).default(10),
+    taskKinds: z.array(z.enum(["agent_prompt", "unread_digest", "workspace_digest"])).min(1).max(3)
+      .refine((values) => new Set(values).size === values.length, "Choose each task kind once")
+      .default(["agent_prompt", "unread_digest"]),
+  })]).default({ enabled: false }),
 });
 
 function collectConnectedToolAuthorityIds(configuration: { connectedToolBindingIds: string[];
@@ -187,7 +192,7 @@ export const executionGrantSchema = z.strictObject({
   principal: principalSchema,
   applicationCredentialId: z.uuid().nullable().default(null),
   versionId: z.uuid(),
-  operations: z.array(z.enum(["knowledge.read", "model.reply", "memory.read", "memory.propose", "delegation.execute", "sandbox.execute", "artifact.read", "artifact.write", "effect.deliver", "connected.read", "connected.execute", "channel.handoff", "skill.read", "booking.read", "booking.execute", "product.read", "product.write", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.read", "records.write", "tasks.read", "tasks.cancel"])).min(1).max(24),
+  operations: z.array(z.enum(["knowledge.read", "model.reply", "memory.read", "memory.propose", "delegation.execute", "sandbox.execute", "artifact.read", "artifact.write", "effect.deliver", "connected.read", "connected.execute", "channel.handoff", "skill.read", "booking.read", "booking.execute", "product.read", "product.write", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.read", "records.write", "tasks.read", "tasks.cancel", "schedule.read", "schedule.write", "schedule.run"])).min(1).max(32),
   sourceRevisionIds: z.array(z.uuid()).max(20).default([]), connectedToolBindingIds: z.array(z.uuid()).max(8).default([]),
   maxInputBytes: storagePositiveInteger,
   maxOutputTokens: storagePositiveInteger,
