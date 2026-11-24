@@ -51,13 +51,16 @@ const CAPABILITIES: Array<{
   { key: "agents.feature.assignment", product: "agents", name: "Inbox assignment", description: "Assign conversations to teammates.", kind: "feature", valueType: "boolean", displayGroup: "Inbox", displayOrder: 30, implementationStatus: "implemented" },
   { key: "agents.feature.analytics", product: "agents", name: "Inbox analytics", description: "See handoff and response performance.", kind: "feature", valueType: "boolean", displayGroup: "Inbox", displayOrder: 40, implementationStatus: "implemented" },
   { key: "agents.feature.branding", product: "agents", name: "Remove KasiTek badge", description: "Hide the Powered by KasiTek footer on website widgets.", kind: "feature", valueType: "boolean", displayGroup: "Branding", displayOrder: 10, implementationStatus: "implemented" },
+  { key: "agents.feature.web_search", product: "agents", name: "Web search", description: "Search the public web and cite results in agent answers.", kind: "feature", valueType: "boolean", displayGroup: "Features", displayOrder: 50, implementationStatus: "implemented" },
   { key: "agent_ai_cost", product: "agents", name: "AI usage", description: "Managed model cost settled by agent tasks, in micro-USD.", kind: "meter", unit: "micro_usd", valueType: "decimal", displayGroup: "Usage", displayOrder: 5, implementationStatus: "implemented", creditCostPerUnit: "1", creditCostMinimum: "0" },
   { key: "agent_tokens", product: "agents", name: "Agent tokens", description: "Accounted model tokens settled by agent tasks.", kind: "meter", unit: "token", valueType: "decimal", displayGroup: "Usage", displayOrder: 10, implementationStatus: "implemented", creditCostPerUnit: "0", creditCostMinimum: "0" },
+  { key: "web_search", product: "agents", name: "Web search usage", description: "Public web searches made by agent tasks.", kind: "meter", unit: "search", valueType: "integer", displayGroup: "Usage", displayOrder: 15, implementationStatus: "implemented", creditCostPerUnit: "0", creditCostMinimum: "0" },
   { key: "limit.agent_seats", product: "agents", name: "Team seats", description: "Active team members in the Agents workspace.", kind: "limit", unit: "seats", valueType: "integer", displayGroup: "Team", displayOrder: 5, implementationStatus: "implemented" },
   { key: "limit.agent_tokens", product: "agents", name: "Monthly agent tokens", description: "Accounted tokens per month.", kind: "limit", unit: "tokens", valueType: "integer", displayGroup: "Limits", displayOrder: 10, implementationStatus: "implemented" },
   { key: "limit.crawl_pages", product: "agents", name: "Website crawl pages", description: "Website pages discovered by the crawler per month.", kind: "limit", unit: "pages", valueType: "integer", displayGroup: "Knowledge", displayOrder: 15, implementationStatus: "implemented" },
   { key: "limit.agent_count", product: "agents", name: "Agents", description: "Active agent definitions.", kind: "limit", unit: "agents", valueType: "integer", displayGroup: "Limits", displayOrder: 20, implementationStatus: "implemented" },
   { key: "limit.agent_channels", product: "agents", name: "Agent channels", description: "Connected agent channels.", kind: "limit", unit: "channels", valueType: "integer", displayGroup: "Limits", displayOrder: 30, implementationStatus: "implemented" },
+  { key: "limit.web_search_monthly", product: "agents", name: "Monthly web searches", description: "Public web searches per month.", kind: "limit", unit: "searches", valueType: "integer", displayGroup: "Limits", displayOrder: 40, implementationStatus: "implemented" },
   // Agency
   { key: "agency.feature.agents", product: "agency", name: "Agency agents", description: "Configure and run agents for Agency client workspaces.", kind: "feature", valueType: "boolean", displayGroup: "Features", displayOrder: 10, implementationStatus: "implemented" },
   { key: "agency_agent_commands", product: "agency", name: "Agency agent commands", description: "Accepted agent commands for client workspaces.", kind: "meter", unit: "command", valueType: "integer", displayGroup: "Usage", displayOrder: 10, implementationStatus: "implemented", creditCostPerUnit: "0", creditCostMinimum: "0" },
@@ -108,6 +111,7 @@ const AGENTS_ALL_FEATURES = [
   "agents.feature.assignment",
   "agents.feature.analytics",
   "agents.feature.branding",
+  "agents.feature.web_search",
 ];
 
 const growthPlan = (
@@ -152,6 +156,7 @@ const agentsPlan = (
   agents: number,
   channels: number,
   crawlPages: number,
+  webSearches: number,
   features: string[],
 ): SeedPlan => ({
   product: "agents",
@@ -167,6 +172,7 @@ const agentsPlan = (
     { key: "limit.agent_count", value: agents },
     { key: "limit.agent_channels", value: channels },
     { key: "limit.crawl_pages", value: crawlPages },
+    { key: "limit.web_search_monthly", value: webSearches },
   ],
 });
 
@@ -243,6 +249,7 @@ export const PLANS: SeedPlan[] = [
     1,
     1,
     0,
+    0,
     ["agents.feature.manage"],
   ),
   agentsPlan(
@@ -256,7 +263,8 @@ export const PLANS: SeedPlan[] = [
     3,
     2,
     100,
-    ["agents.feature.manage", "agents.feature.handoff"],
+    500,
+    ["agents.feature.manage", "agents.feature.handoff", "agents.feature.web_search"],
   ),
   agentsPlan(
     "agents-growth",
@@ -268,6 +276,7 @@ export const PLANS: SeedPlan[] = [
     10,
     10,
     5,
+    500,
     500,
     AGENTS_ALL_FEATURES,
   ),
@@ -282,6 +291,7 @@ export const PLANS: SeedPlan[] = [
     25,
     10,
     2_000,
+    500,
     AGENTS_ALL_FEATURES,
   ),
   agentsPlan(
@@ -295,6 +305,7 @@ export const PLANS: SeedPlan[] = [
     50,
     25,
     5_000,
+    500,
     AGENTS_ALL_FEATURES,
   ),
   {
@@ -347,6 +358,7 @@ export const PLANS: SeedPlan[] = [
       { key: "limit.crawl_pages", value: null },
       { key: "limit.agent_count", value: null },
       { key: "limit.agent_channels", value: null },
+      { key: "limit.web_search_monthly", value: null },
     ],
   },
   {

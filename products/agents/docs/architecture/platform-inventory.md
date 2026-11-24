@@ -131,7 +131,7 @@ registered in `composition/worker.ts`.
 
 ## Persisted record groups
 
-The current schema declares 234 tables. The groups below inventory existing records and their
+The current schema declares 247 tables. The groups below inventory existing records and their
 intended module owners; they do not require old product-specific schemas or records in the fresh
 platform. The owner has chosen a fresh Agents implementation without legacy migration or
 backward-compatibility prerequisites. This source inventory does not authorize deleting any
@@ -347,14 +347,27 @@ narrowed to the parent's own sources and connections, and remain subject to `max
 on an open roster. The request schema keeps `bindingId` as the selector, so published tool
 contracts do not change.
 
+## Web search
+
+`capabilities.web.enabled` adds `web.search` to the published tool set. The Tavily adapter runs
+through `product/web-search`, caches results for 10 minutes and writes `web_search_results` for the
+task plus `web_search_usage` for the organization month. The billing feature `agents.feature.web_search` and limit
+`limit.web_search_monthly` gate the call when billing enforcement is enabled. The provider key is
+deployment configuration, never a model or task input. `GET /api/organizations/:organizationId/web-search/usage`
+reports the month's searches, limit, reset date and cache rate. Web citations are task-unique
+`[W1]` labels; answer validation rejects a label that has no stored result for the task. Each task-bound call emits a
+query-free `web.search` event and contributes `agents.web_search.*` metrics.
+
+Tables: `web_search_usage`, `web_search_results` (2).
+
 ## Skills and deferred capabilities
 
 Skills operations are owned by `capabilities/skills`: `skills.activate`/`skills.read` run through the
 skill runtime with authority checks, and `skills.run` resolves through the capability handler
 registry (`capabilities/skills/handler.ts`) instead of the sandbox branch in the business loop.
-Schedules is available. Agent setup lists Code execution and Browser use as unavailable, and the
-capability registry keeps those deferred. `operationCapabilityDeferred` rejects `code.*` and
-`browser.*` before dispatch.
+Schedules and web search are available. Web search is opt-in per agent. Agent setup lists Code
+execution and Browser use as unavailable, and the capability registry keeps those deferred.
+`operationCapabilityDeferred` rejects `code.*` and `browser.*` before dispatch.
 
 A schedule pins a published agent version and a typed task: `agent_prompt`, `unread_digest` or
 `workspace_digest`. Daily and weekly rules use an IANA timezone. `AgentsScheduleV1` owns the durable

@@ -1,11 +1,11 @@
 export type CapabilityId = "tools" | "knowledge" | "memory" | "handoff" | "delegation" | "workflows" | "skills"
-  | "schedules" | "code" | "browser";
+  | "schedules" | "web" | "code" | "browser";
 export type CapabilityAvailability = "available" | "deferred";
 
 const prefixes: ReadonlyArray<[CapabilityId, string]> = [
   ["knowledge", "knowledge."], ["memory", "memory."], ["skills", "skills."],
   ["delegation", "agents."], ["handoff", "channel.request_handoff"], ["workflows", "workflow."],
-  ["schedules", "schedule."], ["code", "code."], ["browser", "browser."],
+  ["schedules", "schedule."], ["web", "web."], ["code", "code."], ["browser", "browser."],
 ];
 export const deferredCapabilities: ReadonlySet<CapabilityId> = new Set(["code", "browser"]);
 
@@ -20,7 +20,7 @@ export function operationCapabilityDeferred(name: string): boolean {
 type ConfigurationLike = {
   tools: readonly string[]; sourceRevisionIds: readonly string[]; connectedToolBindingIds: readonly string[];
   skillIds: readonly string[]; memory: { enabled: boolean };
-  capabilities: { delegation: { enabled: boolean }; workflows?: { enabled: boolean } | null; schedules?: { enabled: boolean } | null };
+  capabilities: { delegation: { enabled: boolean }; workflows?: { enabled: boolean } | null; schedules?: { enabled: boolean } | null; web?: { enabled: boolean } | null };
 };
 
 /** Capabilities a configuration currently enables. Deferred capabilities are never included. */
@@ -33,6 +33,7 @@ export function enabledCapabilities(configuration: ConfigurationLike): Capabilit
   if (configuration.capabilities.delegation.enabled) enabled.push("delegation");
   if (configuration.capabilities.workflows?.enabled) enabled.push("workflows");
   if (configuration.capabilities.schedules?.enabled) enabled.push("schedules");
+  if (configuration.capabilities.web?.enabled) enabled.push("web");
   if (configuration.skillIds.length) enabled.push("skills");
   return enabled;
 }

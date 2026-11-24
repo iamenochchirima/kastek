@@ -386,6 +386,9 @@ export async function taskEvidenceManifest(db:Db,taskId:string):Promise<Dependen
 export function citationLabels(text: string): string[] {
   return [...new Set([...text.matchAll(/\[(E(?:[a-f0-9]{32}|[0-9]+))\]/g)].map(match => match[1]!))];
 }
+export function webCitationLabels(text: string): string[] {
+  return [...new Set([...text.matchAll(/\[(W[1-9][0-9]*)\]/g)].map(match => match[1]!))];
+}
 export function boundedText(text: string): void {
   if (!text.length || Buffer.byteLength(text) > 8192) throw new PlatformError("EVIDENCE_LIMIT", 413, "Evidence passage exceeds its visible text limit");
 }

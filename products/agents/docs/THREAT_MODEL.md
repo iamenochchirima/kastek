@@ -93,6 +93,12 @@ Every tool call passes server validation against the selected configuration.
 The built-in dispatcher awaits asynchronous handlers inside its validation boundary,
 so schema rejections return `TOOL_ARGUMENTS_INVALID` to the agent instead of causing
 durable infrastructure retries. Unexpected infrastructure failures retain retry semantics.
+Web search returns public provider results as untrusted data. Results cannot grant tools, change
+permissions or trigger side effects. Agent domain allow/block policy is enforced before and after
+the provider call. The provider key is deployment-only; queries and snippets are stored with the
+task for citations, not in logs. A future page-fetch tool requires SSRF, redirect, content-type and
+credential controls before it is enabled.
+
 The current tools search or read approved knowledge, read personal memory, or
 propose a candidate, delegate bounded specialist work, or request isolated analysis. The model cannot directly dispatch external report writes. Memory
 acceptance, correction, and forgetting require authenticated management actions.
