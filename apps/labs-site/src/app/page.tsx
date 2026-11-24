@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import { AgentsWebsiteWidget } from "@/components/agents-website-widget";
 import { LabsLanding } from "@/components/landing/landing-page";
-import { websiteWidgetConfiguration } from "@/lib/site-config";
 
 export const metadata: Metadata = {
   title: "KasiTek Labs | Good ideas. Real working tools.",
@@ -16,10 +14,6 @@ export const metadata: Metadata = {
 };
 
 export default function LabsLandingPage() {
-  return (
-    <>
-      <LabsLanding />
-      <AgentsWebsiteWidget src={websiteWidgetConfiguration(process.env)?.src ?? null} />
-    </>
-  );
+  const telegramUrl = process.env.NEXT_PUBLIC_AGENTS_TELEGRAM_DEMO_URL?.trim() || null;
+  return <LabsLanding telegramUrl={telegramUrl} />;
 }
