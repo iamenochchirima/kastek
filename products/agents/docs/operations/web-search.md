@@ -9,6 +9,9 @@ Web search is an opt-in business-agent capability. It is read-only and returns c
 - Gated by the billing feature `web_search` when billing enforcement is enabled.
 - Metered through `web_search` and the plan limit `limit.web_search_monthly`.
 - The provider is Tavily; the platform owns the key.
+- Limits are five searches per task and the monthly organization allowance. There is no separate
+  per-minute limiter; concurrent organization searches can briefly race the allowance check, with
+  the billing meter as the accounting backstop.
 
 ## Configuration
 
