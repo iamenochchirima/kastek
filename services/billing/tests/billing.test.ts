@@ -406,7 +406,36 @@ test("sandbox entitlement is authorized, audited and readable by normal product 
   assert.equal(snapshot.limits["limit.agent_seats"], null);
   assert.equal(snapshot.limits["limit.agent_tokens"], null);
   assert.equal(snapshot.features["agents.feature.manage"], true);
+  assert.equal(snapshot.features["agents.feature.web_search"], true);
+  assert.equal(snapshot.limits["limit.web_search_monthly"], null);
   assert.equal(snapshot.credits.available, "1000000000000");
+});
+
+test("agents plans publish the web search feature, meter and monthly allowance", async () => {
+  const capabilities = await pool.query(
+    "SELECT key,kind,product FROM billing.capabilities WHERE key=ANY($1::text[]) ORDER BY key",
+    [["agents.feature.web_search", "limit.web_search_monthly", "web_search"]],
+  );
+  assert.deepEqual(capabilities.rows, [
+    { key: "agents.feature.web_search", kind: "feature", product: "agents" },
+    { key: "limit.web_search_monthly", kind: "limit", product: "agents" },
+    { key: "web_search", kind: "meter", product: "agents" },
+  ]);
+  const entitlements = await pool.query(
+    `SELECT p.key AS plan,e.key,e.value FROM billing.plan_entitlements e
+      JOIN billing.plan_versions v ON v.id=e.plan_version_id
+      JOIN billing.plans p ON p.id=v.plan_id
+      WHERE p.key=ANY($1::text[]) AND e.key=ANY($2::text[])
+      ORDER BY p.key,e.key`,
+    [["agents-free", "agents-starter", "agents-growth"], ["agents.feature.web_search", "limit.web_search_monthly"]],
+  );
+  assert.deepEqual(entitlements.rows, [
+    { plan: "agents-free", key: "limit.web_search_monthly", value: 0 },
+    { plan: "agents-growth", key: "agents.feature.web_search", value: true },
+    { plan: "agents-growth", key: "limit.web_search_monthly", value: 500 },
+    { plan: "agents-starter", key: "agents.feature.web_search", value: true },
+    { plan: "agents-starter", key: "limit.web_search_monthly", value: 500 },
+  ]);
 });
 
 test("sandbox secret is rejected in production", { skip: !databaseUrl }, () => {

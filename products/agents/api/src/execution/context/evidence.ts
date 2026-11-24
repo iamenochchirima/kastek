@@ -19,8 +19,8 @@ import { fitUtf8 } from "../../infrastructure/utf8";
 import { selectedProductContextText } from "../products/product-information";
 import { requiresProductAccess } from "../../capabilities/products/product-capabilities";
 
-import { assertCurrentEvidence,bindingAllowed,boundedText,childHistoryAllowed,citationLabels,ConnectedEvidenceInput,Db,delegationDependency,denied,dto,EvidenceKind,EvidenceNode,EvidencePassage,inspectionAuthority,integrity,memoryVisible,nodeDto,owner,payloadHas,ProductEvidenceInput,suppliedNodes,taskEvidenceManifest,unavailable } from "./evidence-policy";
-export { assertChildConnectedAuthority,assertCurrentAuthority,assertCurrentEvidence,assertDelegationInputEvidence,bindingAllowed,boundedText,citationLabels,ConnectedEvidenceInput,connectionEvidenceBinding,Db,delegationDependency,delegationInput,denied,dto,EvidenceKind,EvidenceNode,EvidencePassage,historyOrigins,inspectionAuthority,integrity,memoryVisible,nodeDto,owner,payloadHas,rootRoleAllows,sourceAllowed,suppliedNodes,taskEvidenceManifest,unavailable } from "./evidence-policy";
+import { assertCurrentEvidence,bindingAllowed,boundedText,childHistoryAllowed,citationLabels,ConnectedEvidenceInput,Db,delegationDependency,denied,dto,EvidenceKind,EvidenceNode,EvidencePassage,inspectionAuthority,integrity,memoryVisible,nodeDto,owner,payloadHas,ProductEvidenceInput,suppliedNodes,taskEvidenceManifest,unavailable,webCitationLabels } from "./evidence-policy";
+export { assertChildConnectedAuthority,assertCurrentAuthority,assertCurrentEvidence,assertDelegationInputEvidence,bindingAllowed,boundedText,citationLabels,ConnectedEvidenceInput,connectionEvidenceBinding,Db,delegationDependency,delegationInput,denied,dto,EvidenceKind,EvidenceNode,EvidencePassage,historyOrigins,inspectionAuthority,integrity,memoryVisible,nodeDto,owner,payloadHas,rootRoleAllows,sourceAllowed,suppliedNodes,taskEvidenceManifest,unavailable,webCitationLabels } from "./evidence-policy";
 export type { ProductEvidenceInput } from "./evidence-policy";
 
 function evidenceGraphIds(rootIds:readonly string[],graph:ReadonlyMap<string,EvidenceNode>,seen=new Set<string>()):Set<string>{
@@ -531,6 +531,13 @@ export class EvidenceStore {
     const references = supplied.size ? (await this.pool.query("SELECT id,citation_label FROM agents_platform.evidence_references WHERE id=ANY($1::uuid[])",[[...supplied]])).rows : [];
     const passages:EvidencePassage[]=[];
     for(const label of citationLabels(text)){const reference=references.find(row=>row.citation_label===label);if(!reference)throw new PlatformError("CITATION_UNKNOWN",422,"Report contains a citation that was not supplied to this task");passages.push(await this.passage(this.pool,taskId,reference.id,retained));}
+    const webLabels=webCitationLabels(text);
+    if(webLabels.length){
+      const known=(await this.pool.query<{citation_label:string}>(`SELECT citation_label FROM agents_platform.web_search_results
+        WHERE task_id=$1 AND citation_label=ANY($2::text[])`,[taskId,webLabels])).rows.map(row=>row.citation_label);
+      const supplied=new Set(known);
+      for(const label of webLabels)if(!supplied.has(label))throw new PlatformError("CITATION_UNKNOWN",422,"Report contains a citation that was not supplied to this task");
+    }
     return passages;
   }
   async readPassage(taskId:string,evidenceId:string):Promise<EvidencePassage>{return this.passage(this.pool,taskId,evidenceId);}

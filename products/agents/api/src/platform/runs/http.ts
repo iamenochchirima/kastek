@@ -175,7 +175,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
       const actions = options.actions ? await options.actions.listForTask(scope, task.id) : [];
       const reports = actions.length ? (await options.pool.query("SELECT id,name,content_type,bytes FROM agents_platform.artifacts WHERE task_id=$1 AND id=ANY($2::uuid[]) AND state='available'", [task.id, actions.map(action => action.artifactId)])).rows : [];
       return { task: { id: task.id, state: task.state, output: null, errorCode: null }, actions, canControl: false, canDownloadArtifacts: true,
-        events: [], eventsNextCursor: null, operations: [], children: [], resources: [],
+        events: [], eventsNextCursor: null, operations: [], children: [], resources: [], webSources: [],
         artifacts: reports.map(report => ({ ...options.present(report), downloadPath: `/api/organizations/${task.organization_id}/tasks/${task.id}/artifacts/${report.id}` })) };
     }
     const canControl = task.principal.kind !== "schedule" || task.principal.ownerAccountId === account.id;
@@ -217,6 +217,8 @@ export function registerRunRoutes(app: FastifyInstance, options: {
     const artifacts = visibleArtifacts.filter(artifact => (!task.parent_task_id || artifact.taskId === task.id) && (!reviewerReports || reviewerReports.includes(artifact.id)))
       .map(artifact => ({ ...artifact, downloadPath: `/api/organizations/${task.organization_id}/tasks/${task.id}/artifacts/${artifact.id}` }));
     const actions = options.actions ? await options.actions.listForTask({ accountId: account.id, organizationId: task.organization_id }, task.id) : [];
+    const webSources = (await options.pool.query(`SELECT citation_label AS "citation",title,url,snippet,published_at AS "publishedAt",rank
+      FROM agents_platform.web_search_results WHERE task_id=$1 AND organization_id=$2 ORDER BY rank`, [task.id, task.organization_id])).rows;
     const hasToolReviews = Boolean((await options.pool.query("SELECT 1 FROM agents_platform.tool_invocation_reviews WHERE task_id=$1 AND organization_id=$2 AND reviewer_account_id=$3 LIMIT 1",
       [task.id, task.organization_id, account.id])).rowCount);
     const configuration = agentConfigurationSchema.parse((await options.pool.query("SELECT configuration FROM agents_platform.agent_versions WHERE id=$1", [task.version_id])).rows[0].configuration);
@@ -246,7 +248,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
       hasEnquiries: Boolean((await options.pool.query("SELECT 1 FROM agents_platform.enquiries WHERE task_id=$1 LIMIT 1", [task.id])).rowCount),
       hasBookings: Boolean((await options.pool.query("SELECT 1 FROM agents_platform.booking_intents WHERE task_id=$1 LIMIT 1", [task.id])).rowCount) },
       events: events.map(options.present), eventsNextCursor: eventPage.nextCursor, operations: operations.map(options.present),
-      operationsNextCursor: operationPage.nextCursor,
+      operationsNextCursor: operationPage.nextCursor, webSources,
       children: await Promise.all(children.map(async child => {
         const visible = await options.presentTask(child as unknown as TaskRecord);
         return { ...options.present(child), input: visible.input, assignment: visible.input, ...await options.presentOutput(child.id, child.output) };
