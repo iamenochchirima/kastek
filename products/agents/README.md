@@ -164,6 +164,14 @@ from the environment example and provision a private S3-compatible bucket.
 Without them, artifact storage remains unavailable. Context snapshots and memory
 revisions remain in private PostgreSQL records.
 
+## Enable web search
+
+Web search is opt-in per agent and gated by the organization plan. Set `TAVILY_API_KEY` from the
+deployment secret store. For deterministic local tests set `AGENTS_WEB_SEARCH_PROVIDER=fake`; the
+fake provider never contacts Tavily. Enable **Web search** on an agent version and the agent can
+call `web_search`. Results are read-only, cited and stored under the task. V1 does not fetch
+arbitrary page bodies or use authenticated browser sessions.
+
 ## Enable local analysis
 
 The analysis profile requires Linux x86_64, user namespaces, a working systemd user

@@ -58,7 +58,7 @@ describe("web search service", () => {
     expect(request).toHaveBeenCalledOnce();
     const body = JSON.parse(String((request.mock.calls[0] as unknown[])[1] && (request.mock.calls[0] as unknown as [string, RequestInit])[1].body));
     expect(body).toMatchObject({ query: "tavily query", max_results: 3, include_domains: ["example.test"], topic: "news", days: 7 });
-    expect(output.results[0]).toMatchObject({ title: "Tavily result", url: "https://example.test/page", publishedAt: "2026-11-23T00:00:00Z", citation: "W1" });
+    expect(output.results[0]).toMatchObject({ title: "Tavily result", url: "https://example.test/page", publishedAt: "2026-11-23T00:00:00.000Z", citation: "W1" });
     expect(JSON.stringify(output)).not.toContain("tvly-secret");
   });
 

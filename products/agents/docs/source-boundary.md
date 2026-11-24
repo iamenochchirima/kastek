@@ -150,7 +150,7 @@ grants no external connection. The draft is created after the job choice so know
 closing the dialog leaves a resumable draft. Purpose, instructions, model, identity, tools, memory,
 handoff, delegation, workflows and skills default and are edited after creation. The Capabilities
 page shows **What it does** and **Platform capabilities**; schedules, code execution and browser use
-remain unavailable. The controlled `create-agent-wizard.spec.ts` covers template, bookings, Custom
+remain unavailable, while web search is available and opt-in per agent. The controlled `create-agent-wizard.spec.ts` covers template, bookings, Custom
 and resume paths.
 
 The guided setup flow uses one customer-service offering with selectable question answering, support,
