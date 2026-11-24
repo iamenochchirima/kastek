@@ -102,7 +102,7 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
       <div className="playground-intro">
         <div>
           <p className="eyebrow">Playground</p>
-          <h2 id="playground-title">Your turn.<br /><em>Put an agent to work.</em></h2>
+          <h1 id="playground-title">Your turn.<br /><em>Put an agent to work.</em></h1>
         </div>
         <div className="playground-intro-copy">
           <p>Choose a job and try a sample conversation. See the sources and the next step.</p>

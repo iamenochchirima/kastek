@@ -41,7 +41,7 @@ Product destinations are defined in `src/lib/site-config.ts`:
 - Growth: `https://app.kasitek.co.za`
 - Agency: `https://portal.kasitek.co.za`
 
-Company and project enquiries stay on Labs routes. The homepage includes a UI-only playground with
+Company and project enquiries stay on Labs routes. The standalone `/playground` page includes a UI-only playground with
 four local sample agents; it does not call a live model. A configured Telegram demo link can open a
 real bot, while WhatsApp and Facebook are presented as product channels and Discord is marked as
 planned.

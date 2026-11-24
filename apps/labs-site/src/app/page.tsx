@@ -14,6 +14,5 @@ export const metadata: Metadata = {
 };
 
 export default function LabsLandingPage() {
-  const telegramUrl = process.env.NEXT_PUBLIC_AGENTS_TELEGRAM_DEMO_URL?.trim() || null;
-  return <LabsLanding telegramUrl={telegramUrl} />;
+  return <LabsLanding />;
 }
