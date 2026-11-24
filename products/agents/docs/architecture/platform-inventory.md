@@ -350,7 +350,7 @@ contracts do not change.
 
 `capabilities.web.enabled` adds `web.search` to the published tool set. The Tavily adapter runs
 through `product/web-search`, caches results for 10 minutes and writes `web_search_results` for the
-task plus `web_search_usage` for the organization month. The billing feature `web_search` and limit
+task plus `web_search_usage` for the organization month. The billing feature `agents.feature.web_search` and limit
 `limit.web_search_monthly` gate the call when billing enforcement is enabled. The provider key is
 deployment configuration, never a model or task input. `GET /api/organizations/:organizationId/web-search/usage`
 reports the month's searches, limit, reset date and cache rate. Web citations are task-unique

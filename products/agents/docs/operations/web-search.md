@@ -6,7 +6,7 @@ Web search is an opt-in business-agent capability. It is read-only and returns c
 
 - One capability for all business agents in an organization.
 - Enabled per agent version; not automatically on.
-- Gated by the billing feature `web_search` when billing enforcement is enabled.
+- Gated by the billing feature `agents.feature.web_search` when billing enforcement is enabled.
 - Metered through `web_search` and the plan limit `limit.web_search_monthly`.
 - The provider is Tavily; the platform owns the key.
 - Limits are five searches per task and the monthly organization allowance. There is no separate
@@ -37,6 +37,13 @@ The agent must cite a returned label for every web-derived claim. The task view 
 ## Domain policy
 
 An agent capability may set `allowedDomains` and `blockedDomains`. Explicitly requested domains outside the allow list, or inside the block list, are rejected with `WEB_SEARCH_DOMAIN_DENIED`. Results from blocked hosts are filtered before the model sees them.
+
+## Plan catalog
+
+The billing catalog defines the feature `agents.feature.web_search`, the meter `web_search` and
+the limit `limit.web_search_monthly`. Paid Agents plans include the feature and the proposed
+500-search allowance; the free plan has no feature and a zero limit. Seed or apply the catalog and
+assign the plan before enabling billing enforcement, otherwise every organization is blocked.
 
 ## Usage
 
@@ -89,7 +96,7 @@ Events never include the query, snippets, URLs or the provider key. Metrics:
 | `WEB_SEARCH_DOMAIN_DENIED` | Requested domain violates the agent policy |
 | `WEB_SEARCH_LIMIT` | The task reached its five-search limit, or the monthly plan allowance is used |
 | `BILLING_UNAVAILABLE` | Billing enforcement is on but the billing service or account is unavailable |
-| `BILLING_PLAN_REQUIRED` | The organization plan does not include `web_search` |
+| `BILLING_PLAN_REQUIRED` | The organization plan does not include `agents.feature.web_search` |
 
 ## Accepted use and provider retention
 

@@ -95,7 +95,7 @@ export class WebSearchService {
         const taskSearches = Number((await this.pool.query("SELECT count(*)::int AS count FROM agents_platform.operations WHERE task_id=$1 AND name='web.search'", [context.taskId])).rows[0]?.count ?? 0);
         if (taskSearches > TASK_SEARCH_LIMIT) throw new PlatformError("WEB_SEARCH_LIMIT", 429, "This task reached its web search limit");
         try {
-          await assertAgentsBillingFeature(this.pool, context.organizationId, "web_search");
+          await assertAgentsBillingFeature(this.pool, context.organizationId, "agents.feature.web_search");
         } catch (error) {
           if (error instanceof PlatformError && error.code === "BILLING_PLAN_REQUIRED")
             throw new PlatformError("BILLING_PLAN_REQUIRED", 403, "Web search is not included in the current plan. Upgrade the plan to enable it.");

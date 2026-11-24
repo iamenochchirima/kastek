@@ -43,7 +43,7 @@ export async function readWebSearchUsage(
     try {
       const snapshot = await client.snapshot(organizationId);
       billingAvailable = true;
-      enabled = snapshot.features.web_search === true;
+      enabled = snapshot.features["agents.feature.web_search"] === true;
       plan = snapshot.plan ? { key: snapshot.plan.key, name: snapshot.plan.name } : null;
       const raw = snapshot.limits["limit.web_search_monthly"] ?? snapshot.meters.web_search?.limit ?? null;
       const parsed = raw === null ? null : Number(raw);
