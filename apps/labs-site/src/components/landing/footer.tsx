@@ -18,6 +18,9 @@ export function Footer() {
           {"Good ideas. Real working tools."}
         </p>
         <nav aria-label="Footer products">
+          <a href="#playground">
+            {"Playground"}
+          </a>
           <a href="/waitlist">
             {"Agents"}
           </a>

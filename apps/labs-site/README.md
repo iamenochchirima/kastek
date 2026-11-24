@@ -41,18 +41,18 @@ Product destinations are defined in `src/lib/site-config.ts`:
 - Growth: `https://app.kasitek.co.za`
 - Agency: `https://portal.kasitek.co.za`
 
-Company and project enquiries stay on Labs routes. Chat uses an explicitly configured Agents publication; unavailable chat has a contact fallback.
+Company and project enquiries stay on Labs routes. The homepage includes a UI-only playground with
+four local sample agents; it does not call a live model. A configured Telegram demo link can open a
+real bot, while WhatsApp and Facebook are presented as product channels and Discord is marked as
+planned.
 
 ## Configuration
 
-- The homepage loads the owner-approved Agents publication
-  `2a25e036-7985-4c67-816a-8d05389d61aa` from `https://agents.kasitek.co.za`.
-  `NEXT_PUBLIC_AGENTS_PUBLIC_URL` and `NEXT_PUBLIC_AGENTS_WIDGET_DEPLOYMENT_ID` override that
-  publication as a pair. When either override is present, both must be valid; an empty deployment
-  ID disables chat and shows the contact fallback. The publication must allow the site's origin.
-  See `.env.example`.
-- Invalid configuration or a script-load failure shows Contact us. HTTPS is required outside local
-  development. The fallback does not call the retired Growth widget API.
+- `NEXT_PUBLIC_AGENTS_TELEGRAM_DEMO_URL` optionally links the Telegram channel button to a demo
+  bot. When it is empty, the button opens the contact request instead. See `.env.example`.
+- The previous Agents publication widget is not mounted on the homepage while the playground is in
+  place. Its configuration remains in `site-config.ts` and `.env.example` for a future live-chat
+  surface. The publication must allow the site's origin if it is remounted.
 - `NEXT_PUBLIC_KASITEK_CONTACT_EMAIL` sets the displayed contact address. It defaults to
   `hello@kasitek.co.za`.
 - `CORE_API_BASE_URL`, `NEXT_PUBLIC_API_BASE_URL`, and `NEXT_PUBLIC_KASITEK_PUBLIC_API_URL` set
