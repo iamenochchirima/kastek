@@ -31,6 +31,7 @@ const contracts={
   ...adaptiveContracts,
   ...toolDiscoveryContracts,
   ...historyContracts,
+  "web.search":{input:z.strictObject({query:z.string().trim().min(1).max(512),limit:z.number().int().min(1).max(10).optional(),freshness:z.enum(["day","week","month","year"]).optional(),domains:z.array(z.string().trim().min(1).max(253)).max(5).optional()}),output:z.strictObject({query:z.string().max(512),provider:z.string().max(64),results:z.array(z.strictObject({title:z.string().min(1).max(300),url:z.url().max(2048),snippet:z.string().max(1200),publishedAt:z.iso.datetime({offset:true}).nullable(),citation:z.string().regex(/^W[1-9][0-9]*$/),rank:z.number().int().positive().max(10)})).max(10),truncated:z.boolean()}),authority:["web.read"],resources:["public_web_search_provider"],reconciliation:"safe_read"},
   "artifact.create":{input:z.strictObject({name:z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/),contentType:z.enum(["text/plain","text/markdown","application/json"]),content:z.string().max(1048576)}),
     output:z.strictObject({id:uuid,taskId:uuid,rootTaskId:uuid,name:z.string().min(1).max(120),contentType:z.enum(["text/plain","text/markdown","application/json"]),bytes:nonnegative,contentDigest:digest}),
     authority:["artifact.write"],resources:["authorized_task_artifact_store"],reconciliation:"idempotent_receipt"},

@@ -1,11 +1,13 @@
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import type { Configuration } from "./api";
 
 type Destination = "knowledge" | "general" | "tools" | "skills";
 
-export function PlatformCapabilities({ configuration, onConfigure }: {
+export function PlatformCapabilities({ configuration, onConfigure, onToggleWeb }: {
   configuration: Configuration;
   onConfigure: (destination: Destination) => void;
+  onToggleWeb?: (enabled: boolean) => void;
 }) {
   const selectedTools = configuration.connectedToolBindingIds?.length ?? 0;
   const knowledge = configuration.sourceRevisionIds?.length ?? 0;
@@ -22,6 +24,7 @@ export function PlatformCapabilities({ configuration, onConfigure }: {
     { name: "Workflows", status: workflows ? `${workflows} selected` : "None selected", destination: "tools" },
     { name: "Skills", status: skills ? `${skills} selected` : "None selected", destination: "skills" },
     { name: "Schedules", status: "Unavailable" },
+    { name: "Web search", status: configuration.capabilities.web?.enabled ? "On" : "Off" },
     { name: "Code execution", status: "Unavailable", note: "Python analysis is configured in Behaviour." },
     { name: "Browser use", status: "Unavailable" },
   ];
@@ -30,6 +33,7 @@ export function PlatformCapabilities({ configuration, onConfigure }: {
     <div className="agent-capability-grid">{cards.map(card => <article className="agent-capability-card" key={card.name}>
       <div className="agent-capability-main"><h2>{card.name}</h2><span className="agent-capability-status">{card.status}</span></div>
       {card.note ? <p className="text-xs text-muted-foreground">{card.note}</p> : null}
+      {card.name === "Web search" && onToggleWeb ? <div className="agent-capability-actions"><Switch checked={Boolean(configuration.capabilities.web?.enabled)} onCheckedChange={onToggleWeb} aria-label="Enable web search" /></div> : null}
       {card.destination ? <div className="agent-capability-actions"><Button type="button" size="sm" variant="outline" onClick={() => onConfigure(card.destination!)}>Configure</Button></div> : null}
     </article>)}</div>
   </section>;

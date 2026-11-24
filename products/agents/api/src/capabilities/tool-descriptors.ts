@@ -4,7 +4,7 @@ import { historyResultBytes } from "../contracts/history";
 import type { AgentConfiguration } from "../contracts/contracts";
 import { capabilityContractMetadata } from "./tool-contracts";
 export interface ToolDescriptor {
-  name: typeof procedureToolNames[number] | AgentConfiguration["tools"][number] | "report.deliver" | "knowledge.initial" | "skills.activate" | "skills.read" | "skills.run" | "booking.availability" | "booking.reserve" | "tools.discover" | "tools.load" | "history.search" | "history.read"; version: "1" | "2" | "3" | "4";
+  name: typeof procedureToolNames[number] | AgentConfiguration["tools"][number] | "report.deliver" | "knowledge.initial" | "skills.activate" | "skills.read" | "skills.run" | "booking.availability" | "booking.reserve" | "tools.discover" | "tools.load" | "history.search" | "history.read" | "web.search"; version: "1" | "2" | "3" | "4";
   effect: "read" | "idempotent_memory" | "delegation" | "resource" | "external_effect" | "channel_control";
   maxDurationMs: number; maxResultBytes: number; retry: "safe_read" | "idempotent_receipt" | "stable_children" | "adapter_reconcile" | "status_only";
   cancel: "stop_admission" | "dependent_children" | "adapter_cleanup" | "reconcile_claimed";
@@ -22,6 +22,7 @@ const descriptors: readonly Omit<ToolDescriptor,"inputSchema"|"outputSchema"|"re
   {name:"history.read",version:"2",effect:"read",maxDurationMs:30000,maxResultBytes:historyResultBytes["history.read"],retry:"safe_read",cancel:"stop_admission"},
   {name:"tasks.inspect",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:4096,retry:"safe_read",cancel:"stop_admission"},
   {name:"tasks.cancel",version:"1",effect:"channel_control",maxDurationMs:30000,maxResultBytes:1024,retry:"idempotent_receipt",cancel:"stop_admission"},
+  {name:"web.search",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:16384,retry:"safe_read",cancel:"stop_admission"},
   {name:"artifact.create",version:"1",effect:"resource",maxDurationMs:30000,maxResultBytes:2048,retry:"idempotent_receipt",cancel:"stop_admission"},
   {name:"enquiry.read",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:100000,retry:"safe_read",cancel:"stop_admission"},
   {name:"enquiry.amend",version:"1",effect:"external_effect",maxDurationMs:30000,maxResultBytes:8192,retry:"idempotent_receipt",cancel:"stop_admission"},
