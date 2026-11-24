@@ -85,6 +85,7 @@ describe("web search service", () => {
         { title: "Duplicate", url: "https://a.test/path", snippet: "two" },
         { title: "Unsupported", url: "ftp://b.test/file", snippet: "three" },
         { title: "Credential", url: "https://user:secret@c.test/", snippet: "credential" },
+        { title: "Overlong", url: `https://d.test/${"x".repeat(2048)}`, snippet: "overlong" },
         { title: "Second", url: "https://b.test/", snippet: "four" },
       ],
     };

@@ -67,7 +67,7 @@ function cleanSnippet(value: unknown) {
 function publicUrl(value: unknown): URL | null {
   try {
     const url = new URL(String(value));
-    if (url.username || url.password) return null;
+    if (url.username || url.password || url.href.length > 2048) return null;
     return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
     return null;
