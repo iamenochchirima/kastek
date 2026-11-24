@@ -22,7 +22,7 @@ const descriptors: readonly Omit<ToolDescriptor,"inputSchema"|"outputSchema"|"re
   {name:"history.read",version:"2",effect:"read",maxDurationMs:30000,maxResultBytes:historyResultBytes["history.read"],retry:"safe_read",cancel:"stop_admission"},
   {name:"tasks.inspect",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:4096,retry:"safe_read",cancel:"stop_admission"},
   {name:"tasks.cancel",version:"1",effect:"channel_control",maxDurationMs:30000,maxResultBytes:1024,retry:"idempotent_receipt",cancel:"stop_admission"},
-  {name:"web.search",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:16384,retry:"safe_read",cancel:"stop_admission"},
+  {name:"web.search",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:65536,retry:"safe_read",cancel:"stop_admission"},
   {name:"artifact.create",version:"1",effect:"resource",maxDurationMs:30000,maxResultBytes:2048,retry:"idempotent_receipt",cancel:"stop_admission"},
   {name:"enquiry.read",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:100000,retry:"safe_read",cancel:"stop_admission"},
   {name:"enquiry.amend",version:"1",effect:"external_effect",maxDurationMs:30000,maxResultBytes:8192,retry:"idempotent_receipt",cancel:"stop_admission"},
