@@ -77,6 +77,21 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       expect((await pool.query("SELECT searches,tool_calls,cache_hits FROM agents_platform.web_search_usage WHERE organization_id=$1", [org.id])).rows[0])
         .toEqual({ searches: 1, tool_calls: 2, cache_hits: 1 });
       expect((await pool.query("SELECT count(*)::int AS count FROM agents_platform.web_search_results WHERE task_id=$1", [task.id])).rows[0].count).toBe(4);
+
+      const plainConfiguration = defaultBusinessConfiguration();
+      const plainAgent = await store.createAgent({ accountId: account.id, organizationId: org.id, name: "No web", configuration: plainConfiguration });
+      const plainVersion = await store.createVersion({ accountId: account.id, organizationId: org.id, agentId: plainAgent.id, expectedRevision: 1 });
+      const plainAuthority = { ...authority, resourceId: plainAgent.id };
+      const plainGrantId = randomUUID();
+      await store.createGrant({ accountId: account.id, grant: {
+        id: plainGrantId, ...plainAuthority, versionId: plainVersion.id, operations: operationsForConfiguration(plainConfiguration),
+        sourceRevisionIds: [], connectedToolBindingIds: [], maxInputBytes: plainConfiguration.model.maxInputBytes,
+        maxOutputTokens: plainConfiguration.model.maxOutputTokens, maxContextTokens: contextGrantCeiling(plainConfiguration),
+        expiresAt: new Date(Date.now() + 300_000).toISOString(), revokedAt: null,
+      } });
+      const { task: plainTask } = await store.admitTask({ authority: plainAuthority, versionId: plainVersion.id, grantId: plainGrantId, requestKey: randomUUID(), input: "Try web search" });
+      await expect(executeTool(pool, {} as never, plainTask.id, randomUUID(), "web.search", JSON.stringify({ query: "denied" })))
+        .rejects.toMatchObject({ code: "TOOL_DENIED", statusCode: 403 });
     } finally {
       if (previous === undefined) delete process.env.AGENTS_WEB_SEARCH_PROVIDER;
       else process.env.AGENTS_WEB_SEARCH_PROVIDER = previous;
