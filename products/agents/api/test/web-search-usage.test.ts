@@ -18,7 +18,7 @@ vi.mock("../src/product/billing/billing", async original => {
     agentsBillingEnforcementEnabled: () => billing.enforced,
     agentsBillingClient: () => billing.enforced ? {
       snapshot: async () => ({
-        features: { web_search: true }, plan: { key: "growth", name: "Growth" },
+        features: { "agents.feature.web_search": true }, plan: { key: "growth", name: "Growth" },
         limits: { "limit.web_search_monthly": "500" }, meters: {},
       }),
     } : null,

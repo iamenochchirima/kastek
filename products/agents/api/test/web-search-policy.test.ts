@@ -36,7 +36,7 @@ describe("web search subscription policy", () => {
   it("checks the plan feature and monthly limit before calling the provider", async () => {
     const search = vi.fn(async () => [{ title: "Result", url: "https://example.test/", snippet: "Snippet" }]);
     await new WebSearchService(pool(4), provider(search)).search({ query: "policy success" }, context);
-    expect(billing.feature).toHaveBeenCalledWith(expect.anything(), context.organizationId, "web_search");
+    expect(billing.feature).toHaveBeenCalledWith(expect.anything(), context.organizationId, "agents.feature.web_search");
     expect(billing.limit).toHaveBeenCalledWith(expect.anything(), context.organizationId, "limit.web_search_monthly", 4, 1);
     expect(search).toHaveBeenCalledOnce();
   });
