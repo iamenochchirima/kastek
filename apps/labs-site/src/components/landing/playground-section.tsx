@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { BookOpen, Globe2, Headphones, CalendarDays, RotateCcw, ArrowUpRight } from "lucide-react";
 import {
   demoReply,
   playgroundAgents,
@@ -8,6 +9,8 @@ import {
   type PlaygroundReply,
   type PlaygroundSource,
 } from "./playground-demo";
+
+const agentIcons = { knowledge: BookOpen, research: Globe2, support: Headphones, bookings: CalendarDays };
 
 type ChatMessage = {
   id: string;
@@ -55,13 +58,16 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
     return `${role}-${counter.current}`;
   }
 
-  function selectAgent(next: PlaygroundAgentKey) {
-    if (next === agent) return;
+  function resetConversation(next: PlaygroundAgentKey = agent) {
     if (timer.current) clearTimeout(timer.current);
     setAgent(next);
     setMessages([greeting(next)]);
     setInput("");
     setPending(false);
+  }
+
+  function selectAgent(next: PlaygroundAgentKey) {
+    if (next !== agent) resetConversation(next);
   }
 
   function appendReply(reply: PlaygroundReply) {
@@ -96,26 +102,26 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
       <div className="playground-intro">
         <div>
           <p className="eyebrow">Playground</p>
-          <h2 id="playground-title">Try the agents.<br /><em>Ask them anything.</em></h2>
+          <h2 id="playground-title">Your turn.<br /><em>Put an agent to work.</em></h2>
         </div>
         <div className="playground-intro-copy">
-          <p>Four demo agents with different jobs. Answers, sources and handoffs appear as they happen.</p>
-          <a className="text-action" href="/contact?topic=agents-demo">Request a live demo <span aria-hidden="true">↗</span></a>
+          <p>Choose a job and try a sample conversation. See the sources and the next step.</p>
+          <a className="text-action" href="/contact?topic=agents-demo">Request a live demo <ArrowUpRight size={15} aria-hidden="true" /></a>
         </div>
       </div>
 
       <div className="pg-window">
         <aside className="pg-agents" aria-label="Demo agents">
-          <div className="pg-agents-head"><span>Demo agents</span><span>04</span></div>
-          {playgroundAgents.map((item) => <button key={item.key} type="button" className="pg-agent" aria-pressed={agent === item.key} onClick={() => selectAgent(item.key)}>
-            <span className="pg-agent-number">{item.number}</span>
-            <span className="pg-agent-copy"><b>{item.name}</b><small>{item.capability}</small></span>
-            <span className="pg-agent-mark" aria-hidden="true">{agent === item.key ? "●" : ""}</span>
-          </button>)}
-          <div className="pg-agents-foot">
-            <span className="pg-live-dot" aria-hidden="true" />
-            <span>Illustrative responses</span>
-          </div>
+          <p className="pg-agents-head">Choose an agent</p>
+          {playgroundAgents.map((item) => {
+            const Icon = agentIcons[item.key];
+            return <button key={item.key} type="button" className="pg-agent" aria-pressed={agent === item.key} onClick={() => selectAgent(item.key)}>
+              <Icon size={19} strokeWidth={1.5} aria-hidden="true" />
+              <span className="pg-agent-copy"><b>{item.name}</b><small>{item.capability}</small></span>
+              <span className="pg-agent-mark" aria-hidden="true">↗</span>
+            </button>;
+          })}
+          <p className="pg-agents-foot">Sample conversations.<br />Explore with demo data.</p>
         </aside>
 
         <div className="pg-chat">
@@ -125,8 +131,8 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
               <span>{definition.capability}</span>
             </div>
             <div className="pg-chat-tools">
-              <span className="pg-mode">Demo</span>
-              <button type="button" onClick={() => selectAgent(agent)}>Reset</button>
+              <span className="pg-mode">Sample conversation</span>
+              <button type="button" onClick={() => resetConversation()} aria-label="Reset conversation"><RotateCcw size={14} aria-hidden="true" /> Reset</button>
             </div>
           </header>
 
@@ -154,7 +160,7 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
               </div> : null}
               {message.operation ? <div className="pg-operation"><span aria-hidden="true" />{message.operation}</div> : null}
             </article>)}
-            {messages.length === 1 && !pending ? <div className="pg-empty"><span>What this demo shows</span><p>{definition.emptyHint}</p></div> : null}
+            {messages.length === 1 && !pending ? <div className="pg-empty"><p>{definition.emptyHint}</p></div> : null}
             {pending ? <div className="pg-message is-agent pg-pending" role="status" aria-label={`${definition.name} agent is working`}>
               <span className="pg-message-who">{definition.name} agent</span>
               <div className="pg-typing"><i /><i /><i /></div>
@@ -179,14 +185,14 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
 
       <div className="pg-channels">
         <div>
-          <span className="pg-channels-label">The same agent can run on</span>
+          <span className="pg-channels-label">Continue the conversation</span>
           {telegramUrl ? <a className="pg-channel is-live" href={telegramUrl} target="_blank" rel="noreferrer">Telegram <span>Open bot ↗</span></a>
             : <a className="pg-channel" href="/contact?topic=agents-telegram">Telegram <span>Request demo</span></a>}
-          <span className="pg-channel">WhatsApp <small>In product</small></span>
-          <span className="pg-channel">Facebook <small>In product</small></span>
+          <span className="pg-channel">WhatsApp</span>
+          <span className="pg-channel">Messenger</span>
           <span className="pg-channel is-muted">Discord <small>Planned</small></span>
         </div>
-        <p>Web chat is the first surface. Telegram can use a real demo bot; WhatsApp and Facebook are supported in the product. Discord is planned.</p>
+        <p>Bring your agents to the channels your customers use.</p>
       </div>
     </div>
   </section>;
