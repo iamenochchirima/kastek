@@ -92,6 +92,7 @@ import { registerApiConnectionRoutes } from "../product/connections/api-connecti
 import { registerModelPolicyRoutes } from "../product/model-providers/model-policy";
 import { registerModelProviderDependencyRoutes } from "../product/model-providers/dependencies";
 import { registerModelProviderRoutes } from "../product/model-providers/routes";
+import { registerWebSearchRoutes } from "../product/web-search/routes";
 import { managedModelDefaultFromEnvironment } from "../product/model-providers/managed-default";
 import { ModelProviderStore } from "../product/model-providers/store";
 import { ModelCredentialVault } from "../infrastructure/model-credential-vault";
@@ -336,6 +337,7 @@ export async function buildPlatformApp(options: { config: PlatformConfig; pool: 
     initialize: initializeDefaultModel, warn: (event, message) => app.log.warn(event, message),
   }, accountId, organizationId);
   registerBillingRoutes(app, { pool, publicUrl: config.AGENTS_PUBLIC_URL, resolveScope });
+  registerWebSearchRoutes(app, { pool, resolveScope });
   registerModelProviderRoutes(app, { store: modelProviders, resolveScope });  registerModelProviderDependencyRoutes(app, { pool, resolveScope });
   registerModelPolicyRoutes(app, { store: modelProviders, resolveScope });
   registerProviderRoutes(app,{providers,resolveScope,resolveCallbackAccount:async request=>(await account(request)).id});
