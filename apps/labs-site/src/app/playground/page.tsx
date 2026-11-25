@@ -11,7 +11,6 @@ export const metadata: Metadata = {
 };
 
 export default function PlaygroundPage() {
-  const telegramUrl = process.env.NEXT_PUBLIC_AGENTS_TELEGRAM_DEMO_URL?.trim() || null;
   return (
     <main className="labs-landing playground-page" id="top">
       <a className="skip-link" href="#playground">Skip to playground</a>
@@ -25,7 +24,7 @@ export default function PlaygroundPage() {
           <Link href="/contact">Let’s talk ↗</Link>
         </nav>
       </header>
-      <PlaygroundSection telegramUrl={telegramUrl} />
+      <PlaygroundSection />
       <Footer />
     </main>
   );

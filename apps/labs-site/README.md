@@ -45,14 +45,9 @@ Company and project enquiries stay on Labs routes. The standalone `/playground` 
 four agent cards that open a wide chat dialog, full screen on mobile. These are local sample
 conversations, not live model calls. Each card explains its capability and includes an example prompt.
 The dialog supports reset, Escape to close, and focus return to the selected card.
-A configured Telegram demo link can open a
-real bot, while WhatsApp and Facebook are presented as product channels and Discord is marked as
-planned.
 
 ## Configuration
 
-- `NEXT_PUBLIC_AGENTS_TELEGRAM_DEMO_URL` optionally links the Telegram channel button to a demo
-  bot. When it is empty, the button opens the contact request instead. See `.env.example`.
 - The previous Agents publication widget is not mounted on the homepage while the playground is in
   place. Its configuration remains in `site-config.ts` and `.env.example` for a future live-chat
   surface. The publication must allow the site's origin if it is remounted.
