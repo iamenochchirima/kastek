@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { BookOpen, Globe2, Headphones, CalendarDays, RotateCcw, ArrowUpRight } from "lucide-react";
+import { BookOpen, Globe2, Headphones, CalendarDays, RotateCcw, ArrowUpRight, X } from "lucide-react";
 import {
   demoReply,
   playgroundAgents,
@@ -39,6 +39,8 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
   const [agent, setAgent] = useState<PlaygroundAgentKey>("knowledge");
   const [messages, setMessages] = useState<ChatMessage[]>(() => [greeting("knowledge")]);
   const [input, setInput] = useState("");
+  const [chatOpen, setChatOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement | null>(null);
   const [pending, setPending] = useState(false);
   const counter = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -52,6 +54,18 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!chatOpen || !element) return;
+    element.showModal();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      if (element.open) element.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [chatOpen]);
 
   function nextId(role: ChatMessage["role"]) {
     counter.current += 1;
@@ -68,6 +82,7 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
 
   function selectAgent(next: PlaygroundAgentKey) {
     if (next !== agent) resetConversation(next);
+    setChatOpen(true);
   }
 
   function appendReply(reply: PlaygroundReply) {
@@ -102,37 +117,41 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
       <div className="playground-intro">
         <div>
           <p className="eyebrow">Playground</p>
-          <h1 id="playground-title">Your turn.<br /><em>Put an agent to work.</em></h1>
+          <h1 id="playground-title">What could an agent<br /><em>do for you?</em></h1>
         </div>
         <div className="playground-intro-copy">
-          <p>Choose a job and try a sample conversation. See the sources and the next step.</p>
+          <p>Explore four ways agents can help your business. Choose an agent to open a sample conversation.</p>
           <a className="text-action" href="/contact?topic=agents-demo">Request a live demo <ArrowUpRight size={15} aria-hidden="true" /></a>
         </div>
       </div>
 
-      <div className="pg-window">
-        <aside className="pg-agents" aria-label="Demo agents">
-          <p className="pg-agents-head">Choose an agent</p>
-          {playgroundAgents.map((item) => {
-            const Icon = agentIcons[item.key];
-            return <button key={item.key} type="button" className="pg-agent" aria-pressed={agent === item.key} onClick={() => selectAgent(item.key)}>
-              <Icon size={19} strokeWidth={1.5} aria-hidden="true" />
-              <span className="pg-agent-copy"><b>{item.name}</b><small>{item.capability}</small></span>
-              <span className="pg-agent-mark" aria-hidden="true">↗</span>
-            </button>;
-          })}
-          <p className="pg-agents-foot">Sample conversations.<br />Explore with demo data.</p>
-        </aside>
+      <div className="pg-agent-cards" aria-label="Choose a demo agent">
+        {playgroundAgents.map((item) => {
+          const Icon = agentIcons[item.key];
+          return <button key={item.key} type="button" className={`pg-agent-card pg-card-${item.key}`}
+            aria-haspopup="dialog" aria-controls="playground-chat" onClick={() => selectAgent(item.key)}>
+            <span className="pg-card-icon"><Icon size={28} strokeWidth={1.4} aria-hidden="true" /></span>
+            <span className="pg-card-title">{item.title}</span>
+            <p>{item.description}</p>
+            <span className="pg-card-example">“{item.prompts[0]}”</span>
+            <span className="pg-card-action">Try this agent <ArrowUpRight size={17} aria-hidden="true" /></span>
+          </button>;
+        })}
+      </div>
+      <p className="pg-sample-note">Interactive previews with sample replies and demo data.</p>
+
+      <dialog ref={dialog} id="playground-chat" className="pg-dialog" aria-labelledby="pg-dialog-title"
+        onClose={() => setChatOpen(false)}>
 
         <div className="pg-chat">
           <header className="pg-chat-head">
             <div>
-              <b>{definition.name} agent</b>
-              <span>{definition.capability}</span>
+              <h2 id="pg-dialog-title">{definition.title}</h2>
+              <span>{definition.capability} · Sample preview</span>
             </div>
             <div className="pg-chat-tools">
-              <span className="pg-mode">Sample conversation</span>
               <button type="button" onClick={() => resetConversation()} aria-label="Reset conversation"><RotateCcw size={14} aria-hidden="true" /> Reset</button>
+              <button type="button" className="pg-close" aria-label="Close conversation" onClick={() => setChatOpen(false)}><X size={20} aria-hidden="true" /></button>
             </div>
           </header>
 
@@ -181,7 +200,7 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
             </form>
           </div>
         </div>
-      </div>
+      </dialog>
 
       <div className="pg-channels">
         <div>

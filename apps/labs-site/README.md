@@ -42,7 +42,10 @@ Product destinations are defined in `src/lib/site-config.ts`:
 - Agency: `https://portal.kasitek.co.za`
 
 Company and project enquiries stay on Labs routes. The standalone `/playground` page includes a UI-only playground with
-four local sample agents; it does not call a live model. A configured Telegram demo link can open a
+four agent cards that open a wide chat dialog, full screen on mobile. These are local sample
+conversations, not live model calls. Each card explains its capability and includes an example prompt.
+The dialog supports reset, Escape to close, and focus return to the selected card.
+A configured Telegram demo link can open a
 real bot, while WhatsApp and Facebook are presented as product channels and Discord is marked as
 planned.
 

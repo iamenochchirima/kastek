@@ -17,6 +17,8 @@ export const playgroundAgents = [
     key: "knowledge",
     number: "01",
     name: "Knowledge",
+    title: "Knowledge assistant",
+    description: "Answers questions about your business using approved documents, policies and website content.",
     capability: "Answers with sources",
     greeting: "Ask about the demo business. I answer from approved sources and show where each fact came from.",
     emptyHint: "Grounded answers with a source for every claim.",
@@ -26,6 +28,8 @@ export const playgroundAgents = [
     key: "research",
     number: "02",
     name: "Research",
+    title: "Web researcher",
+    description: "Finds information online and brings back an answer with links to its sources.",
     capability: "Searches the public web",
     greeting: "Ask a current question. I search the public web, keep the useful results and cite every source.",
     emptyHint: "Public web results, bounded and cited.",
@@ -35,6 +39,8 @@ export const playgroundAgents = [
     key: "support",
     number: "03",
     name: "Support",
+    title: "Customer support",
+    description: "Helps customers with common requests and passes the conversation to your team when needed.",
     capability: "Resolves and hands off",
     greeting: "Describe a customer issue. I check the policy, take the safe step and show when a person takes over.",
     emptyHint: "A policy check, a safe action and a visible handoff.",
@@ -44,6 +50,8 @@ export const playgroundAgents = [
     key: "bookings",
     number: "04",
     name: "Bookings",
+    title: "Booking assistant",
+    description: "Checks available times and helps customers request an appointment.",
     capability: "Checks availability",
     greeting: "Ask for an appointment. I check the demo calendar and record a request. No real booking is created.",
     emptyHint: "Availability checks with no real appointment created.",
@@ -53,6 +61,8 @@ export const playgroundAgents = [
   key: PlaygroundAgentKey;
   number: string;
   name: string;
+  title: string;
+  description: string;
   capability: string;
   greeting: string;
   emptyHint: string;
