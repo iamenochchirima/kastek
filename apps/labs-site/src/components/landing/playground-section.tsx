@@ -21,10 +21,6 @@ type ChatMessage = {
   card?: PlaygroundReply["card"];
 };
 
-type PlaygroundProps = {
-  telegramUrl: string | null;
-};
-
 function greeting(agent: PlaygroundAgentKey): ChatMessage {
   const definition = playgroundAgents.find((item) => item.key === agent)!;
   return { id: `${agent}-greeting`, role: "agent", text: definition.greeting };
@@ -35,7 +31,7 @@ function sourceHost(source: PlaygroundSource) {
   try { return new URL(source.url).hostname.replace(/^www\./, ""); } catch { return "Source"; }
 }
 
-export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
+export function PlaygroundSection() {
   const [agent, setAgent] = useState<PlaygroundAgentKey>("knowledge");
   const [messages, setMessages] = useState<ChatMessage[]>(() => [greeting("knowledge")]);
   const [input, setInput] = useState("");
@@ -202,17 +198,7 @@ export function PlaygroundSection({ telegramUrl }: PlaygroundProps) {
         </div>
       </dialog>
 
-      <div className="pg-channels">
-        <div>
-          <span className="pg-channels-label">Continue the conversation</span>
-          {telegramUrl ? <a className="pg-channel is-live" href={telegramUrl} target="_blank" rel="noreferrer">Telegram <span>Open bot ↗</span></a>
-            : <a className="pg-channel" href="/contact?topic=agents-telegram">Telegram <span>Request demo</span></a>}
-          <span className="pg-channel">WhatsApp</span>
-          <span className="pg-channel">Messenger</span>
-          <span className="pg-channel is-muted">Discord <small>Planned</small></span>
-        </div>
-        <p>Bring your agents to the channels your customers use.</p>
-      </div>
+
     </div>
   </section>;
 }
