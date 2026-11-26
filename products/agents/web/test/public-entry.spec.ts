@@ -18,8 +18,10 @@ for (const width of [1440, 768, 390]) test(`public landing and identity entry at
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("link", { name: "Continue to sign in", exact: true })).toHaveAttribute("href", "/api/auth/login?returnTo=%2Fapp");
-  await page.goto("/login?error=expired&returnTo=%2Fapp%2Ftasks");
+  await page.goto("/auth-error?code=expired");
   await expect(page.getByRole("alert")).toContainText("expired");
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toHaveAttribute("href", "/login");
+  await page.goto("/login?returnTo=%2Fapp%2Ftasks");
   await expect(page.getByRole("link", { name: "Continue to sign in", exact: true })).toHaveAttribute("href", "/api/auth/login?returnTo=%2Fapp%2Ftasks");
   await page.screenshot({ path: `.artifacts/public-entry/public-login-${width}.png`, fullPage: true });
 });

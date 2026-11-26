@@ -26,7 +26,7 @@ export function registerPublicIdentityRoutes(app: FastifyInstance, options: {
         .redirect(login.redirectTo);
     } catch {
       request.log.warn({ event: "identity.login.unavailable", code: "IDENTITY_UNAVAILABLE" }, "Sign-in unavailable");
-      return reply.clearCookie(loginCookie, cookieOptions).clearCookie(returnCookie, cookieOptions).redirect("/login?error=unavailable");
+      return reply.clearCookie(loginCookie, cookieOptions).clearCookie(returnCookie, cookieOptions).redirect("/auth-error?code=unavailable");
     }
   });
   app.get("/api/auth/callback", async (request, reply) => {
@@ -43,7 +43,7 @@ export function registerPublicIdentityRoutes(app: FastifyInstance, options: {
         error instanceof PlatformError && error.code === "VERIFIED_IDENTITY_REQUIRED" ? "verification" :
         error instanceof PlatformError && error.code === "IDENTITY_UNAVAILABLE" ? "unavailable" : "failed";
       request.log.warn({ event: "identity.login.failed", code: reason }, "Sign-in failed");
-      return reply.redirect(`/login?error=${reason}`);
+      return reply.redirect(`/auth-error?code=${reason}`);
     }
   });
 }
