@@ -134,7 +134,6 @@ export function PlaygroundSection() {
           </button>;
         })}
       </div>
-      <p className="pg-sample-note">Interactive previews with sample replies and demo data.</p>
 
       <dialog ref={dialog} id="playground-chat" className="pg-dialog" aria-labelledby="pg-dialog-title"
         onClose={() => setChatOpen(false)}>
