@@ -139,22 +139,6 @@
 .agent-instructions-meta > span:last-child { margin-left: auto; }
 .agent-instructions-editor { field-sizing: fixed; width: 100%; min-width: 0; max-width: 100%; min-height: 52dvh; line-height: 1.55; resize: vertical; }
 .agent-config-knowledge { display: block; }
-.agent-knowledge-section { display: grid; gap: 14px; }
-.agent-knowledge-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.agent-knowledge-heading h2 { margin: 0; }
-.agent-knowledge-empty { color: var(--muted-foreground); font-size: 13px; }
-.agent-knowledge-table-wrap { overflow-x: auto; border-block: 1px solid var(--border); }
-.agent-knowledge-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
-.agent-knowledge-table th { padding: 9px 14px; color: var(--muted-foreground); font-weight: 400; background: var(--muted); }
-.agent-knowledge-table td { padding: 10px 14px; border-top: 1px solid var(--border); vertical-align: middle; }
-.agent-knowledge-source { display: flex; align-items: center; gap: 8px; min-width: 180px; }
-.agent-knowledge-name { overflow-wrap: anywhere; }
-.agent-knowledge-badge { padding: 2px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; }
-.agent-knowledge-status { white-space: nowrap; color: var(--success); }
-.agent-knowledge-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 2px; }
-.agent-knowledge-status.is-unavailable { color: var(--muted-foreground); }
-.agent-knowledge-status.is-overdue { color: var(--destructive); }
-.agent-knowledge-revision { max-width: 150px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--background); color: var(--foreground); font-size: 12px; }
 .agent-model-heading { display: block; font-size: 14px; font-weight: 600; }
 .agent-model-search { display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--input); border-radius: 6px; background: var(--background); color: var(--muted-foreground); }
 .agent-model-search input { min-width: 0; height: 34px; padding: 0; border: 0; background: transparent; box-shadow: none; }
