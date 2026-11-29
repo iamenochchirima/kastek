@@ -14,6 +14,7 @@ export interface AgentTrace {
   artifacts?: Array<Record<string, unknown>>;
   children?: Array<Record<string, unknown>>;
   webSources?: Array<Record<string, unknown>>;
+  evidence?: Array<Record<string, unknown>>;
   actions?: Array<Record<string, unknown>>;
   resources?: Array<Record<string, unknown>>;
 }
