@@ -11,6 +11,11 @@ export interface AgentTrace {
   task: Record<string, unknown> | null;
   operations: Array<Record<string, unknown>>;
   events: Array<Record<string, unknown>>;
+  artifacts?: Array<Record<string, unknown>>;
+  children?: Array<Record<string, unknown>>;
+  webSources?: Array<Record<string, unknown>>;
+  actions?: Array<Record<string, unknown>>;
+  resources?: Array<Record<string, unknown>>;
 }
 
 export interface AgentTurnResult {

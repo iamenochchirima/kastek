@@ -1,4 +1,5 @@
 import type { EvalRunDetail } from "./eval-store.js";
+import { attemptIsGraded, attemptPassed } from "./eval-attempt.js";
 
 type RunAttempt = EvalRunDetail["attempts"][number];
 
@@ -7,6 +8,7 @@ export interface EvalRunSummary {
   attempts: number;
   completed: number;
   failed: number;
+  skipped: number;
   graded: number;
   passed: number;
   passRate: number | null;
@@ -49,8 +51,8 @@ function percentile(values: number[], fraction: number): number | null {
 }
 
 function passed(attempt: RunAttempt): boolean | null {
-  if (!attempt.grades.length) return null;
-  return attempt.grades.every((grade) => grade.passed);
+  if (!attemptIsGraded(attempt)) return null;
+  return attemptPassed(attempt);
 }
 
 function caseState(attempts: RunAttempt[]): "passed" | "failed" | "ungraded" {
@@ -64,14 +66,18 @@ export function summarizeRun(detail: EvalRunDetail): EvalRunSummary {
   for (const attempt of detail.attempts) {
     byCase.set(attempt.caseKey, [...(byCase.get(attempt.caseKey) ?? []), attempt]);
   }
-  const graded = detail.attempts.filter((attempt) => attempt.grades.length > 0);
-  const passedAttempts = graded.filter((attempt) => attempt.grades.every((grade) => grade.passed));
+  const active = detail.attempts.filter((attempt) => attempt.status !== "skipped");
+  const graded = active.filter(attemptIsGraded);
+  const passedAttempts = graded.filter(attemptPassed);
   const latencies = detail.attempts
     .map((attempt) => attempt.latencyMs)
     .filter((value): value is number => typeof value === "number");
   const cases = [...byCase.values()];
-  const anyPass = cases.filter((attempts) => attempts.some((attempt) => passed(attempt) === true)).length;
-  const allPass = cases.filter((attempts) => {
+  const eligibleCases = cases.filter((attempts) =>
+    attempts.some((attempt) => attempt.status !== "skipped"));
+  const anyPass = eligibleCases.filter((attempts) =>
+    attempts.some((attempt) => passed(attempt) === true)).length;
+  const allPass = eligibleCases.filter((attempts) => {
     const values = attempts.map(passed).filter((value): value is boolean => value != null);
     return values.length > 0 && values.every(Boolean);
   }).length;
@@ -80,11 +86,12 @@ export function summarizeRun(detail: EvalRunDetail): EvalRunSummary {
     attempts: detail.attempts.length,
     completed: detail.attempts.filter((attempt) => attempt.status === "completed").length,
     failed: detail.attempts.filter((attempt) => attempt.status === "failed").length,
+    skipped: detail.attempts.filter((attempt) => attempt.status === "skipped").length,
     graded: graded.length,
     passed: passedAttempts.length,
     passRate: graded.length ? passedAttempts.length / graded.length : null,
-    passAtK: cases.length ? anyPass / cases.length : null,
-    passPowerK: cases.length ? allPass / cases.length : null,
+    passAtK: eligibleCases.length ? anyPass / eligibleCases.length : null,
+    passPowerK: eligibleCases.length ? allPass / eligibleCases.length : null,
     latencyP50: percentile(latencies, 0.5),
     latencyP95: percentile(latencies, 0.95),
     tokens: detail.attempts.reduce((total, attempt) => total + (attempt.tokens ?? 0), 0),

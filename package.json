@@ -61,7 +61,8 @@
     "start:billing-worker": "pnpm --filter @kasitek/billing start:worker",
     "migrate:billing": "pnpm --filter @kasitek/billing migrate",
     "seed:billing": "pnpm --filter @kasitek/billing seed",
-    "test:billing": "pnpm --filter @kasitek/billing test"
+    "test:billing": "pnpm --filter @kasitek/billing test",
+    "eval:release-gate": "node services/evals/scripts/eval-release-gate.mjs"
   },
   "devDependencies": {
     "typescript": "5.9.3",

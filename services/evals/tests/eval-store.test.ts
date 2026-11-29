@@ -207,7 +207,7 @@ test("versions datasets and rejects changes to an in-use version", { skip }, asy
   );
 
   const versioned = await createDatasetVersion(db(), dataset.id, v1.id);
-  const v2 = versioned.versions.find((item) => item.version === 2)!;
+  const v2 = versioned.dataset.versions.find((item) => item.version === 2)!;
   assert.equal(v2.cases.length, 2);
   assert.ok(v2.cases.every((item) => item.id !== first.id && item.id !== second.id));
 
@@ -370,7 +370,7 @@ test("compares a changed expectation as a regression", { skip }, async () => {
   assert.equal((await getRun(db(), baseline.id))!.status, "completed");
 
   const versioned = await createDatasetVersion(db(), datasetId, versionId);
-  const v2 = versioned.versions.find((item) => item.version === 2)!;
+  const v2 = versioned.dataset.versions.find((item) => item.version === 2)!;
   const copied = v2.cases[0]!;
   await updateCase(db(), copied.id, caseInput("hello-case", [
     { type: "contains", value: ["goodbye"] },
@@ -399,7 +399,13 @@ test("compares a changed expectation as a regression", { skip }, async () => {
   await markBaseline(db(), third.id);
   assert.equal((await getRun(db(), baseline.id))!.baseline, false);
   assert.equal((await getRun(db(), third.id))!.baseline, true);
+
+  const otherAgent = await createRun(db(), runInput(versionId, agentB));
+  await markBaseline(db(), otherAgent.id);
+  assert.equal((await getRun(db(), third.id))!.baseline, true, "another agent must keep its baseline");
+  assert.equal((await getRun(db(), otherAgent.id))!.baseline, true);
   await cancelRun(db(), third.id);
+  await cancelRun(db(), otherAgent.id);
 });
 
 test("creates a new dataset version and case from an attempt trace", { skip }, async () => {
@@ -429,10 +435,19 @@ test("creates a new dataset version and case from an attempt trace", { skip }, a
       error.code === "empty_transcript",
   );
 
+  const secondVersion = await createDatasetVersion(db(), datasetId, versionId);
+  const v2 = secondVersion.dataset.versions.find((item) => item.version === 2)!;
+  const secondRun = await createRun(db(), runInput(v2.id, agentA, 1));
+  const [secondRunAttempt] = await claimAttempts(db(), 1);
+  assert.ok(secondRunAttempt);
+  await completeWithGrade(secondRunAttempt, true);
+  await finishRunIfDone(db(), secondRun.id);
+  assert.equal((await getRun(db(), secondRun.id))!.status, "completed");
+
   const created = await createCaseFromAttempt(db(), first.id);
   assert.equal(created.dataset.id, datasetId);
-  assert.equal(created.dataset.versions.length, 2);
-  assert.equal(created.dataset.versions[0]!.version, 2);
+  assert.equal(created.dataset.versions.length, 3);
+  assert.equal(created.dataset.versions[0]!.version, 3);
   assert.ok(created.case.key.startsWith("from-trace-case-"));
   assert.equal(created.case.name, "From trace case");
   assert.deepEqual(created.case.turns, ["Say hello", "Again"]);
@@ -441,8 +456,10 @@ test("creates a new dataset version and case from an attempt trace", { skip }, a
   assert.equal(created.case.severity, "medium");
 
   const stored = (await getDataset(db(), datasetId))!;
+  const versionThree = stored.versions.find((item) => item.version === 3)!;
+  assert.equal(versionThree.cases.length, 2);
   const versionTwo = stored.versions.find((item) => item.version === 2)!;
-  assert.equal(versionTwo.cases.length, 2);
+  assert.equal(versionTwo.cases.length, 1);
   const original = stored.versions.find((item) => item.version === 1)!;
   assert.equal(original.cases.length, 1);
   assert.equal(original.cases[0]!.turns.length, 1);

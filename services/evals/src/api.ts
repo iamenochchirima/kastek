@@ -96,6 +96,8 @@ import {
 import { compareRuns, summarizeRun } from "./eval-summary.js";
 import { buildRunInsights } from "./eval-insights.js";
 import { getJobHistory } from "./eval-history.js";
+import { settleRunArtifacts } from "./eval-settlement.js";
+import { pruneArtifacts } from "./eval-prune.js";
 import {
   artifactDownloadName,
   listRunArtifacts,
@@ -1129,14 +1131,18 @@ export function buildApi(
   app.post("/v1/eval-datasets/:id/versions", async (request, reply) => {
     const params = request.params as { id: string };
     const body = bodyObject(request.body);
-    const dataset = await createDatasetVersion(
+    const created = await createDatasetVersion(
       pool,
       uuid(params.id, "id"),
       body.copyFromVersionId == null
         ? undefined
         : uuid(requiredText(body.copyFromVersionId, "copyFromVersionId", 64), "copyFromVersionId"),
     );
-    return reply.code(201).send({ dataset });
+    return reply.code(201).send({
+      dataset: created.dataset,
+      versionId: created.versionId,
+      version: created.version,
+    });
   });
 
   app.post("/v1/eval-dataset-versions/:id/cases", async (request, reply) => {
@@ -1266,6 +1272,7 @@ async function evalAgentName(
     const params = request.params as { id: string };
     const run = await cancelRun(pool, uuid(params.id, "id"));
     if (!run) return reply.code(404).send({ error: "Run not found", code: "not_found" });
+    await settleRunArtifacts(config, pool, run.id);
     return { run };
   });
 
@@ -1296,6 +1303,19 @@ async function evalAgentName(
     const detail = await getRunDetail(pool, uuid(params.id, "id"));
     if (!detail) return reply.code(404).send({ error: "Run not found", code: "not_found" });
     return { calibration: await getJudgeCalibration(pool, detail.id) };
+  });
+
+  app.post("/v1/eval-artifacts/prune", async (request, reply) => {
+    const body = bodyObject(request.body);
+    const days = body.days == null ? config.jobRetentionDays : Number(body.days);
+    if (!Number.isInteger(days) || days < 1 || days > 36_500) {
+      return reply.code(400).send({
+        error: "days must be an integer between 1 and 36500",
+        code: "invalid_field",
+      });
+    }
+    const dryRun = body.dryRun === true;
+    return { prune: await pruneArtifacts(config, days, dryRun) };
   });
 
   app.get("/v1/eval-runs/:id/insights", async (request, reply) => {

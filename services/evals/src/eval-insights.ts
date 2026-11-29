@@ -1,5 +1,6 @@
 import type { EvalRunDetail } from "./eval-store.js";
 import { summarizeRun, type EvalRunSummary } from "./eval-summary.js";
+import { attemptIsGraded, attemptPassed } from "./eval-attempt.js";
 
 type Json = Record<string, unknown>;
 export type EvalAttemptRecord = EvalRunDetail["attempts"][number];
@@ -128,8 +129,8 @@ function attemptStats(attempt: EvalAttemptRecord): AttemptStats {
     )).length;
   return {
     attempt,
-    graded: attempt.grades.length > 0,
-    passed: attempt.grades.length > 0 && attempt.grades.every((grade) => grade.passed),
+    graded: attemptIsGraded(attempt),
+    passed: attemptPassed(attempt),
     scores,
     turns: turns.length,
     operations: operations.length,
@@ -249,6 +250,7 @@ function toolInsights(stats: AttemptStats[]): EvalToolInsight[] {
 function failures(stats: AttemptStats[]): EvalFailureInsight[] {
   const items: EvalFailureInsight[] = [];
   for (const item of stats) {
+    if (item.attempt.status === "skipped") continue;
     for (const grade of item.attempt.grades) {
       if (grade.passed) continue;
       items.push({
@@ -299,11 +301,11 @@ export function buildRunInsights(detail: EvalRunDetail): EvalRunInsights {
     outcomes: {
       casesPassed: cases.filter((item) => item.passPowerK === true).length,
       casesTotal: cases.length,
-      attemptsPassed: gradedAttempts.filter((item) => item.passed).length,
+      attemptsPassed: gradedAttempts.filter((item) => item.graded && item.passed).length,
       attemptsGraded: gradedAttempts.length,
       averageScore: average(scores),
       passRateInterval: wilsonInterval(
-        gradedAttempts.filter((item) => item.passed).length,
+        gradedAttempts.filter((item) => item.graded && item.passed).length,
         gradedAttempts.length,
       ),
     },

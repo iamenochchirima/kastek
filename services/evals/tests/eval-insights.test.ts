@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { jobName, slug, trialName } from "../src/eval-artifact-names.js";
 import { buildRunInsights, wilsonInterval } from "../src/eval-insights.js";
+import { summarizeRun } from "../src/eval-summary.js";
 import type { EvalRunDetail } from "../src/eval-store.js";
 
 function grade(
@@ -172,4 +173,35 @@ test("aggregates cases, verifiers, tools and failures", () => {
   assert.equal(insights.totals.failedOperations, 1);
   assert.equal(insights.failures.length, 1);
   assert.equal(insights.failures[0]!.criterion, "quality");
+});
+
+
+test("failed and skipped attempts never count as passes", () => {
+  const failed = attempt("failed-1", "case-f", "f", 1, true, [
+    grade("failed-1", "contains", "contains", true, 1),
+  ]);
+  failed.status = "failed" as unknown as "completed";
+  const skipped = attempt("skipped-1", "case-f", "f", 2, true, [
+    grade("skipped-1", "contains", "contains", true, 1),
+  ]);
+  skipped.status = "skipped" as unknown as "completed";
+  const detailWithStatuses: EvalRunDetail = {
+    ...detail,
+    attempts: [failed, skipped],
+  };
+  const summary = summarizeRun(detailWithStatuses);
+  assert.equal(summary.attempts, 2);
+  assert.equal(summary.graded, 1, "skipped is excluded from the denominator");
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.passed, 0, "a failed attempt cannot pass");
+  assert.equal(summary.passRate, 0);
+  assert.equal(summary.passAtK, 0);
+  assert.equal(summary.passPowerK, 0);
+
+  const insights = buildRunInsights(detailWithStatuses);
+  assert.equal(insights.outcomes.attemptsGraded, 1);
+  assert.equal(insights.outcomes.attemptsPassed, 0);
+  assert.equal(insights.cases[0]?.graded, 1);
+  assert.equal(insights.cases[0]?.passed, 0);
+  assert.equal(insights.failures.length, 0);
 });

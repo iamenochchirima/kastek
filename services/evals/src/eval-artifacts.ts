@@ -13,6 +13,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Pool } from "pg";
 import type { EvalsConfig } from "./config.js";
 import { jobName, trialName } from "./eval-artifact-names.js";
+import { attemptIsGraded, attemptPassed } from "./eval-attempt.js";
+import { readStagedArtifacts } from "./eval-artifact-collector.js";
 import { getJobHistory, type EvalJobHistory } from "./eval-history.js";
 import { buildRunInsights, traceTurns, type EvalAttemptRecord } from "./eval-insights.js";
 import {
@@ -148,10 +150,6 @@ function attemptScores(attempt: EvalAttemptRecord): number[] {
   return attempt.grades
     .map((grade) => grade.score)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-}
-
-function attemptPassed(attempt: EvalAttemptRecord): boolean {
-  return attempt.grades.length > 0 && attempt.grades.every((grade) => grade.passed);
 }
 
 function failedCriteria(attempt: EvalAttemptRecord): string {
@@ -452,7 +450,7 @@ function renderSummary(
         attempt.caseKey,
         attempt.attempt,
         attempt.status,
-        attemptPassed(attempt) ? "yes" : "no",
+        attemptIsGraded(attempt) ? (attemptPassed(attempt) ? "yes" : "no") : "—",
         score(average(attemptScores(attempt))),
         duration(attempt.latencyMs),
         attempt.tokens ?? 0,
@@ -503,7 +501,7 @@ function trialsCsv(detail: EvalRunDetail, names: Map<string, string>, job: strin
       attempt.caseName,
       attempt.attempt,
       attempt.status,
-      attempt.grades.length ? attemptPassed(attempt) : "",
+      attemptIsGraded(attempt) ? attemptPassed(attempt) : "",
       average(attemptScores(attempt)),
       attempt.grades.filter((grade) => grade.passed).length,
       attempt.grades.length,
@@ -587,7 +585,7 @@ export async function writeRunArtifacts(
     const summary = insights.summary;
     const generatedAt = new Date().toISOString();
     const names = trialDirectories(detail);
-    const files = new Map<string, string>();
+    const files = new Map<string, string | Buffer>();
 
     for (const attempt of detail.attempts) {
       const trial = names.get(attempt.id)!;
@@ -636,13 +634,24 @@ export async function writeRunArtifacts(
         grades: attempt.grades,
       }, null, 2));
       files.set(`${base}/verifier/reward.txt`, `${attemptPassed(attempt) ? 1 : 0}\n`);
-      files.set(`${base}/artifacts/manifest.json`, JSON.stringify({
-        schemaVersion: "kasitek-eval-artifacts.v1",
-        trialName: trial,
-        status: "not_configured",
-        entries: [],
-        note: "Agent-produced file collection is not enabled for this job.",
-      }, null, 2));
+      const staged = await readStagedArtifacts(config, attempt.id);
+      if (staged) {
+        for (const file of staged.files) {
+          files.set(`${base}/artifacts/${file.path}`, file.content);
+        }
+        files.set(`${base}/artifacts/manifest.json`, JSON.stringify(staged.manifest, null, 2));
+        if (staged.nativeExport) {
+          files.set(`${base}/agent/native-export.json`, staged.nativeExport);
+        }
+      } else {
+        files.set(`${base}/artifacts/manifest.json`, JSON.stringify({
+          schemaVersion: "kasitek-eval-artifacts.v1",
+          trialName: trial,
+          status: "not_configured",
+          entries: [],
+          note: "Artifact collection was not recorded for this job.",
+        }, null, 2));
+      }
     }
 
     files.set("config.json", JSON.stringify({
@@ -750,7 +759,12 @@ export async function writeRunArtifacts(
 
     const topLevel = [...files.entries()]
       .filter(([path]) => !path.includes("/"))
-      .map(([path, content]) => ({ path, size: Buffer.byteLength(content, "utf8") as number | null }));
+      .map(([path, content]) => ({
+        path,
+        size: (typeof content === "string"
+          ? Buffer.byteLength(content, "utf8")
+          : content.byteLength) as number | null,
+      }));
     topLevel.push({ path: "summary.md", size: null });
     topLevel.sort((left, right) => left.path.localeCompare(right.path));
     files.set("summary.md", renderSummary(
@@ -772,7 +786,8 @@ export async function writeRunArtifacts(
         }
         const target = join(temporary, path);
         await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-        await writeFile(target, content, "utf8");
+        if (typeof content === "string") await writeFile(target, content, "utf8");
+        else await writeFile(target, content);
       }
       await rm(directory, { recursive: true, force: true });
       await rename(temporary, directory);
