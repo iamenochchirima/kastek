@@ -1,4 +1,4 @@
-# 0006: Schedules use typed tasks and separate notifications
+# 0008: Schedules use typed tasks and separate notifications
 
 ## Context
 
