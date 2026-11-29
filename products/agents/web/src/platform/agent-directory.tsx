@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
-import { PiRobot as Bot, PiCaretLeft as ChevronLeft, PiPlus as Plus, PiMagnifyingGlass as Search, PiChatCircle, PiSquaresFour, PiLightning, PiBookOpen, PiSlidersHorizontal, PiChatTeardrop, PiRocketLaunch, PiGear } from "react-icons/pi";
+import { PiRobot as Bot, PiCaretLeft as ChevronLeft, PiPlus as Plus, PiMagnifyingGlass as Search, PiChatCircle, PiSquaresFour, PiLightning, PiBookOpen, PiSlidersHorizontal, PiChatTeardrop, PiFlask, PiRocketLaunch, PiGear } from "react-icons/pi";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ export const useAgentDirectory = () => useContext(DirectoryContext);
 export const agentSections = [
   ["overview", "Overview", PiSquaresFour],
   ["inbox", "Inbox", PiChatCircle],
-  ["conversations", "Chats", PiChatTeardrop],
+  ["conversations", "Test", PiFlask],
   ["capabilities", "Capabilities", PiLightning],
   ["knowledge", "Training data", PiBookOpen],
   ["behaviour", "Behaviour", PiSlidersHorizontal],

@@ -81,6 +81,11 @@ test("sidebar collapse persists while navigation and mobile menu remain usable",
   await mockWorkspace(page, async route => { await route.fulfill({ json: dashboard }); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/overview");
+  const switcherBox = await page.getByRole("button", { name: "Switch apps, current app Agents" }).boundingBox();
+  const collapseBox = await page.getByRole("button", { name: "Collapse sidebar" }).boundingBox();
+  expect(switcherBox).not.toBeNull();
+  expect(collapseBox).not.toBeNull();
+  expect(switcherBox!.x + switcherBox!.width).toBeLessThanOrEqual(collapseBox!.x);
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("link", { name: "Customers", exact: true })).toBeVisible();
