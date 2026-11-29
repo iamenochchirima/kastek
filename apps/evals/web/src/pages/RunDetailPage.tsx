@@ -15,10 +15,10 @@ import type {
 import { ActivityPanel } from "../ActivityPanel";
 import { Markdown } from "../Markdown";
 import { api, errorMessage, formatDate, shortId } from "../api";
-import { EmptyState, ErrorBox, Loading, PageHeader, StatusBadge } from "../components";
+import { ConfirmDialog, EmptyState, ErrorBox, Loading, PageHeader, StatusBadge } from "../components";
 
 type JobView = "summary" | "trials" | "compare" | "calibration" | "config" | "artifacts";
-type TrialView = "trajectory" | "verifier" | "transcript" | "config";
+type TrialView = "trajectory" | "verifier" | "transcript" | "config" | "artifacts";
 
 function percent(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value)
@@ -91,6 +91,10 @@ export default function RunDetailPage() {
   const [artifacts, setArtifacts] = useState<EvalArtifactIndex | null>(null);
   const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [artifactBusy, setArtifactBusy] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [trajectoryTurn, setTrajectoryTurn] = useState(0);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [caseBusy, setCaseBusy] = useState(false);
   const [caseError, setCaseError] = useState<string | null>(null);
@@ -188,19 +192,23 @@ export default function RunDetailPage() {
       !failuresOnly || item.status === "failed" || item.grades.some((grade) => !grade.passed)),
     [run, failuresOnly],
   );
+  const traceTurns = attempt?.trace?.turns ?? [];
+  const activeTrajectoryTurn = Math.min(trajectoryTurn, Math.max(0, traceTurns.length - 1));
+  useEffect(() => {
+    setTrajectoryTurn(Math.max(0, (attempt?.trace?.turns?.length ?? 1) - 1));
+  }, [attempt?.id, attempt?.trace?.turns?.length]);
   const activity = useMemo((): ProductActivity | null => {
-    const turns = attempt?.trace?.turns ?? [];
-    const last = turns[turns.length - 1];
-    return last
+    const turn = traceTurns[Math.min(activeTrajectoryTurn, Math.max(0, traceTurns.length - 1))];
+    return turn
       ? {
-          task: last.task as unknown as ProductActivity["task"],
-          operations: last.operations as unknown as ProductActivity["operations"],
-          events: last.events as unknown as ProductActivity["events"],
+          task: turn.task as unknown as ProductActivity["task"],
+          operations: turn.operations as unknown as ProductActivity["operations"],
+          events: turn.events as unknown as ProductActivity["events"],
           operationsNextCursor: null,
           eventsNextCursor: null,
         }
       : null;
-  }, [attempt]);
+  }, [traceTurns, activeTrajectoryTurn]);
   const artifactGroups = useMemo(() => {
     const groups = new Map<string, EvalArtifactFile[]>();
     for (const file of artifacts?.files ?? []) {
@@ -210,6 +218,17 @@ export default function RunDetailPage() {
     return [...groups.entries()].sort(([left], [right]) =>
       left === "" ? -1 : right === "" ? 1 : left.localeCompare(right));
   }, [artifacts]);
+  const trialArtifactPrefix = useMemo(() => {
+    if (!attempt) return null;
+    return artifactGroups.find(([group]) =>
+      group.startsWith(`${attempt.caseKey}__`) &&
+      group.endsWith(`attempt-${attempt.attempt}`))?.[0] ?? null;
+  }, [artifactGroups, attempt]);
+  const trialArtifacts = useMemo(() => {
+    if (!trialArtifactPrefix) return [];
+    return (artifacts?.files ?? []).filter((file) =>
+      file.path.startsWith(`${trialArtifactPrefix}/artifacts/`));
+  }, [artifacts, trialArtifactPrefix]);
 
   async function markBaseline() {
     if (!run || baselineBusy) return;
@@ -273,6 +292,21 @@ export default function RunDetailPage() {
       setCompareError(errorMessage(value));
     } finally {
       setComparing(false);
+    }
+  }
+
+  async function cancelJob() {
+    if (!run || cancelBusy) return;
+    setCancelBusy(true);
+    setCancelError(null);
+    try {
+      await api(`/api/eval-runs/${encodeURIComponent(run.id)}/cancel`, { method: "POST" });
+      setCancelOpen(false);
+      setRefresh((value) => value + 1);
+    } catch (value) {
+      setCancelError(errorMessage(value));
+    } finally {
+      setCancelBusy(false);
     }
   }
 
@@ -370,6 +404,11 @@ export default function RunDetailPage() {
         actions={
           <>
             <Link className="button ghost" to="/runs"><ArrowLeft size={15} /> Jobs</Link>
+            {(run.status === "pending" || run.status === "running") && (
+              <button className="button ghost destructive" onClick={() => setCancelOpen(true)} disabled={cancelBusy}>
+                Cancel run
+              </button>
+            )}
             <button className="button ghost" onClick={markBaseline} disabled={baselineBusy || run.baseline}>
               <CheckCircle2 size={15} /> {run.baseline ? "Baseline" : baselineBusy ? "Saving…" : "Mark baseline"}
             </button>
@@ -664,10 +703,27 @@ export default function RunDetailPage() {
                 <button type="button" role="tab" aria-selected={attemptView === "config"} className={`tab${attemptView === "config" ? " active" : ""}`} onClick={() => setAttemptView("config")}>
                   Config
                 </button>
+                <button type="button" role="tab" aria-selected={attemptView === "artifacts"} className={`tab${attemptView === "artifacts" ? " active" : ""}`} onClick={() => setAttemptView("artifacts")}>
+                  Artifacts {trialArtifacts.length > 0 ? <span className="tab-count">{trialArtifacts.length}</span> : null}
+                </button>
               </div>
 
               {attemptView === "trajectory" && (
                 <div className="attempt-tab-content">
+                  {traceTurns.length > 1 && (
+                    <div className="trajectory-turns" role="tablist" aria-label="Trajectory turns">
+                      {traceTurns.map((_turn, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          className={`button ghost${index === activeTrajectoryTurn ? " active" : ""}`}
+                          onClick={() => setTrajectoryTurn(index)}
+                        >
+                          Turn {index + 1}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <ActivityPanel
                     activity={activity}
                     error={null}
@@ -717,6 +773,19 @@ export default function RunDetailPage() {
                       {message.role === "assistant" ? <Markdown text={message.text} /> : message.text}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {attemptView === "artifacts" && (
+                <div className="attempt-tab-content">
+                  {trialArtifacts.length === 0 ? (
+                    <EmptyState
+                      title="No trial artifacts"
+                      description="Artifacts appear after the environment exports files for this trial."
+                    />
+                  ) : (
+                    artifactTable(run.id, trialArtifacts)
+                  )}
                 </div>
               )}
 
@@ -834,6 +903,19 @@ export default function RunDetailPage() {
             <pre className="code-block">{JSON.stringify(jobLock, null, 2)}</pre>
           </details>
         </section>
+      )}
+
+      {cancelOpen && (
+        <ConfirmDialog
+          title="Cancel job?"
+          description="Pending trials will be skipped and partial artifacts will be exported."
+          confirmLabel="Cancel job"
+          busy={cancelBusy}
+          busyLabel="Cancelling…"
+          error={cancelError}
+          onConfirm={cancelJob}
+          onCancel={() => setCancelOpen(false)}
+        />
       )}
 
       {activeView === "artifacts" && (

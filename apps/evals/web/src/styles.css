@@ -561,3 +561,6 @@ h3 { font-size: 14px; font-weight: 600; }
 }
 .trial-turns li { padding-left: 2px; }
 .artifact-path { overflow-wrap: anywhere; }
+
+.trajectory-turns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.trajectory-turns .button.active { border-color: rgba(122, 162, 247, 0.55); background: rgba(122, 162, 247, 0.12); }
