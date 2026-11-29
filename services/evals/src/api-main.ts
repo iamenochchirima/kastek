@@ -17,7 +17,7 @@ let restoreTimer: NodeJS.Timeout | undefined;
 async function stop(): Promise<void> {
   if (closing) return;
   closing = true;
-  stopEvalRunner();
+  await stopEvalRunner();
   if (restoreTimer) clearInterval(restoreTimer);
   await app.close();
   await pool.end();

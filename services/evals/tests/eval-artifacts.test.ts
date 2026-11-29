@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -13,11 +13,15 @@ import {
   createDataset,
   createRun,
   finishRunIfDone,
+  getRun,
   getRunDetail,
   insertGrades,
+  recoverStuckRuns,
   upsertJudgeReview,
 } from "../src/eval-store.js";
 import { getJobHistory } from "../src/eval-history.js";
+import { trialName } from "../src/eval-artifact-names.js";
+import { executeEvalAttempt } from "../src/eval-runner.js";
 import {
   listRunArtifacts,
   readRunArtifact,
@@ -52,6 +56,11 @@ function config(): EvalsConfig {
     operatorToken: "evals-test-operator-token-000000000000",
     repoRoot: process.cwd(),
     jobDir,
+    stagingDir: join(jobDir, "staging"),
+    artifactMaxBytes: 10_485_760,
+    artifactMaxTotalBytes: 52_428_800,
+    jobRetentionDays: 30,
+    maxConcurrentAttempts: 4,
     codeRevisionOverride: "test-revision",
     imageDigest: "test-image",
     runtimeVersion: "1.7.13",
@@ -321,4 +330,171 @@ test("writes a Harbor-style job bundle and rejects unsafe reads", { skip }, asyn
   assert.equal(await readRunArtifact(config(), db(), secondRun.id, "only__traversal-agent__attempt-1"), null);
   assert.equal(await readRunArtifact(config(), db(), secondRun.id, "missing.md"), null);
   assert.equal(await listRunArtifacts(config(), db(), randomUUID()), null);
+
+  const failedDataset = await createDataset(db(), { name: "Runner failure", product: "agents" });
+  const failedVersion = failedDataset.versions[0]!;
+  await createCase(db(), failedVersion.id, {
+    key: "crashed",
+    name: "Crashed case",
+    turns: ["Do the task"],
+    graders: [
+      { type: "not_contains", value: ["secret"] },
+      { type: "judge", rubric: "Grounded", min: 0.7 },
+    ],
+  });
+  const failedRun = await createRun(db(), {
+    datasetVersionId: failedVersion.id,
+    sandboxId,
+    agentRefId,
+    k: 1,
+    manifest: { agent: { name: "Failing agent" }, environment: { kind: "sandbox" } },
+    judgeModel: "test/judge",
+  });
+  const failedDetail = await getRunDetail(db(), failedRun.id);
+  assert.ok(failedDetail);
+  const failedAttempt = failedDetail.attempts[0]!;
+  await executeEvalAttempt(config(), db(), failedAttempt.id, async () => {
+    throw new Error("agent crashed");
+  });
+  const crashed = (await getRunDetail(db(), failedRun.id))!.attempts[0]!;
+  assert.equal(crashed.status, "failed");
+  assert.equal((await getRun(db(), failedRun.id))!.status, "failed");
+  assert.equal(crashed.grades.length, 2);
+  assert.equal(crashed.grades.every((grade) => !grade.passed && grade.score === 0), true);
+  assert.equal(crashed.grades.every((grade) => (grade.rationale ?? "").includes("agent crashed")), true);
+
+  const stagedDataset = await createDataset(db(), { name: "Staged files", product: "agents" });
+  const stagedVersion = stagedDataset.versions[0]!;
+  await createCase(db(), stagedVersion.id, {
+    key: "staged",
+    name: "Staged case",
+    turns: ["Produce a report"],
+    graders: [{ type: "contains", value: ["done"] }],
+  });
+  const stagedRun = await createRun(db(), {
+    datasetVersionId: stagedVersion.id,
+    sandboxId,
+    agentRefId,
+    k: 1,
+    manifest: { agent: { name: "Staged agent" }, environment: { kind: "sandbox" } },
+  });
+  await completeRun(stagedRun.id, 1);
+  const stagedAttempt = (await getRunDetail(db(), stagedRun.id))!.attempts[0]!;
+  const stagedDir = join(jobDir, "staging", stagedAttempt.id);
+  await mkdir(join(stagedDir, "artifacts"), { recursive: true });
+  await mkdir(join(stagedDir, "agent"), { recursive: true });
+  const stagedContent = "staged report";
+  await writeFile(join(stagedDir, "artifacts", "report.md"), stagedContent);
+  await writeFile(join(stagedDir, "agent", "native-export.json"), JSON.stringify({ schemaVersion: "execution-export.v1" }));
+  await writeFile(join(stagedDir, "manifest.json"), JSON.stringify({
+    schemaVersion: "kasitek-eval-artifacts.v1",
+    status: "complete",
+    reason: null,
+    generatedAt: new Date().toISOString(),
+    entries: [{
+      id: "artifact-1",
+      taskId: "task-1",
+      name: "report.md",
+      path: "report.md",
+      bytes: Buffer.byteLength(stagedContent),
+      contentType: "text/markdown",
+      sha256: "a".repeat(64),
+      verified: true,
+      status: "ok",
+      reason: null,
+    }],
+    nativeExport: { status: "complete", reason: null, path: "agent/native-export.json" },
+  }));
+  const stagedIndex = await writeRunArtifacts(config(), db(), stagedRun.id);
+  assert.ok(stagedIndex);
+  const stagedTrial = trialName("staged", { agent: { name: "Staged agent" } }, 1);
+  assert.equal(
+    await readFile(join(stagedIndex.directory, stagedTrial, "artifacts", "report.md"), "utf8"),
+    stagedContent,
+  );
+  assert.equal(
+    JSON.parse(await readFile(join(stagedIndex.directory, stagedTrial, "artifacts", "manifest.json"), "utf8")).status,
+    "complete",
+  );
+  assert.equal(
+    JSON.parse(await readFile(join(stagedIndex.directory, stagedTrial, "agent", "native-export.json"), "utf8")).schemaVersion,
+    "execution-export.v1",
+  );
+  const regeneratedStaged = await writeRunArtifacts(config(), db(), stagedRun.id);
+  assert.ok(regeneratedStaged);
+  assert.equal(
+    await readFile(join(regeneratedStaged.directory, stagedTrial, "artifacts", "report.md"), "utf8"),
+    stagedContent,
+    "regeneration must preserve collected artifacts",
+  );
+
+  const stuckDataset = await createDataset(db(), { name: "Stuck recovery", product: "agents" });
+  const stuckVersion = stuckDataset.versions[0]!;
+  await createCase(db(), stuckVersion.id, {
+    key: "stuck",
+    name: "Stuck case",
+    turns: ["Finish"],
+    graders: [{ type: "contains", value: ["done"] }],
+  });
+  const stuckRun = await createRun(db(), {
+    datasetVersionId: stuckVersion.id,
+    sandboxId,
+    agentRefId,
+    k: 1,
+    manifest: { agent: { name: "Stuck agent" }, environment: { kind: "sandbox" } },
+  });
+  const [stuckAttempt] = await claimAttempts(db(), 1);
+  assert.ok(stuckAttempt);
+  await completeAttempt(db(), stuckAttempt.id, {
+    status: "completed",
+    latencyMs: 10,
+    tokens: 5,
+    transcript: [{ id: "assistant", role: "assistant", text: "done" }],
+    trace: { turns: [] },
+  });
+  await insertGrades(db(), stuckAttempt.id, [{
+    graderKey: "contains",
+    criterion: "contains done",
+    passed: true,
+    score: 1,
+    evidence: {},
+  }]);
+  assert.equal((await getRun(db(), stuckRun.id))!.status, "running");
+  assert.equal((await recoverStuckRuns(db())).includes(stuckRun.id), true);
+  assert.equal((await getRun(db(), stuckRun.id))!.status, "completed");
+
+  const partialDataset = await createDataset(db(), { name: "Partial failure", product: "agents" });
+  const partialVersion = partialDataset.versions[0]!;
+  await createCase(db(), partialVersion.id, {
+    key: "partial",
+    name: "Partial case",
+    turns: ["Try twice"],
+    graders: [{ type: "contains", value: ["done"] }],
+  });
+  const partialRun = await createRun(db(), {
+    datasetVersionId: partialVersion.id,
+    sandboxId,
+    agentRefId,
+    k: 2,
+    manifest: { agent: { name: "Partial agent" }, environment: { kind: "sandbox" } },
+  });
+  const [partialFirst] = await claimAttempts(db(), 1);
+  assert.ok(partialFirst);
+  await completeAttempt(db(), partialFirst.id, {
+    status: "completed",
+    transcript: [{ id: "assistant", role: "assistant", text: "done" }],
+    trace: { turns: [] },
+  });
+  await insertGrades(db(), partialFirst.id, [{
+    graderKey: "contains",
+    criterion: "contains done",
+    passed: true,
+    score: 1,
+    evidence: {},
+  }]);
+  const [partialSecond] = await claimAttempts(db(), 1);
+  assert.ok(partialSecond);
+  await completeAttempt(db(), partialSecond.id, { status: "failed", error: "one trial failed" });
+  assert.equal(await finishRunIfDone(db(), partialRun.id), true);
+  assert.equal((await getRun(db(), partialRun.id))!.status, "completed");
 });

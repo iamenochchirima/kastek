@@ -16,7 +16,8 @@
     "migrate": "node dist/migrate-main.js",
     "dev": "tsx watch src/api-main.ts",
     "eval": "tsx src/eval-cli.ts",
-    "eval:built": "node dist/eval-cli.js"
+    "eval:built": "node dist/eval-cli.js",
+    "release:gate": "node scripts/eval-release-gate.mjs"
   },
   "dependencies": {
     "dotenv": "^16.6.1",

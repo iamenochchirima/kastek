@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "./db.js";
+import { GraderSpecError, validateGraderSpecs } from "./eval-grader-spec.js";
 
 type Row = Record<string, unknown>;
 
@@ -279,11 +280,13 @@ export function parseEvalCase(raw: unknown): EvalCaseInput {
   if (!turns.length || turns.length > 10) {
     fail(400, "invalid_field", "turns must contain between 1 and 10 messages");
   }
-  const graders = array(input.graders).map((value) => {
-    const grader = record(value);
-    const type = text(grader.type, "grader.type", 64);
-    return { ...grader, type } as GraderSpec;
-  });
+  let graders: GraderSpec[];
+  try {
+    graders = input.graders == null ? [] : validateGraderSpecs(input.graders);
+  } catch (error) {
+    if (error instanceof GraderSpecError) fail(400, "invalid_grader", error.message);
+    throw error;
+  }
   const tags = array(input.tags).map((tag) => text(tag, "tag", 64));
   const severity = input.severity == null ? "medium" : String(input.severity);
   if (!["low", "medium", "high"].includes(severity)) {
@@ -373,11 +376,17 @@ export async function getDataset(pool: Pool, datasetId: string): Promise<EvalDat
   };
 }
 
+export interface CreatedDatasetVersion {
+  dataset: EvalDatasetDetail;
+  versionId: string;
+  version: number;
+}
+
 export async function createDatasetVersion(
   pool: Pool,
   datasetId: string,
   copyFromVersionId?: string,
-): Promise<EvalDatasetDetail> {
+): Promise<CreatedDatasetVersion> {
   const dataset = (await pool.query("SELECT id FROM evals.eval_datasets WHERE id=$1", [datasetId])).rows[0];
   if (!dataset) fail(404, "not_found", "Dataset not found");
   const latest = (await pool.query(
@@ -389,10 +398,11 @@ export async function createDatasetVersion(
     [datasetId],
   )).rows[0]?.id;
   const versionId = randomUUID();
+  const version = Number(latest.version) + 1;
   await transaction(pool, async (client) => {
     await client.query(
       "INSERT INTO evals.eval_dataset_versions(id, dataset_id, version) VALUES($1,$2,$3)",
-      [versionId, datasetId, Number(latest.version) + 1],
+      [versionId, datasetId, version],
     );
     if (source) {
       const cases = await client.query("SELECT * FROM evals.eval_cases WHERE dataset_version_id=$1", [source]);
@@ -414,7 +424,11 @@ export async function createDatasetVersion(
       }
     }
   });
-  return (await getDataset(pool, datasetId))!;
+  return {
+    dataset: (await getDataset(pool, datasetId))!,
+    versionId,
+    version,
+  };
 }
 
 async function assertVersionMutable(client: PoolClient, datasetVersionId: string): Promise<void> {
@@ -799,12 +813,24 @@ export async function finishRunIfDone(pool: Pool, runId: string): Promise<boolea
       [runId],
     );
     if (Number(pending.rows[0]?.count ?? 0) > 0) return false;
+    const counts = await client.query(
+      `SELECT
+         count(*) FILTER (WHERE status='completed')::int AS completed,
+         count(*) FILTER (WHERE status='failed')::int AS failed,
+         count(*) FILTER (WHERE status='skipped')::int AS skipped
+       FROM evals.eval_attempts WHERE run_id=$1`,
+      [runId],
+    );
+    const completed = Number(counts.rows[0]?.completed ?? 0);
+    const failed = Number(counts.rows[0]?.failed ?? 0);
+    const nextStatus = completed === 0 && failed > 0 ? "failed" : "completed";
+    const nextError = nextStatus === "failed" ? `All ${failed} attempts failed` : null;
     const result = await client.query(
       `UPDATE evals.eval_runs
-       SET status='completed', completed_at=now()
-       WHERE id=$1 AND status IN ('pending','running','completed')
+       SET status=$2, completed_at=now(), error=COALESCE(error,$3)
+       WHERE id=$1 AND status IN ('pending','running','completed','failed')
        RETURNING id`,
-      [runId],
+      [runId, nextStatus, nextError],
     );
     return (result.rowCount ?? 0) > 0;
   });
@@ -830,13 +856,13 @@ export async function cancelRun(pool: Pool, runId: string): Promise<EvalRun | nu
 export async function markBaseline(pool: Pool, runId: string): Promise<EvalRun | null> {
   return transaction(pool, async (client) => {
     const run = await client.query(
-      "SELECT dataset_version_id FROM evals.eval_runs WHERE id=$1 FOR UPDATE",
+      "SELECT dataset_version_id, agent_ref_id FROM evals.eval_runs WHERE id=$1 FOR UPDATE",
       [runId],
     );
     if (!run.rows[0]) return null;
     await client.query(
-      "UPDATE evals.eval_runs SET baseline=false WHERE dataset_version_id=$1",
-      [String(run.rows[0].dataset_version_id)],
+      "UPDATE evals.eval_runs SET baseline=false WHERE dataset_version_id=$1 AND agent_ref_id=$2",
+      [String(run.rows[0].dataset_version_id), String(run.rows[0].agent_ref_id)],
     );
     const result = await client.query(
       "UPDATE evals.eval_runs SET baseline=true WHERE id=$1 RETURNING *",
@@ -1000,11 +1026,8 @@ export async function createCaseFromAttempt(
     .map((message) => String(message.text ?? ""))
     .filter(Boolean);
   if (!turns.length) fail(409, "empty_transcript", "The attempt has no user turns");
-  const dataset = await createDatasetVersion(pool, version.dataset.id, version.version.id);
-  const nextVersion = dataset.versions.find((item) => item.version === version.version.version + 1)
-    ?? dataset.versions[0];
-  if (!nextVersion) fail(500, "version_missing", "New dataset version was not created");
-  const evalCase = await createCase(pool, nextVersion.id, {
+  const created = await createDatasetVersion(pool, version.dataset.id, version.version.id);
+  const evalCase = await createCase(pool, created.versionId, {
     key: `from-${context.evalCase.key}-${Date.now().toString(36)}`.slice(0, 120),
     name: `From ${context.evalCase.name}`,
     turns,
@@ -1012,7 +1035,26 @@ export async function createCaseFromAttempt(
     tags: [...context.evalCase.tags, "from-trace"],
     severity: context.evalCase.severity,
   });
-  return { dataset, versionId: nextVersion.id, case: evalCase };
+  return { dataset: created.dataset, versionId: created.versionId, case: evalCase };
+}
+
+/** Finalize runs whose attempts all settled but whose run row was left open by a crash. */
+export async function recoverStuckRuns(pool: Pool): Promise<string[]> {
+  const rows = await pool.query(
+    `SELECT r.id FROM evals.eval_runs r
+     WHERE r.status IN ('pending','running')
+       AND NOT EXISTS (
+         SELECT 1 FROM evals.eval_attempts a
+         WHERE a.run_id=r.id AND a.status IN ('pending','running')
+       )
+     ORDER BY r.created_at, r.id`,
+  );
+  const finalized: string[] = [];
+  for (const row of rows.rows) {
+    const id = String(row.id);
+    if (await finishRunIfDone(pool, id)) finalized.push(id);
+  }
+  return finalized;
 }
 
 /** Reset attempts left running by a stopped runner so they can be claimed again. */

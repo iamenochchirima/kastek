@@ -10,7 +10,6 @@ import { buildApi } from "../src/api.js";
 import type { EvalsConfig } from "../src/config.js";
 import { createPool } from "../src/db.js";
 import {
-  cancelRun,
   claimAttempts,
   completeAttempt,
   createCase,
@@ -52,6 +51,11 @@ function config(): EvalsConfig {
     operatorToken,
     repoRoot: process.cwd(),
     jobDir,
+    stagingDir: join(jobDir, "staging"),
+    artifactMaxBytes: 10_485_760,
+    artifactMaxTotalBytes: 52_428_800,
+    jobRetentionDays: 30,
+    maxConcurrentAttempts: 4,
     codeRevisionOverride: "test-revision",
     imageDigest: "test-image",
     runtimeVersion: "1.7.13",
@@ -111,6 +115,24 @@ test("serves insights, history and guarded job artifacts", { skip }, async () =>
     turns: ["Say hello"],
     graders: [{ type: "contains", value: ["hello"] }],
   });
+  const invalidType = await app!.inject({
+    method: "POST",
+    url: `/v1/eval-dataset-versions/${version.id}/cases`,
+    headers: auth,
+    payload: { key: "invalid-type", name: "Invalid type", turns: ["hi"], graders: [{ type: "unknown" }] },
+  });
+  assert.equal(invalidType.statusCode, 400);
+  assert.equal(invalidType.json().code, "invalid_grader");
+
+  const invalidRegex = await app!.inject({
+    method: "POST",
+    url: `/v1/eval-dataset-versions/${version.id}/cases`,
+    headers: auth,
+    payload: { key: "invalid-regex", name: "Invalid regex", turns: ["hi"], graders: [{ type: "regex", value: "[" }] },
+  });
+  assert.equal(invalidRegex.statusCode, 400);
+  assert.equal(invalidRegex.json().code, "invalid_grader");
+
   const run = await createRun(db(), {
     datasetVersionId: version.id,
     sandboxId,
@@ -223,17 +245,23 @@ test("serves insights, history and guarded job artifacts", { skip }, async () =>
     k: 1,
     manifest: { agent: { name: "API agent" }, environment: { kind: "api" } },
   });
-  await cancelRun(db(), cancelled.id);
-  const cancelledArtifacts = await app!.inject({
+  const cancelledResponse = await app!.inject({
     method: "POST",
+    url: `/v1/eval-runs/${cancelled.id}/cancel`,
+    headers: auth,
+  });
+  assert.equal(cancelledResponse.statusCode, 200);
+  const cancelledArtifacts = await app!.inject({
+    method: "GET",
     url: `/v1/eval-runs/${cancelled.id}/artifacts`,
     headers: auth,
   });
-  assert.equal(cancelledArtifacts.statusCode, 201);
+  assert.equal(cancelledArtifacts.statusCode, 200);
   assert.equal(
     cancelledArtifacts.json().artifacts.files.some((file: { path: string }) =>
       file.path === "result.json"),
     true,
+    "cancelling a run should export partial artifacts",
   );
 
   const failed = await createRun(db(), {

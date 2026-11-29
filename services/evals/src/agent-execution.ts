@@ -136,6 +136,13 @@ async function agentsMessages(
   return messages.length ? messages : messagesFromTasks(value);
 }
 
+function objects(value: unknown): Json[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Json =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    : [];
+}
+
 async function readAgentsTrace(
   session: OwnerSession,
   taskId: string,
@@ -150,8 +157,13 @@ async function readAgentsTrace(
     );
     return {
       task: value.task && typeof value.task === "object" ? value.task as Json : null,
-      operations: Array.isArray(value.operations) ? value.operations as Json[] : [],
-      events: Array.isArray(value.events) ? value.events as Json[] : [],
+      operations: objects(value.operations),
+      events: objects(value.events),
+      artifacts: objects(value.artifacts),
+      children: objects(value.children),
+      webSources: objects(value.webSources),
+      actions: objects(value.actions),
+      resources: objects(value.resources),
     };
   } catch {
     return null;
@@ -171,8 +183,13 @@ async function readGrowthTrace(
     );
     return {
       task: value.task && typeof value.task === "object" ? value.task as Json : null,
-      operations: Array.isArray(value.operations) ? value.operations as Json[] : [],
-      events: Array.isArray(value.events) ? value.events as Json[] : [],
+      operations: objects(value.operations),
+      events: objects(value.events),
+      artifacts: objects(value.artifacts),
+      children: objects(value.children),
+      webSources: objects(value.webSources),
+      actions: objects(value.actions),
+      resources: objects(value.resources),
     };
   } catch {
     return null;
@@ -266,12 +283,17 @@ export async function runSandboxTurn(
   ]);
   const output = messages.find((item) => item.role === "assistant" && item.taskId === taskId)?.text
     ?? String(settledTask.output ?? "");
+  const enriched = trace?.webSources?.length
+    ? messages.map((message) => message.role === "assistant" && message.taskId === taskId
+        ? { ...message, sources: [...message.sources, ...trace.webSources!] }
+        : message)
+    : messages;
   return {
     state: String(settledTask.state ?? "unknown"),
     conversationId: target,
     taskId,
     output,
-    messages,
+    messages: enriched,
     trace,
     latencyMs: Date.now() - started,
     tokens: taskTokens(trace),
