@@ -461,6 +461,7 @@ export interface EvalRunSummary {
   attempts: number;
   completed: number;
   failed: number;
+  skipped: number;
   graded: number;
   passed: number;
   passRate: number | null;
