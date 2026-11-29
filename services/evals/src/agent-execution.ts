@@ -149,12 +149,20 @@ async function readAgentsTrace(
 ): Promise<AgentTrace | null> {
   const orgBase = `/api/organizations/${encodeURIComponent(session.organizationId)}`;
   try {
-    const value = await ownerRequest(
-      session,
-      "agents_session",
-      "GET",
-      `${orgBase}/tasks/${encodeURIComponent(taskId)}?operationsLimit=100&eventsLimit=100`,
-    );
+    const [value, evidence] = await Promise.all([
+      ownerRequest(
+        session,
+        "agents_session",
+        "GET",
+        `${orgBase}/tasks/${encodeURIComponent(taskId)}?operationsLimit=100&eventsLimit=100`,
+      ),
+      ownerRequest(
+        session,
+        "agents_session",
+        "GET",
+        `${orgBase}/tasks/${encodeURIComponent(taskId)}/evidence`,
+      ).catch(() => null),
+    ]);
     return {
       task: value.task && typeof value.task === "object" ? value.task as Json : null,
       operations: objects(value.operations),
@@ -162,6 +170,7 @@ async function readAgentsTrace(
       artifacts: objects(value.artifacts),
       children: objects(value.children),
       webSources: objects(value.webSources),
+      evidence: objects(evidence?.passages),
       actions: objects(value.actions),
       resources: objects(value.resources),
     };
@@ -283,9 +292,10 @@ export async function runSandboxTurn(
   ]);
   const output = messages.find((item) => item.role === "assistant" && item.taskId === taskId)?.text
     ?? String(settledTask.output ?? "");
-  const enriched = trace?.webSources?.length
+  const traceSources = [...(trace?.webSources ?? []), ...(trace?.evidence ?? [])];
+  const enriched = traceSources.length
     ? messages.map((message) => message.role === "assistant" && message.taskId === taskId
-        ? { ...message, sources: [...message.sources, ...trace.webSources!] }
+        ? { ...message, sources: [...message.sources, ...traceSources] }
         : message)
     : messages;
   return {
