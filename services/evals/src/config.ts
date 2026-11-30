@@ -30,6 +30,12 @@ export interface EvalsConfig extends SandboxEnvironment {
   port: number;
   operatorToken: string;
   repoRoot: string;
+  jobDir: string;
+  stagingDir: string;
+  artifactMaxBytes: number;
+  artifactMaxTotalBytes: number;
+  jobRetentionDays: number;
+  maxConcurrentAttempts: number;
   codeRevisionOverride?: string;
   imageDigest: string;
   runtimeVersion: string;
@@ -68,6 +74,22 @@ function integer(
       "CONFIGURATION_INVALID",
       `${name} is out of range`,
     );
+  }
+  return parsed;
+}
+
+function positiveInteger(
+  value: string | undefined,
+  fallback: number,
+  name: string,
+): number {
+  if (value == null || value.trim() === "") return fallback;
+  if (!/^\+?\d+$/.test(value.trim())) {
+    throw new SandboxGuardError("CONFIGURATION_INVALID", `${name} must be an integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new SandboxGuardError("CONFIGURATION_INVALID", `${name} is out of range`);
   }
   return parsed;
 }
@@ -146,6 +168,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EvalsConfig {
   const repoRoot = env.EVALS_REPO_ROOT?.trim()
     ? resolve(env.EVALS_REPO_ROOT)
     : fileURLToPath(new URL("../../../", import.meta.url));
+  const jobDir = env.EVALS_JOB_DIR?.trim()
+    ? resolve(env.EVALS_JOB_DIR)
+    : resolve(repoRoot, ".runtime/evals/jobs");
+  const stagingDir = env.EVALS_STAGING_DIR?.trim()
+    ? resolve(env.EVALS_STAGING_DIR)
+    : resolve(repoRoot, ".runtime/evals/staging");
+  const artifactMaxBytes = positiveInteger(
+    env.EVALS_ARTIFACT_MAX_BYTES,
+    10_485_760,
+    "EVALS_ARTIFACT_MAX_BYTES",
+  );
+  const artifactMaxTotalBytes = positiveInteger(
+    env.EVALS_ARTIFACT_MAX_TOTAL_BYTES,
+    52_428_800,
+    "EVALS_ARTIFACT_MAX_TOTAL_BYTES",
+  );
+  const jobRetentionDays = integer(
+    env.EVALS_JOB_RETENTION_DAYS,
+    30,
+    "EVALS_JOB_RETENTION_DAYS",
+  );
+  const maxConcurrentAttempts = integer(
+    env.EVALS_MAX_CONCURRENT_ATTEMPTS,
+    4,
+    "EVALS_MAX_CONCURRENT_ATTEMPTS",
+  );
   const codeRevisionOverride = env.EVALS_CODE_REVISION?.trim() || undefined;
   if (codeRevisionOverride != null && codeRevisionOverride.length > 200) {
     throw new SandboxGuardError(
@@ -204,6 +252,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EvalsConfig {
     port: integer(env.EVALS_PORT, 4600, "EVALS_PORT"),
     operatorToken,
     repoRoot,
+    jobDir,
+    stagingDir,
+    artifactMaxBytes,
+    artifactMaxTotalBytes,
+    jobRetentionDays,
+    maxConcurrentAttempts,
     codeRevisionOverride,
     imageDigest,
     runtimeVersion,

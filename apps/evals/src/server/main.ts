@@ -59,6 +59,39 @@ async function service<T>(path: string, init: ServiceInit = {}): Promise<T> {
   return value as T;
 }
 
+async function serviceFile(path: string): Promise<{
+  content: Buffer;
+  contentType: string;
+  contentDisposition: string | null;
+}> {
+  if (!operatorToken) {
+    throw new ServiceError(503, "EVALS_OPERATOR_TOKEN is not configured for the client server");
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${serviceUrl}${path}`, {
+      headers: { authorization: `Bearer ${operatorToken}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new ServiceError(502, `Evaluation service is unreachable at ${serviceUrl}`);
+  }
+  if (!response.ok) {
+    const raw = await response.text();
+    let value: unknown = null;
+    try { value = raw ? JSON.parse(raw) : null; } catch { value = null; }
+    const error = value && typeof value === "object" && "error" in value
+      ? String((value as { error: unknown }).error)
+      : `Evaluation service returned ${response.status}`;
+    throw new ServiceError(response.status, error);
+  }
+  return {
+    content: Buffer.from(await response.arrayBuffer()),
+    contentType: response.headers.get("content-type") ?? "application/octet-stream",
+    contentDisposition: response.headers.get("content-disposition"),
+  };
+}
+
 async function sandboxSummary(detail: Omit<SandboxDetail, "counts" | "agents" | "sessions" | "outcomes">): Promise<SandboxSummary> {
   const id = encodeURIComponent(detail.sandbox.id);
   const [agents, sessions, outcomes] = await Promise.all([
@@ -165,6 +198,127 @@ app.setErrorHandler((error, _request, reply) => {
 });
 
 app.get("/api/health", async () => health());
+app.get("/api/judge-models", async () => service("/v1/judge-models"));
+app.get("/api/eval-agents", async () => service("/v1/eval-agents"));
+app.get("/api/eval-datasets", async () => service("/v1/eval-datasets"));
+app.post("/api/eval-datasets", async (request, reply) => {
+  const value = await service("/v1/eval-datasets", {
+    method: "POST",
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.get("/api/eval-datasets/:id", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-datasets/${encodeURIComponent(id)}`);
+});
+app.post("/api/eval-datasets/:id/versions", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-datasets/${encodeURIComponent(id)}/versions`, {
+    method: "POST",
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.post("/api/eval-dataset-versions/:id/cases", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-dataset-versions/${encodeURIComponent(id)}/cases`, {
+    method: "POST",
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.patch("/api/eval-cases/:id", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-cases/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(request.body ?? {}),
+  });
+});
+app.delete("/api/eval-cases/:id", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  await service(`/v1/eval-cases/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return reply.code(204).send();
+});
+app.get("/api/eval-runs", async () => service("/v1/eval-runs"));
+app.post("/api/eval-runs", async (request, reply) => {
+  const value = await service("/v1/eval-runs", {
+    method: "POST",
+    timeoutMs: 60_000,
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.get("/api/eval-runs/:id", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}`);
+});
+app.post("/api/eval-runs/:id/cancel", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+});
+app.post("/api/eval-runs/:id/baseline", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/baseline`, { method: "POST" });
+});
+app.get("/api/eval-runs/:id/calibration", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/calibration`);
+});
+app.get("/api/eval-runs/:id/insights", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/insights`);
+});
+app.get("/api/eval-runs/:id/history", async (request) => {
+  const { id } = request.params as { id: string };
+  const { limit } = request.query as { limit?: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/history${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);
+});
+app.get("/api/eval-runs/:id/artifacts", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/artifacts`);
+});
+app.post("/api/eval-runs/:id/artifacts", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-runs/${encodeURIComponent(id)}/artifacts`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+  return reply.code(201).send(value);
+});
+app.get("/api/eval-runs/:id/artifacts/file", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const { path } = request.query as { path?: string };
+  if (!path) throw new ServiceError(400, "path is required");
+  const file = await serviceFile(
+    `/v1/eval-runs/${encodeURIComponent(id)}/artifacts/file?path=${encodeURIComponent(path)}`,
+  );
+  reply.type(file.contentType);
+  if (file.contentDisposition) reply.header("content-disposition", file.contentDisposition);
+  return reply.send(file.content);
+});
+app.post("/api/eval-grades/:id/review", async (request, reply) => {
+  const { id } = request.params as { id: string };
+  const value = await service(`/v1/eval-grades/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(request.body ?? {}),
+  });
+  return reply.code(201).send(value);
+});
+app.post("/api/eval-runs/:id/attempts/:attemptId/case", async (request, reply) => {
+  const { id, attemptId } = request.params as { id: string; attemptId: string };
+  const value = await service(`/v1/eval-runs/${encodeURIComponent(id)}/attempts/${encodeURIComponent(attemptId)}/case`, {
+    method: "POST",
+  });
+  return reply.code(201).send(value);
+});
+app.get("/api/eval-runs/:id/compare", async (request) => {
+  const { id } = request.params as { id: string };
+  const { baseline } = request.query as { baseline?: string };
+  if (!baseline) throw new ServiceError(400, "baseline is required");
+  return service(`/v1/eval-runs/${encodeURIComponent(id)}/compare?baseline=${encodeURIComponent(baseline)}`);
+});
+
 app.get("/api/sandboxes", async () => listSandboxes());
 app.post("/api/api-environments", async (request, reply) => {
   const value = await service<{ environment: SandboxDetail; agents: number }>("/v1/api-environments", {
@@ -183,6 +337,10 @@ app.post("/api/api-environments/test", async (request, reply) => {
 app.get("/api/sandboxes/:id/api-agents", async (request) => {
   const { id } = request.params as { id: string };
   return service(`/v1/sandboxes/${encodeURIComponent(id)}/api-agents`);
+});
+app.get("/api/sandboxes/:id/knowledge-sources", async (request) => {
+  const { id } = request.params as { id: string };
+  return service(`/v1/sandboxes/${encodeURIComponent(id)}/knowledge-sources`);
 });
 app.post("/api/sandboxes/:id/api-agents", async (request, reply) => {
   const { id } = request.params as { id: string };

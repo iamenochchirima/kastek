@@ -9,18 +9,31 @@ import {
   normalizeApplicationUrl,
   type ApplicationAgentDetail,
   type ApplicationAgentSummary,
+  type ApplicationActivity,
+  type ApplicationRunSnapshot,
 } from "./application-client.js";
 import {
+  appendInteractiveMessage,
+  appendInteractiveTurn,
   createAgentRef,
   createApiEnvironment,
+  createInteractiveSession,
+  getAgentRef,
+  getInteractiveSession,
   getSandbox,
   listAgentRefs,
+  listInteractiveMessages,
+  listInteractiveSessions,
   listSandboxes,
   type AgentRef,
+  type InteractiveSession,
+  type InteractiveSessionState,
+  type InteractiveTurn,
   type SandboxDetail,
   type WorkspaceRef,
 } from "./store.js";
 import { ownerRequest, ProductAgentError, readOwnerSession, type OwnerSession } from "./product-agents.js";
+import type { AgentTrace, AgentTurnResult, ProductChatMessage } from "./chat-types.js";
 
 type Json = Record<string, any>;
 
@@ -35,6 +48,13 @@ export interface ApiAgent {
 export interface ApiAgentCreated {
   agent: ApiAgent;
   agentRef: AgentRef;
+}
+
+export interface ApiKnowledgeSource {
+  id: string;
+  title: string;
+  state: string;
+  revisionId: string;
 }
 
 export class ApiEnvironmentError extends Error {
@@ -265,7 +285,7 @@ export async function createTestApiEnvironment(
       {
         name: `${name} application`,
         agentIds: [agentId],
-        scopes: ["agents:read", "agents:manage", "agents:publish"],
+        scopes: ["agents:read", "agents:manage", "agents:publish", "runs:start", "runs:read"],
       },
     );
     const app = application.application as Json | undefined;
@@ -421,8 +441,45 @@ export async function listApiAgents(
   return result;
 }
 
-export async function createApiAgent(
+/** Approved knowledge sources in the environment workspace, for the agent form. */
+export async function listApiKnowledgeSources(
   config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+): Promise<ApiKnowledgeSource[]> {
+  const detail = await getSandbox(pool, sandboxId);
+  if (!detail) fail(404, "not_found", "Environment not found");
+  const environment = environmentRuntime(detail);
+  const { session } = await ownerSessionFor(config, pool, environment.baseUrl);
+  try {
+    const value = await ownerRequest(
+      session,
+      "agents_session",
+      "GET",
+      `/api/organizations/${encodeURIComponent(environment.organizationId)}/knowledge/sources`,
+    );
+    const sources = Array.isArray(value.sources) ? value.sources as Json[] : [];
+    return sources.flatMap((source) => {
+      const id = typeof source.id === "string" ? source.id : null;
+      const title = typeof source.title === "string" ? source.title : "Untitled";
+      const state = typeof source.state === "string" ? source.state : "unknown";
+      const revisions = Array.isArray(source.revisions) ? source.revisions as Json[] : [];
+      const approved = revisions.find((revision) => revision.state === "approved") ?? revisions[0];
+      if (!id || typeof approved?.id !== "string") return [];
+      return [{ id, title, state, revisionId: approved.id }];
+    });
+  } catch (error) {
+    if (error instanceof ProductAgentError) {
+      if (error.statusCode === 401) {
+        fail(409, "owner_session_expired", "The owner session expired; refresh the sandbox session and retry");
+      }
+      fail(502, "knowledge_unavailable", error.message);
+    }
+    throw error;
+  }
+}
+
+export async function createApiAgent(  config: EvalsConfig,
   pool: Pool,
   sandboxId: string,
   raw: unknown,
@@ -517,4 +574,255 @@ export async function createApiAgent(
     },
     agentRef,
   };
+}
+
+const terminalRunStates = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "incomplete",
+  "refused",
+  "uncertain",
+  "waiting_review",
+  "waiting_authority",
+]);
+
+function runState(value: string): InteractiveSessionState {
+  if (value === "completed") return "completed";
+  if (value === "cancelled") return "cancelled";
+  if (["failed", "incomplete", "uncertain", "refused"].includes(value)) return "failed";
+  if (["waiting_review", "waiting_authority"].includes(value)) return "waiting_review";
+  return "active";
+}
+
+async function waitForRun(
+  client: ApplicationClient,
+  taskId: string,
+  timeoutMs = 180_000,
+): Promise<ApplicationRunSnapshot> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    let snapshot: ApplicationRunSnapshot;
+    try {
+      snapshot = await client.getRun(taskId);
+    } catch (error) {
+      applicationFailure(error);
+    }
+    if (terminalRunStates.has(snapshot.state)) return snapshot;
+    if (Date.now() >= deadline) {
+      fail(504, "run_timeout", "The run did not settle in time");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+export interface ApiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+  taskId: string | null;
+  sources: Array<Record<string, unknown>>;
+}
+
+export interface ApiChatResult {
+  session: InteractiveSession;
+  turn: InteractiveTurn;
+  messages: ApiChatMessage[];
+  productTaskState: string;
+}
+
+/** Run an API agent through the application API and record the turn in Evals. */
+export async function runApiTurn(
+  config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+  agentRef: AgentRef,
+  message: string,
+  conversationId?: string,
+): Promise<AgentTurnResult> {
+  const { client } = await clientFor(config, pool, sandboxId);
+  const startedAt = Date.now();
+  let started: ApplicationRunSnapshot;
+  try {
+    started = await client.startRun({
+      agentId: agentRef.productAgentId,
+      message,
+      requestId: randomUUID(),
+      ...(conversationId ? { conversationId } : {}),
+    });
+  } catch (error) {
+    applicationFailure(error);
+  }
+  if (!started.taskId) {
+    fail(502, "run_not_started", "The application API did not return a run");
+  }
+  const settled = await waitForRun(client, started.taskId);
+  const output = settled.output ?? "";
+  const target = settled.conversationId || started.conversationId || conversationId;
+  if (!target) {
+    fail(502, "conversation_missing", "The application API did not return a conversation");
+  }
+  let trace: AgentTrace | null = null;
+  try {
+    const activity = await client.getActivity(settled.taskId);
+    trace = {
+      task: activity.task as unknown as Record<string, unknown>,
+      operations: activity.operations as unknown as Array<Record<string, unknown>>,
+      events: activity.events as unknown as Array<Record<string, unknown>>,
+    };
+  } catch {
+    trace = null;
+  }
+  const rawTokens = Number(
+    (trace?.task as Record<string, unknown> | null | undefined)?.tokensUsed ?? Number.NaN,
+  );
+  const createdAt = new Date().toISOString();
+  const messages: ProductChatMessage[] = [
+    {
+      id: `${settled.taskId}:user`,
+      role: "user",
+      text: message,
+      createdAt,
+      taskId: settled.taskId,
+      sources: [],
+    },
+    ...(output ? [{
+      id: `${settled.taskId}:assistant`,
+      role: "assistant" as const,
+      text: output,
+      createdAt,
+      taskId: settled.taskId,
+      sources: [],
+    }] : []),
+  ];
+  return {
+    state: settled.state,
+    conversationId: target,
+    taskId: settled.taskId,
+    output,
+    messages,
+    trace,
+    latencyMs: Date.now() - startedAt,
+    tokens: Number.isFinite(rawTokens) ? rawTokens : null,
+  };
+}
+
+export async function chatWithApiAgent(
+  config: EvalsConfig,
+  pool: Pool,
+  input: {
+    sandboxId: string;
+    agentRefId: string;
+    sessionId?: string;
+    message: string;
+  },
+): Promise<ApiChatResult> {
+  const ref = await getAgentRef(pool, input.sandboxId, input.agentRefId);
+  if (!ref) fail(404, "agent_not_found", "Agent reference not found");
+  const existing = input.sessionId
+    ? await getInteractiveSession(pool, input.sandboxId, input.sessionId)
+    : null;
+  if (input.sessionId && !existing) fail(404, "session_not_found", "Session not found");
+  if (existing && existing.session.agentRefId !== ref.id) {
+    fail(409, "session_conflict", "Session belongs to another agent");
+  }
+
+  const turn = await runApiTurn(
+    config,
+    pool,
+    input.sandboxId,
+    ref,
+    input.message,
+    existing?.session.productConversationId,
+  );
+  const turnInput = {
+    productTaskId: turn.taskId,
+    inputDigest: digest(input.message),
+    ...(turn.output ? { outputDigest: digest(turn.output) } : {}),
+    state: runState(turn.state),
+  };
+  const recorded = existing
+    ? await appendInteractiveTurn(pool, input.sandboxId, existing.session.id, turnInput)
+    : await createInteractiveSession(pool, input.sandboxId, {
+        workspaceRefId: ref.workspaceRefId,
+        agentRefId: ref.id,
+        productConversationId: turn.conversationId,
+        ...turnInput,
+      });
+
+  await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "user", input.message);
+  if (turn.output) {
+    await appendInteractiveMessage(pool, recorded.session.id, recorded.turn.id, "assistant", turn.output);
+  }
+
+  return {
+    session: recorded.session,
+    turn: recorded.turn,
+    messages: turn.messages,
+    productTaskState: turn.state,
+  };
+}
+
+/** Messages recorded by API runs. Product transcript text is not re-read. */
+export async function apiAgentMessages(
+  pool: Pool,
+  sandboxId: string,
+  sessionId: string,
+): Promise<ApiChatMessage[]> {
+  const detail = await getSandbox(pool, sandboxId);
+  if (!detail) fail(404, "not_found", "Environment not found");
+  environmentRuntime(detail);
+  const existing = await getInteractiveSession(pool, sandboxId, sessionId);
+  if (!existing) fail(404, "session_not_found", "Session not found");
+  const messages = await listInteractiveMessages(pool, sessionId);
+  return messages.map((message) => ({
+    id: message.id,
+    role: message.role,
+    text: message.text,
+    createdAt: message.createdAt,
+    taskId: message.taskId,
+    sources: [],
+  }));
+}
+
+export interface ApiAgentActivity {
+  task: ApplicationActivity["task"] | null;
+  operations: ApplicationActivity["operations"];
+  events: ApplicationActivity["events"];
+  operationsNextCursor: null;
+  eventsNextCursor: null;
+}
+
+/** Execution trace for the agent's latest API run. */
+export async function apiAgentActivity(
+  config: EvalsConfig,
+  pool: Pool,
+  sandboxId: string,
+  agentRefId: string,
+  taskId?: string,
+): Promise<ApiAgentActivity> {
+  const { client } = await clientFor(config, pool, sandboxId);
+  const ref = await getAgentRef(pool, sandboxId, agentRefId);
+  if (!ref) fail(404, "agent_not_found", "Agent reference not found");
+  let target = taskId;
+  if (!target) {
+    const sessions = await listInteractiveSessions(pool, sandboxId, 100);
+    target = sessions.find((session) => session.agentRefId === ref.id)?.latestTaskId;
+  }
+  if (!target) {
+    return { task: null, operations: [], events: [], operationsNextCursor: null, eventsNextCursor: null };
+  }
+  try {
+    const activity = await client.getActivity(target);
+    return {
+      task: activity.task,
+      operations: activity.operations,
+      events: activity.events,
+      operationsNextCursor: null,
+      eventsNextCursor: null,
+    };
+  } catch (error) {
+    applicationFailure(error);
+  }
 }

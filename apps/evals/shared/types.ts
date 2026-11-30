@@ -354,3 +354,291 @@ export interface AgentTemplate {
   description: string;
   spec: AgentProfileSpec;
 }
+
+export interface EvalAgent {
+  environmentId: string;
+  environmentName: string;
+  kind: "sandbox" | "api";
+  product: string;
+  agentRefId: string;
+  name: string;
+  versionId: string | null;
+  versionNumber: number | null;
+  ready: boolean;
+}
+
+export interface EvalGraderSpec {
+  type: string;
+  criterion?: string;
+  value?: unknown;
+  [key: string]: unknown;
+}
+
+export interface EvalCase {
+  id: string;
+  datasetVersionId: string;
+  key: string;
+  name: string;
+  turns: string[];
+  graders: EvalGraderSpec[];
+  tags: string[];
+  severity: "low" | "medium" | "high";
+  createdAt: string;
+}
+
+export interface EvalDatasetVersion {
+  id: string;
+  datasetId: string;
+  version: number;
+  createdAt: string;
+  cases: EvalCase[];
+}
+
+export interface EvalDataset {
+  id: string;
+  name: string;
+  product: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+  latestVersionId?: string | null;
+  latestVersion?: number | null;
+  caseCount?: number;
+}
+
+export interface EvalDatasetDetail extends EvalDataset {
+  versions: EvalDatasetVersion[];
+}
+
+export interface EvalGradeReview {
+  reviewer: string;
+  agrees: boolean;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface EvalGrade {
+  id: string;
+  attemptId: string;
+  graderKey: string;
+  criterion: string;
+  graderType: string;
+  passed: boolean;
+  score: number | null;
+  evidence: Record<string, unknown>;
+  rationale: string | null;
+  review: EvalGradeReview | null;
+  createdAt: string;
+}
+
+export interface EvalAttempt {
+  id: string;
+  runId: string;
+  caseId: string;
+  attempt: number;
+  status: "pending" | "running" | "completed" | "failed" | "skipped";
+  conversationId: string | null;
+  taskId: string | null;
+  state: string | null;
+  latencyMs: number | null;
+  tokens: number | null;
+  transcript: Array<{ id: string; role: "user" | "assistant"; text: string; createdAt: string; taskId: string | null }>;
+  trace: { turns?: Array<{ task: Record<string, unknown> | null; operations: Array<Record<string, unknown>>; events: Array<Record<string, unknown>> }> } | null;
+  error: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  caseKey: string;
+  caseName: string;
+  severity: string;
+  tags: string[];
+  turns: string[];
+  graders: Array<{ type: string; [key: string]: unknown }>;
+  grades: EvalGrade[];
+}
+
+export interface EvalRunSummary {
+  cases: number;
+  attempts: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  graded: number;
+  passed: number;
+  passRate: number | null;
+  passAtK: number | null;
+  passPowerK: number | null;
+  latencyP50: number | null;
+  latencyP95: number | null;
+  tokens: number;
+}
+
+export interface EvalRun {
+  id: string;
+  batchId: string;
+  datasetVersionId: string;
+  sandboxId: string;
+  agentRefId: string;
+  k: number;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  manifest: Record<string, unknown>;
+  baseline: boolean;
+  judgeModel: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  error: string | null;
+}
+
+export interface EvalRunDetail extends EvalRun {
+  attempts: EvalAttempt[];
+  summary: EvalRunSummary;
+}
+
+export interface EvalComparison {
+  baselineRunId: string;
+  candidateRunId: string;
+  baseline: EvalRunSummary;
+  candidate: EvalRunSummary;
+  cases: Array<{
+    caseKey: string;
+    caseName: string;
+    baseline: string;
+    candidate: string;
+    baselineJudgeScore: number | null;
+    candidateJudgeScore: number | null;
+    judgeDelta: number | null;
+    status: "fixed" | "regressed" | "unchanged" | "new" | "missing";
+  }>;
+  fixed: number;
+  regressed: number;
+  unchanged: number;
+  newCases: number;
+  missingCases: number;
+}
+
+export interface JudgeModel {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  promptPrice: string | null;
+  completionPrice: string | null;
+}
+
+export interface JudgeCalibration {
+  judgeGrades: Array<{
+    gradeId: string;
+    passed: boolean;
+    score: number | null;
+    review: EvalGradeReview | null;
+  }>;
+  reviewed: number;
+  agreed: number;
+  agreement: number | null;
+}
+
+export interface EvalPassRateInterval {
+  low: number;
+  high: number;
+  confidence: 0.95;
+}
+
+export interface EvalCaseInsight {
+  caseKey: string;
+  caseName: string;
+  severity: string;
+  tags: string[];
+  attempts: number;
+  graded: number;
+  passed: number;
+  failed: number;
+  passRate: number | null;
+  passAtK: boolean | null;
+  passPowerK: boolean | null;
+  averageScore: number | null;
+  averageLatencyMs: number | null;
+  tokens: number;
+  turns: number;
+  toolCalls: number;
+}
+
+export interface EvalGraderInsight {
+  criterion: string;
+  graderType: string;
+  passed: number;
+  failed: number;
+  averageScore: number | null;
+  representativeFailure: string | null;
+}
+
+export interface EvalToolInsight {
+  name: string;
+  calls: number;
+  failed: number;
+}
+
+export interface EvalFailureInsight {
+  caseKey: string;
+  caseName: string;
+  attempt: number;
+  attemptId: string;
+  criterion: string;
+  graderType: string;
+  score: number | null;
+  rationale: string | null;
+  evidence: Record<string, unknown>;
+}
+
+export interface EvalRunInsights {
+  summary: EvalRunSummary;
+  outcomes: {
+    casesPassed: number;
+    casesTotal: number;
+    attemptsPassed: number;
+    attemptsGraded: number;
+    averageScore: number | null;
+    passRateInterval: EvalPassRateInterval | null;
+  };
+  totals: {
+    turns: number;
+    operations: number;
+    toolCalls: number;
+    modelCalls: number;
+    failedOperations: number;
+    events: number;
+  };
+  cases: EvalCaseInsight[];
+  graders: EvalGraderInsight[];
+  tools: EvalToolInsight[];
+  failures: EvalFailureInsight[];
+}
+
+export interface EvalJobHistoryEntry {
+  runId: string;
+  batchId: string;
+  status: string;
+  k: number;
+  createdAt: string;
+  cases: number;
+  attempts: number;
+  passRate: number | null;
+  passAtK: number | null;
+  passPowerK: number | null;
+}
+
+export interface EvalJobHistory {
+  total: number;
+  jobs: EvalJobHistoryEntry[];
+}
+
+export interface EvalArtifactFile {
+  path: string;
+  size: number;
+}
+
+export interface EvalArtifactIndex {
+  runId: string;
+  jobName: string;
+  directory: string;
+  generatedAt: string | null;
+  files: EvalArtifactFile[];
+}

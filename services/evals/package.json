@@ -9,12 +9,15 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "start": "node dist/api-main.js",
     "client": "tsx src/cli.ts",
     "client:built": "node dist/cli.js",
     "migrate": "node dist/migrate-main.js",
-    "dev": "tsx watch src/api-main.ts"
+    "dev": "tsx watch src/api-main.ts",
+    "eval": "tsx src/eval-cli.ts",
+    "eval:built": "node dist/eval-cli.js",
+    "release:gate": "node scripts/eval-release-gate.mjs"
   },
   "dependencies": {
     "dotenv": "^16.6.1",
