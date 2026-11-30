@@ -10,7 +10,8 @@ import { builtinContract } from "./tool-contracts";
 export { fitUtf8 } from "../infrastructure/utf8";
 
 export const BUILTIN_MODEL_ALIASES = Object.freeze({ procedures_discover:"procedures.discover",procedures_load:"procedures.load",procedures_start:"procedures.start",procedures_inspect:"procedures.inspect",procedures_update:"procedures.update",procedures_cancel:"procedures.cancel",support_request_assistance:"support.request_assistance",support_update_assistance:"support.update_assistance", tools_discover:"tools.discover", tools_load:"tools.load", artifact_create:"artifact.create", tasks_inspect: "tasks.inspect", tasks_cancel: "tasks.cancel", knowledge_search: "knowledge.search", knowledge_read: "knowledge.read",
-  memory_search: "memory.search", memory_read:"memory.read", memory_propose: "memory.propose", skills_activate: "skills.activate", skills_read: "skills.read", skills_run:"skills.run", agents_delegate: "agents.delegate", agents_discover:"agents.discover",agents_start:"agents.start",agents_status:"agents.status",agents_result:"agents.result",agents_wait:"agents.wait",agents_followup:"agents.followup",agents_cancel:"agents.cancel",work_update:"work.update",work_inspect:"work.inspect", sandbox_analyze: "sandbox.analyze", booking_availability:"booking.availability",booking_reserve:"booking.reserve",enquiry_submit:"enquiry.submit",enquiry_read:"enquiry.read",enquiry_amend:"enquiry.amend",records_search:"records.search",records_update:"records.update",channel_request_handoff: "channel.request_handoff", support_request_handoff: "support.request_handoff", support_request_handoff_v2: "support.request_handoff_v2", support_get_status: "support.get_status", support_get_status_v2: "support.get_status_v2" } as const);
+  memory_search: "memory.search", memory_read:"memory.read", memory_propose: "memory.propose", skills_activate: "skills.activate", skills_read: "skills.read", skills_run:"skills.run", agents_delegate: "agents.delegate", agents_discover:"agents.discover",agents_start:"agents.start",agents_status:"agents.status",agents_result:"agents.result",agents_wait:"agents.wait",agents_followup:"agents.followup",agents_cancel:"agents.cancel",work_update:"work.update",work_inspect:"work.inspect", sandbox_analyze: "sandbox.analyze", booking_availability:"booking.availability",booking_reserve:"booking.reserve",enquiry_submit:"enquiry.submit",enquiry_read:"enquiry.read",enquiry_amend:"enquiry.amend",records_search:"records.search",records_update:"records.update",channel_request_handoff: "channel.request_handoff", support_request_handoff: "support.request_handoff", support_request_handoff_v2: "support.request_handoff_v2", support_get_status: "support.get_status", support_get_status_v2: "support.get_status_v2",
+  schedule_list:"schedule.list", schedule_get:"schedule.get", schedule_create:"schedule.create", schedule_update:"schedule.update", schedule_pause:"schedule.pause", schedule_resume:"schedule.resume", schedule_revoke:"schedule.revoke", schedule_preview:"schedule.preview", schedule_run_now:"schedule.run_now", schedule_skip_next:"schedule.skip_next" } as const);
 export function builtinToolEnabled(config: AgentConfiguration, name: string): boolean {
   if((procedureToolNames as readonly string[]).includes(name)) return Boolean(config.procedures?.length) && config.tools.includes("channel.request_handoff") && config.tools.includes("support.get_status_v2");
   if(name === "tools.discover" || name === "tools.load") return config.executionKind === "business";
@@ -19,6 +20,7 @@ export function builtinToolEnabled(config: AgentConfiguration, name: string): bo
   if(name==="enquiry.submit"||name==="enquiry.read"||name==="enquiry.amend")return config.capabilities.enquiries?.enabled===true&&config.tools.includes(name);
   if(name==="skills.run")return config.skillIds.length>0&&config.capabilities.sandbox.enabled&&config.tools.includes("sandbox.analyze");
   if(name==="booking.availability"||name==="booking.reserve")return config.capabilities.businessActions.enabled&&config.capabilities.businessActions.permittedOperations.includes(name==="booking.availability"?"calendar.availability":"calendar.book");
+  if(name.startsWith("schedule."))return config.capabilities.schedules?.enabled===true;
   return name === "skills.activate" || name === "skills.read" ? config.skillIds.length > 0 : config.tools.includes(name as AgentConfiguration["tools"][number]);
 }
 export function builtinToolName(alias: string): string | undefined { return Object.hasOwn(BUILTIN_MODEL_ALIASES, alias) ? BUILTIN_MODEL_ALIASES[alias as keyof typeof BUILTIN_MODEL_ALIASES] : undefined; }
@@ -59,7 +61,7 @@ export function toolsFor(config: AgentConfiguration, connectedTools: readonly To
   const permitted = new Set(config.tools);
   if (builtinToolEnabled(config,"memory.read")&&!(toolVersions?.get("memory.search")==="1"&&!toolVersions.has("memory.read"))) permitted.add("memory.read");
   const definitions: [string, string, object][] = [
-    ["channel.request_handoff", "Request human support for the bound customer conversation and pause automation.", {}],
+    ["channel.request_handoff", "Request human support for the bound customer conversation and pause automated replies.", {}],
     ["support.request_handoff", "Request human support and provide a factual reason and brief for the support team. Include only details supported by the conversation.", {reason:{type:"string",minLength:1,maxLength:200},brief:{type:"string",minLength:1,maxLength:2000}}],
     ["support.request_handoff_v2", "Request human support and provide a factual reason and brief for the support team. Include only details supported by the conversation.", {reason:{type:"string",minLength:1,maxLength:200},brief:{type:"string",minLength:1,maxLength:2000}}],
     ["support.get_status", "Read the configured support hours and current schedule status. Hours do not establish staff availability or response time.", {}],
@@ -153,5 +155,46 @@ export function toolsFor(config: AgentConfiguration, connectedTools: readonly To
       result.push({type:"function",function:{name:builtinModelAlias(name),description:descriptions[name]!,parameters}});
     }
   }
+  if (config.capabilities.schedules?.enabled) result.push(...scheduleModelTools());
   return [...result, ...connectedTools];
+}
+
+function scheduleModelTools(): ToolDefinition[] {
+  const scheduleId = { type: "object", properties: { scheduleId: { type: "string", format: "uuid" } }, required: ["scheduleId"], additionalProperties: false } as const;
+  const task = { oneOf: [
+    { type: "object", properties: { kind: { const: "agent_prompt" }, instruction: { type: "string", minLength: 1, maxLength: 8192 } }, required: ["kind", "instruction"], additionalProperties: false },
+    { type: "object", properties: { kind: { const: "unread_digest" }, channels: { type: "array", items: { type: "string", enum: ["website", "whatsapp", "telegram", "facebook", "instagram"] }, maxItems: 5 }, maxItems: { type: "integer", minimum: 1, maximum: 50 } }, required: ["kind"], additionalProperties: false },
+  ] } as const;
+  const timeZone = { type: "string", minLength: 1, maxLength: 128 } as const;
+  const localTime = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" } as const;
+  const rule = { oneOf: [
+    { type: "object", properties: { kind: { const: "once" }, at: { type: "string", format: "date-time" } }, required: ["kind", "at"], additionalProperties: false },
+    { type: "object", properties: { kind: { const: "daily" }, timeZone, localTime }, required: ["kind", "timeZone", "localTime"], additionalProperties: false },
+    { type: "object", properties: { kind: { const: "weekly" }, timeZone, localTime, weekdays: { type: "array", items: { type: "integer", minimum: 0, maximum: 6 }, minItems: 1, maxItems: 7 } }, required: ["kind", "timeZone", "localTime", "weekdays"], additionalProperties: false },
+    { type: "object", properties: { kind: { const: "interval" }, anchor: { type: "string", format: "date-time" }, everySeconds: { type: "integer", minimum: 900, maximum: 31536000 } }, required: ["kind", "anchor", "everySeconds"], additionalProperties: false },
+  ] } as const;
+  const delivery = { type: "object", properties: { channels: { type: "array", items: { type: "string", enum: ["in_app", "email", "whatsapp", "telegram"] }, minItems: 1, maxItems: 4 } }, required: ["channels"], additionalProperties: false } as const;
+  const create = {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      task, rule, delivery,
+      expiresAt: { type: "string", format: "date-time" },
+      scope: { type: "string", enum: ["member", "workspace"] },
+    },
+    required: ["name", "task", "rule", "delivery"],
+    additionalProperties: false,
+  } as const;
+  return [
+    { type: "function", function: { name: "schedule_list", description: "List schedules for the acting member and the workspace. Use schedule_get before changing one.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+    { type: "function", function: { name: "schedule_get", description: "Read one schedule with its revision, next runs and last result.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_create", description: "Create a durable schedule for the acting member. Prefer unread_digest for unread-message reminders; never ask the model to discover unread messages. Use an IANA time zone for daily and weekly rules. Email uses the address on the acting member account. WhatsApp delivery requires a linked member channel and an approved utility template; Telegram requires a linked member channel.", parameters: create } },
+    { type: "function", function: { name: "schedule_update", description: "Change the name, task, rule, delivery, expiry or daily limit of a schedule. Use an IANA time zone for daily and weekly rules. Email uses the address on the acting member account. WhatsApp delivery requires a linked member channel and an approved utility template; Telegram requires a linked member channel. Read it first to confirm the current revision.", parameters: { type: "object", properties: { scheduleId: { type: "string", format: "uuid" }, ...create.properties }, required: ["scheduleId"], additionalProperties: false } } },
+    { type: "function", function: { name: "schedule_pause", description: "Pause a schedule without deleting it.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_resume", description: "Resume a paused schedule from its next future occurrence.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_revoke", description: "Permanently revoke a schedule. This cannot be undone.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_preview", description: "Show the next three runs for a schedule without changing it.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_run_now", description: "Run one occurrence immediately through the normal admission path. The saved schedule is unchanged.", parameters: scheduleId } },
+    { type: "function", function: { name: "schedule_skip_next", description: "Skip the next scheduled occurrence without changing the rule.", parameters: scheduleId } },
+  ];
 }

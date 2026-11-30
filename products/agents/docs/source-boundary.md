@@ -124,7 +124,7 @@ customer record. Tool arguments cannot set tenant or participant authority.
 
 Behaviour → Tools offers optional staff record search/update. Saved configuration, `records.read`
 or `records.write` grants and current signed-in membership are all required. Materialization hides
-these tools from channels, automations, subagents and evaluation trials; execution checks again.
+these tools from channels, schedules, subagents and evaluation trials; execution checks again.
 Search returns bounded record fields/status/revision/due date, excluding notes and contact-directory
 contents. Updates allow status, explicit reopening and due date only. Staff evaluation adapters
 must use a disposable isolated organization and normal staff tasks; ordinary trial tasks cannot
@@ -768,10 +768,9 @@ these mocked transports do not establish live model acceptance.
 
 Direct agent chat and principal-scoped conversation history are implemented. Customer website
 messages have a separate canonical timeline with staff assignment, human takeover/replies,
-resolution and explicit return to automation through the green **Return to Agent** action. Human-owned ingress does not admit model work.
+resolution and explicit return to the agent through the green **Return to Agent** action. Human-owned ingress does not admit model work.
 Returning control admits only a new visitor message. Generation checks suppress late automated
 output and fence subsequent operations, including inherited specialist authority.
-The automation occurrence inbox below is an event deduplication mechanism, not a customer inbox.
 
 Inbox conversation lists support newest-first (`updated_at DESC, id DESC`, the default) and
 oldest-first (`updated_at ASC, id ASC`) using the existing tenant/activity index. Shared versioned
@@ -1496,7 +1495,7 @@ It does not call a real model/provider or verify cleanup of a live allocation.
 | `product/reporting/support-lifecycle.ts`, `product/customer-followup/notifications.ts`, `product/channels/channel-delivery.ts`, `product/inbox/support-waiting.ts` | Registered, organization-scoped support lifecycle facts committed with handoff, reply, wait, alert, follow-up and messaging delivery outcomes. Customer identifiers and content stay out of Analytics attributes and dimensions. |
 | `observability/event-store.ts`, `observability/observations.ts`, `observability/connection-telemetry.ts`, `observability/model-telemetry.ts`, `observability/telemetry.ts`, `observability/metrics.ts` | Durable typed task observations, authorized reads, replay-safe export, separate metadata-only connection and model invocation traces/logs, bounded attempt metrics and native budget/unknown-cost gauges. |
 | `product/connections/connections.ts`, `infrastructure/vault.ts`, `workflows/report-delivery/actions.ts`, `adapters/providers/report-delivery.ts` | Scoped encrypted credentials, exact report review, atomic dispatch claims and read-only receipt reconciliation. |
-| `product/automations/automations.ts`, `execution/lifecycle/automation-authority.ts`, `product/automations/automation-runtime.ts` | Immutable owner authorization, occurrence inbox, shared admission and Restate UTC timers. |
+| `product/schedules/schedules.ts`, `execution/lifecycle/schedule-authority.ts`, `product/schedules/schedule-runtime.ts` | Immutable schedule revisions, typed tasks, occurrence inbox, shared admission and Restate wall-clock timers. |
 | `contracts/capability-catalog.ts`, `capabilities/connected-tools/connected-catalog-store.ts`, `capabilities/connected-tools/connected-executor.ts` | Immutable selected tools, executable releases, issued handles and durable connected receipts. |
 | `infrastructure/connected-network.ts`, `adapters/providers/github-adapter.ts`, `adapters/providers/stash-adapter.ts`, `adapters/providers/mcp-adapter.ts` | Bounded egress, anonymous/keyed native reads, scoped Stash text and isolated MCP SDK execution. |
 | `capabilities/knowledge/knowledge.ts`, `product/agents/knowledge-routes.ts`, `capabilities/knowledge/ingestion-runtime.ts` | Private candidates, owner approval, revision policy and durable import stages. |
@@ -1521,7 +1520,7 @@ membership, permissions, and domain records. Embedded execution remains unavaila
 | --- | --- | --- |
 | `/` | Restored public landing with provider-backed signup and sign-in. | Public-entry browser tests and isolated actual identity signup/verification. |
 | `/pricing` | Public plan cards and comparison from `GET /api/public/plans`, which returns only active customer-visible plans; paid plan calls to action route through signup to `/app/upgrade`. Canonical host is `https://agents.kasitek.co.za/pricing` and card selection supports mouse and keyboard. | Public pricing route plus plan-catalog response and browser checks. |
-| `/app/inbox` | Searchable conversation queue with safe previews, a collapsed filter control with an active count, and a message workspace with customer, agent, channel, ownership, enquiry and appointment details. Authorized staff can assign, take over, reply, resolve and return conversations to automation; appointment recovery remains status-only. | `customer-inbox.test.ts`, `inbox-queue.spec.ts`, `inbox-layout.spec.ts`, `inbox-handoff-states.spec.ts`, `inbox-bookings.spec.ts`, and durable takeover/status acceptance. |
+| `/app/inbox` | Searchable conversation queue with safe previews, a collapsed filter control with an active count, and a message workspace with customer, agent, channel, ownership, enquiry and appointment details. Authorized staff can assign, take over, reply, resolve and return conversations to the agent; appointment recovery remains status-only. | `customer-inbox.test.ts`, `inbox-queue.spec.ts`, `inbox-layout.spec.ts`, `inbox-handoff-states.spec.ts`, `inbox-bookings.spec.ts`, and durable takeover/status acceptance. |
 | `/app/analytics` | Inbox handoff and response performance for the current plan period: handoffs requested, median first human response, resolved conversations, unassigned conversations, handoff trend and channel breakdown. Requires `agents.feature.analytics`; the basic overview remains free. | Analytics route checks, Free/Starter denial and Growth+ browser acceptance. |
 | `/app/overview` | Workspace-scoped customer conversation totals and daily activity, new enquiries, current pending handoffs, recent conversations and channel totals. Seven- and 30-day periods use UTC calendar dates; pending handoffs and recently updated conversations are current rather than period-limited. Evaluation-trial conversations are excluded. | `agents-overview.spec.ts`, `customer-inbox.test.ts`. |
 | `/app/agents` | Searchable, paginated agent directory with configuration-status filters, selected-agent responsibilities, connected channels and latest customer-conversation update. Chat and configuration open from the selected agent; conversation history appears in its chat workspace. | `agent-entry-directory.spec.ts`, chat workspace and discovery regression suites. |
@@ -1534,7 +1533,7 @@ membership, permissions, and domain records. Embedded execution remains unavaila
 | `/app/settings?section=members` | Owner/admin/member role management, owner-managed per-member permission overrides, invitations with plan seat limits, pending-invitation counting and escalation guards. | Permission and override unit tests, Members HTTP tests, seat-limit tests and Members settings browser checks. |
 | `/app/knowledge` | Upload text/PDF/HTML, import one public URL, inspect candidates, approve, adopt revisions and withdraw. | Actual compiled ingestion, crash recovery and responsive browser acceptance. |
 | `/app/connections` | Restricted profiles, custom MCP OAuth and separate Tools/Resources/Templates/Prompts selection, native API preview/credentials/selection, and owner-managed Google/Microsoft calendars and HubSpot action/sharing setup. | Connection browser contracts, published controlled MCP/API execution and actual API/controlled Google browser acceptance; live Google OAuth remains pending. |
-| `/app/automations` | Pin report versions, authorize UTC/event triggers, inspect occurrences and control future runs. | Actual Restate timer/event HTTP checks and scheduled-report fixture. |
+| `/app/schedules` | Pin agent versions, configure wall-clock rules and typed tasks, inspect occurrences and control future runs. | Focused schedule service, runtime, tool and notification suites. |
 | `/app/tasks/:taskId` | Authorized task detail, exact tool/report review, exact appointment confirmation, and status-only booking recovery. | `tool-reviews.spec.ts`, `bookings.spec.ts`, and real API booking confirmation. |
 | External website widget | Separate tab-scoped conversations, exact two-step appointment confirmation, and Check status without event resend. FAQ widgets do not fetch bookings. | `widget-conversations.test.ts`; generated-script `website-bookings.spec.ts`; actual isolated Restate/PostgreSQL `booking-business.test.ts`. |
 
@@ -1555,7 +1554,7 @@ announcements.
 
 Workspace members can delete an agent from General configuration. The membership-authorized
 `DELETE /api/organizations/:organizationId/agents/:agentId` marks the agent deleted, revokes its
-deployments and execution grants, and pauses its automations. It retains versions, conversation
+deployments and execution grants, and pauses its schedules. It retains versions, conversation
 history and customer records. Active or unsettled tasks and in-flight channel deliveries return
 a conflict; the user can retry after they finish. Provider accounts remain connected. Deleted
 agents cannot be restored through the interface. Migration `080_agent_deletion.sql` adds the
@@ -1632,7 +1631,7 @@ revalidation and current revision checks belong to the shared panel. No memory b
 to browser storage. `chat-workspace.spec.ts` covers this control journey with mocked transport;
 native namespace and mutation authority remain covered by the API memory fixtures.
 
-The global sidebar contains Agents, Tasks, Knowledge, Connections, Automations and
+The global sidebar contains Agents, Tasks, Knowledge, Connections, Schedules and
 Settings. The agent/history pane is separate from the main conversation. Tablet
 collapses global navigation. Mobile uses focus-managed navigation/history drawers
 and keeps the composer in the visible workspace.
@@ -1744,7 +1743,7 @@ agent configuration records. All routes below are beneath
 | --- | --- |
 | `GET /agents/summaries?q=...` | `{agents,nextCursor}`; compact roster with latest immutable version, draft revision and unpublished-change state. Newest-created first, ID tie breaker. Optional trimmed `q` (maximum 120 characters) searches the complete roster by case-insensitive literal name substring before paging. The existing `/agents` management response is unchanged. |
 | `GET /conversations?agentId=...&versionId=...` | `{conversations,nextCursor}`; `agentId` required, version filter optional. The exact human issuer/subject, Agents product, execution caller and agent scope must match. Activity descending, conversation ID tie breaker. |
-| `GET /tasks?agentId=...&state=...` | `{tasks,nextCursor}`; optional agent/state filters. Root tasks only, newest-created first, task ID tie breaker. Human tasks require exact principal; automation tasks require a current owner membership and either that owner or the pinned occurrence reviewer. |
+| `GET /tasks?agentId=...&state=...` | `{tasks,nextCursor}`; optional agent/state filters. Root tasks only, newest-created first, task ID tie breaker. Human tasks require exact principal; scheduled tasks require a current owner membership and either that owner or the pinned occurrence reviewer. |
 | `GET /conversations/:conversationId` | `{tasks,nextCursor,conversation}`; newest page of turns in ascending display order. Prepend subsequent pages to load older turns. Conversation metadata identifies the latest turn snapshot and task/turn IDs independently of the selected page; each task retains its own snapshot. |
 | `GET /tasks/:taskId/events` | `{events,nextCursor}` in sequence order. Child reads require access through their original root. Reviewer-only access returns no events. |
 | `GET /tasks/:taskId` | Existing detail response plus `eventsNextCursor`; accepts `eventsLimit` and `eventsCursor` for its embedded event page. |
@@ -1942,7 +1941,7 @@ ordered turns attach to the preceding canonical invocation. Duplicate root sends
 resolve the workflow identity before binding it. A submission conflict is not
 reported as cancellation.
 
-## Connected reports and automation
+## Connected reports and schedules
 
 `AgentsBusinessRunV21` (`product-capabilities-v11`) runs the trusted `report-delivery-v1`
 workflow after the ordinary agent loop. Required stages select or create a private
@@ -1978,41 +1977,39 @@ promise eventual delivery or blindly resend. The protocol acceptance receiver in
 a test destination, not a verified third-party integration. Action and receipt
 records have no automatic deletion, exceeding the eight-day replay safety minimum.
 
-Automations have an explicit owner, reviewer, pinned version, bounded input,
-30-day maximum authorization and at most 20 accepted occurrences per UTC day.
-Their principal remains `automation`; it is never replaced with the owner's human
-identity. Each accepted occurrence atomically records its fresh conversation,
-grant, task, original root reservation and outbox. Subagents and analysis subdivide
-that same root. Personal memory and prior owner conversations are excluded; pinned
+Schedules have an explicit owner, reviewer, pinned version, typed task, bounded input,
+a 90-day default expiry (365-day maximum) and at most 20 accepted occurrences per local
+day. Their principal remains `schedule`; it is never replaced with the owner's human
+identity. Each accepted occurrence atomically records its fresh conversation, grant,
+task, original root reservation and outbox. Subagents and analysis subdivide that same
+root. Personal memory and prior owner conversations are excluded; pinned
 organization/agent procedural skills remain available.
 
-`AgentsAutomationV1` uses Restate timers for one-shot UTC instants or anchored UTC
-intervals of at least 60 seconds. Downtime coalesces to the latest eligible instant
-with a bounded skipped-occurrence summary. At most one occurrence is active per
-automation, including review waits; overlap and permission/quota blocks are recorded.
-Each schedule revision also stores an immutable model-route snapshot in
-`automation_model_routes`: provider/account and credential revisions, model metadata,
-all three role bindings and effective policy. Creation and explicit edits resolve the
-saved agent selection. Pause, resume and revoke copy the prior snapshot. Changing the
+`AgentsScheduleV1` uses Restate timers for one-shot instants, daily and weekly wall-clock
+rules in an IANA timezone, and fixed intervals of at least 15 minutes. Downtime coalesces
+to the latest eligible instant and stale daily or weekly runs are skipped. At most one
+occurrence is active per schedule, including review waits; overlap and permission/quota
+blocks are recorded. Each revision stores an immutable model-route snapshot in
+`schedule_model_routes`: provider/account and credential revisions, model metadata, all
+three role bindings and effective policy. Creation and explicit edits resolve the saved
+agent selection. Pause, resume and revoke copy the prior snapshot. Changing the
 organization default does not retarget an existing schedule. Occurrences load that
 snapshot through normal admission and compare its allowance with the new occurrence
 grant. A rotated credential or revoked use grant records a blocked occurrence; no
-fallback route is selected. Event retry still returns its original occurrence.
+fallback route is selected.
 
 Pause stops future occurrences. Edits pin a new revision for future occurrences;
 accepted tasks retain their original authorization. Revoke blocks fresh claims and
 requests tree cancellation while existing effects remain reconcilable. Current owner
-membership and original authorization expiry are checked at every operation.
+membership or workspace admin role, and original authorization expiry, are checked at
+every operation.
 
-Event automations use a revocable per-automation bearer key stored only as a hash.
-The API exempts this authenticated endpoint from browser Origin checks; it does not
-use cookies for event authority. Event IDs are limited to 128 bytes and data to
-8 KiB. An ID plus identical content returns the same occurrence; changed content
-conflicts. Event data cannot choose a version, connection, grant or workflow stage.
-Keys are returned once; a lost key response requires explicit rotation.
+Unread and workspace digests are deterministic platform queries. The model is optional
+and cannot invent or omit a conversation. Notifications are separate records with
+per-channel attempts; acknowledging a digest does not advance a read cursor.
 
-The client exposes Connections, Automations and task details. A configured current
-reviewer can inspect and decide an automation's exact report without assuming its
+The client exposes Connections, Schedules and task details. A configured current
+reviewer can inspect and decide a schedule's exact report without assuming its
 execution identity. Only the owner can stop the task. A reviewer can download the selected prepared report; other private artifacts remain owner-only.
 
 ## Verification and release limits

@@ -178,7 +178,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
         events: [], eventsNextCursor: null, operations: [], children: [], resources: [],
         artifacts: reports.map(report => ({ ...options.present(report), downloadPath: `/api/organizations/${task.organization_id}/tasks/${task.id}/artifacts/${report.id}` })) };
     }
-    const canControl = task.principal.kind !== "automation" || task.principal.ownerAccountId === account.id;
+    const canControl = task.principal.kind !== "schedule" || task.principal.ownerAccountId === account.id;
     const operationScope = { kind: "owner-task-operations", account: account.id, organization: task.organization_id, task: task.id };
     const operationCursor = readPageCursor(eventQuery.operationsCursor, operationScope);
     if (operationCursor.position && !Number.isFinite(Date.parse(operationCursor.position))) throw new PlatformError("INVALID_CURSOR", 400, "Invalid operation cursor");
@@ -264,7 +264,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
   app.get(`${base}/tasks/:taskId/evidence`, async request => {
     const { task } = await options.taskAccess(request), { account } = await scopeFor(request);
     // A report reviewer receives only the prepared report's citations through ActionService.
-    if (task.principal.kind === "automation" && task.principal.ownerAccountId !== account.id) throw new PlatformError("NOT_FOUND", 404, "Task not found");
+    if (task.principal.kind === "schedule" && task.principal.ownerAccountId !== account.id) throw new PlatformError("NOT_FOUND", 404, "Task not found");
     return taskPassages(task);
   });
 
@@ -283,7 +283,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
 
   app.post(`${base}/tasks/:taskId/continue`, async request => {
     const { task, authority } = await options.taskAccess(request);
-    if (task.principal.kind !== "human") throw new PlatformError("AUTOMATION_CONTROL_REQUIRED", 403, "Manage access on the automation");
+    if (task.principal.kind !== "human") throw new PlatformError("SCHEDULE_CONTROL_REQUIRED", 403, "Manage access on the schedule");
     if (task.parent_task_id) throw new PlatformError("ROOT_CONTROL_REQUIRED", 409, "Continue the main task");
     const { account } = await scopeFor(request);
     const childNeedsAuthority = task.state === "waiting_children" && Boolean((await options.pool.query(
@@ -317,7 +317,7 @@ export function registerRunRoutes(app: FastifyInstance, options: {
 
   app.post(`${base}/tasks/:taskId/cancel`, async request => {
     const { task } = await options.taskAccess(request), { account } = await scopeFor(request);
-    if (task.principal.kind === "automation" && account.id !== task.principal.ownerAccountId)
+    if (task.principal.kind === "schedule" && account.id !== task.principal.ownerAccountId)
       throw new PlatformError("ACCESS_DENIED", 403, "Only the owner can stop this task");
     if (task.parent_task_id) throw new PlatformError("ROOT_CONTROL_REQUIRED", 409, "Cancel the main task");
     if (!terminalTaskStates.has(task.state)) await requestTreeCancellation(options.pool, task.id);

@@ -5,7 +5,7 @@ import { executionGrantSchema, requestDigest } from "../src/contracts/contracts"
 import { acceptedModelRoutesSchema } from "../src/contracts/model-bindings";
 import { workspaceExecutionRequestSchema } from "../src/contracts/workspace-execution";
 import { trialModelRoutes } from "../src/execution/admission/trial-authority";
-import { loadAutomationModelRoutes } from "../src/execution/models/automation-routes";
+import { loadScheduleModelRoutes } from "../src/execution/models/schedule-routes";
 
 function snapshot() {
   const organizationId = randomUUID(), agentId = randomUUID(), versionId = randomUUID();
@@ -35,15 +35,15 @@ function snapshot() {
 }
 
 describe("optional model policy snapshot boundaries", () => {
-  it("loads an old automation snapshot by its original digest without rewriting accepted pins", async () => {
+  it("loads an old schedule snapshot by its original digest without rewriting accepted pins", async () => {
     const f = snapshot(), digest = requestDigest(f.routes);
     const db = { query: vi.fn(async () => ({ rows: [{ routes: f.routes, snapshot_digest: digest }] })) } as unknown as PoolClient;
-    const routes = await loadAutomationModelRoutes(db, f.organizationId, randomUUID(), 1, f.versionId);
+    const routes = await loadScheduleModelRoutes(db, f.organizationId, randomUUID(), 1, f.versionId);
     expect(routes.primary.policy).toMatchObject({ revision: "model-execution-policy-v1", maxModelCalls: 24, maxRootModelCalls: null });
     expect(requestDigest(f.routes)).toBe(digest);
     expect(f.routes.primary.policy).not.toHaveProperty("maxRootModelCalls");
     f.routes.primary.policy.maxModelCalls = 25;
-    await expect(loadAutomationModelRoutes(db, f.organizationId, randomUUID(), 1, f.versionId)).rejects.toMatchObject({ code: "AUTOMATION_MODEL_MISMATCH" });
+    await expect(loadScheduleModelRoutes(db, f.organizationId, randomUUID(), 1, f.versionId)).rejects.toMatchObject({ code: "SCHEDULE_MODEL_MISMATCH" });
   });
 
   it("validates old trial digests and rejects unrestricted routes under finite token authority", async () => {

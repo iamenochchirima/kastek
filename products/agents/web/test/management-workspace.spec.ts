@@ -14,7 +14,7 @@ for(const width of [1440,768,390])test(`mock transport: management and settings 
   if(path.endsWith("/remote-connections")){await route.fulfill({json:{connections:[]}});return;}
   if(path.endsWith("/connectors")){await route.fulfill({json:{connectors:[]}});return;}
   if(path.endsWith("/connections")){await route.fulfill({json:{connections:[],targets:[],profiles:[{id:"public-repository-read-v1",label:"Public repositories",allowedTransports:["native_http"]}]}});return;}
-  if(path.endsWith("/automations")){await route.fulfill({json:{automations:[]}});return;}
+  if(path.endsWith("/schedules")){await route.fulfill({json:{schedules:[]}});return;}
   if(path.endsWith("/agents")){await route.fulfill({json:{agents:[]}});return;}
   await route.fulfill({status:404,json:{error:{message:"Unconfigured fixture route"}}});
  });
@@ -24,7 +24,7 @@ for(const width of [1440,768,390])test(`mock transport: management and settings 
  await page.goto("/app/knowledge");await expect(page.getByRole("heading",{name:"Research notes",exact:true})).toBeVisible();await page.getByRole("button",{name:"Add source",exact:true}).click();await expect(page.getByRole("dialog").getByLabel("Title",{exact:true})).toBeVisible();await page.keyboard.press("Escape");
  await page.goto("/app/connections");await page.getByRole("button",{name:"Add connection",exact:true}).click();await expect(page.getByRole("dialog").getByText("Approved repositories",{exact:true})).toBeVisible();await expect(page.getByRole("dialog").getByLabel("API key",{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:test.info().outputPath(`connections-${width}.png`),fullPage:true});await page.keyboard.press("Escape");
- await page.goto("/app/automations");await expect(page.getByRole("heading",{name:"Automations",exact:true})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
+ await page.goto("/app/schedules");await expect(page.getByRole("heading",{name:"Schedules",exact:true})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
 });
 test("mock transport: task events page without duplicates and policy denial clears task content",async({page})=>{
  let denied=false,requests=0;

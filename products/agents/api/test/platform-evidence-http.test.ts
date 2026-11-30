@@ -13,7 +13,10 @@ import { defaultBusinessConfiguration, requestDigest } from "../src/contracts/co
 import { admitChildren } from "../src/execution/delegation/delegation";
 import { beginOperation } from "../src/execution/lifecycle/execution";
 import { textDigest } from "../src/contracts/source-contracts";
-import { AutomationService } from "../src/product/automations/automations";
+import { ScheduleService } from "../src/product/schedules/schedules";
+import { ScheduleRuntime } from "../src/product/schedules/schedule-runtime";
+import { ReadState } from "../src/product/inbox/read-state";
+import { NotificationService } from "../src/product/notifications/notifications";
 import {actionsFromEnvironment} from "../src/composition/actions";
 import { TaskArtifactStore } from "../src/execution/artifacts/task-artifacts";
 import { setupPlatformSchema } from "../src/composition/setup";
@@ -69,7 +72,7 @@ const databaseUrl=process.env.AGENTS_TEST_DATABASE_URL;
   const history=await app.inject({url:`/api/organizations/${org.id}/conversations/${task.conversation_id}`,headers});expect(history.statusCode).toBe(200);expect(history.json().tasks[0].output).toBeNull();expect(history.body).not.toContain(text);
 
  });
- it("gives a designated automation reviewer only the exact prepared report and denies arbitrary child reads",async()=>{
+ it("gives a designated schedule reviewer only the exact prepared report and denies arbitrary child reads",async()=>{
   vi.stubEnv("AGENTS_CONNECTION_ACTIVE_KEY","v1");vi.stubEnv("AGENTS_CONNECTION_KEYS",JSON.stringify({v1:randomBytes(32).toString("base64")}));
   vi.stubEnv("AGENTS_REPORT_DELIVERY_TARGETS",JSON.stringify([{id:"reports",label:"Reports",url:"http://127.0.0.1:19099/deliveries",resource:"reports:privacy"}]));
   const artifactStore=new TaskArtifactStore(pool,objects),services=actionsFromEnvironment(pool,artifactStore)!;
@@ -77,10 +80,11 @@ const databaseUrl=process.env.AGENTS_TEST_DATABASE_URL;
   const org=await platform.createOrganization(owner.id,"Review privacy"),scope={accountId:owner.id,organizationId:org.id};await pool.query("INSERT INTO agents_platform.memberships(account_id,organization_id,role) VALUES($1,$2,'member')",[reviewer.id,org.id]);
   const childAgent=await platform.createAgent({...scope,name:"Private specialist",configuration:defaultBusinessConfiguration()}),childVersion=await platform.createVersion({...scope,agentId:childAgent.id,expectedRevision:1});
   const connection=await services.connections.create(scope,{operationId:randomUUID(),name:"Reports",targetId:"reports",apiKey:"explicit-fixture-only-never-sent"});
-  const configuration={...defaultBusinessConfiguration(),instructions:"OWNER_PRIVATE_INSTRUCTIONS",tools:["agents.delegate"],capabilities:{...defaultBusinessConfiguration().capabilities,workflows:{enabled:true,profileId:"report-delivery-v1",connectionId:connection.id,reportArtifactName:"report.md"},delegation:{enabled:true,maxChildren:2,maxDepth:1,bindings:[{id:"child",versionId:childVersion.id,sourceRevisionIds:[],connectedToolBindingIds:[],tools:[],maxTokens:8000,maxActiveMs:120000}]}}};
-  const agent=await platform.createAgent({...scope,name:"Reporter",configuration}),version=await platform.createVersion({...scope,agentId:agent.id,expectedRevision:1}),automations=new AutomationService(pool);
-  const automation=await automations.create(scope,randomUUID(),{name:"Private automated research",versionId:version.id,reviewerAccountId:reviewer.id,input:"OWNER_SECRET_ROOT_INPUT",expiresAt:new Date(Date.now()+86400000).toISOString(),maxOccurrencesPerDay:1,schedule:{kind:"interval",anchor:new Date(Date.now()-60000).toISOString(),everySeconds:60}});
-  const occurrence=await automations.occur(automation.id,1,"review-privacy",new Date()),taskId=occurrence.task_id;
+  const configuration={...defaultBusinessConfiguration(),instructions:"OWNER_PRIVATE_INSTRUCTIONS",tools:["agents.delegate"],capabilities:{...defaultBusinessConfiguration().capabilities,workflows:{enabled:true,profileId:"report-delivery-v1",connectionId:connection.id,reportArtifactName:"report.md"},schedules:{enabled:true,maxActive:10,taskKinds:["agent_prompt"]},delegation:{enabled:true,maxChildren:2,maxDepth:1,bindings:[{id:"child",versionId:childVersion.id,sourceRevisionIds:[],connectedToolBindingIds:[],tools:[],maxTokens:8000,maxActiveMs:120000}]}}};
+  const agent=await platform.createAgent({...scope,name:"Reporter",configuration}),version=await platform.createVersion({...scope,agentId:agent.id,expectedRevision:1}),schedules=new ScheduleService(pool);
+  const schedule=await schedules.create(scope,randomUUID(),{name:"Private scheduled research",scope:"member",agentId:agent.id,versionId:version.id,task:{kind:"agent_prompt",instruction:"OWNER_SECRET_ROOT_INPUT"},rule:{kind:"interval",anchor:new Date().toISOString(),everySeconds:900},delivery:{channels:["in_app"]},reviewerAccountId:reviewer.id,expiresAt:new Date(Date.now()+86400000).toISOString(),maxOccurrencesPerDay:1});
+  const runtime=new ScheduleRuntime(pool,new ReadState(pool),new NotificationService(pool));
+  const occurrence=await runtime.occur(schedule.id,1,new Date()),taskId=occurrence.task_id;
   const child=(await admitChildren(pool,taskId,`delegate:${taskId}`,{requests:[{bindingId:"child",brief:"OWNER_SECRET_CHILD_BRIEF"}]}))[0]!;
   await pool.query("UPDATE agents_platform.tasks SET output='UNCITED_PRIVATE_CHILD_OUTPUT',state='completed' WHERE id=$1",[child.taskId]);
   const operationId=`report-prepare:${taskId}`;await beginOperation(pool,taskId,{id:operationId,kind:"tool",name:"report.prepare",request:{},reservedTokens:0,reservedMs:30000,retrySafe:true});
