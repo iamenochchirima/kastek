@@ -5,6 +5,7 @@ import { KnowledgeStore,requireKnowledgeMember,type KnowledgeScope } from "../..
 import { KnowledgeRetrieval } from "../../platform/knowledge";
 import { agentConfigurationSchema, PlatformError } from "../../contracts/contracts";
 import { knowledgeCapability } from "../../platform/knowledge";
+import { listKnowledgeGaps } from "../../platform/knowledge/gaps";
 
 export function registerKnowledgeRoutes(app: FastifyInstance, options: { knowledge: KnowledgeStore; runtime?: Pick<DocumentRuntime,"available"|"profile">; resolveScope(request: FastifyRequest): Promise<KnowledgeScope> }) {
   const organizationBase = "/api/organizations/:organizationId", base = knowledgeCapability.basePath, params = (request: FastifyRequest) => request.params as Record<string, string>;
@@ -45,6 +46,12 @@ export function registerKnowledgeRoutes(app: FastifyInstance, options: { knowled
     return { profile: "lexical-v1", configuredProfile: configuration.retrievalProfile.kind, attached: configuration.sourceRevisionIds.length,
       hits: hits.map(hit => ({ sourceId: hit.sourceId, revisionId: hit.revisionId, title: hit.title, text: hit.text.slice(0, 1200),
         start: hit.start, page: hit.page, rankScore: hit.rankScore })) };
+  });
+  /** Owner-facing view of questions the corpus could not support, grouped by query digest. */
+  app.get(`${base}/gaps`, async request => {
+    const scope = await options.resolveScope(request);
+    await requireKnowledgeMember(options.knowledge.pool, scope, true);
+    return { gaps: await listKnowledgeGaps(options.knowledge.pool, scope.organizationId) };
   });
   const common = { operationId: z.string().min(1).max(128), title: z.string().trim().min(1).max(200), sourceId: z.uuid().optional() };
   app.post(`${base}/imports`, { bodyLimit: 14_100_000 }, async (request, reply) => {

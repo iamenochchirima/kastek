@@ -211,7 +211,7 @@ async function run() {
           else await pool!.query("UPDATE agents_platform.login_transactions SET verifier='incorrect-verifier' WHERE token_hash=$1", [digest]);
         }
         const response = await context.request.get(callbackUrl.href, { maxRedirects: 0 });
-        check(response.status() === 302 && response.headers().location === "/login?error=failed", `${mode} mismatch was not rejected, status ${response.status()}`);
+        check(response.status() === 302 && response.headers().location === "/auth-error?code=failed", `${mode} mismatch was not rejected, status ${response.status()}`);
         check(!(await context.cookies(applicationOrigin)).some((cookie: { name: string }) => cookie.name === "agents_session"), `${mode} mismatch created a session`);
       } finally { captureCallback = undefined; await context.close(); }
     }

@@ -41,20 +41,71 @@ function headingMarks(text: string): HeadingMark[] {
   return marks;
 }
 
-/** Split on line boundaries; a single overlong line is the only case cut inside a line. */
+/** Ranges a part must not end inside: fenced code and contiguous markdown tables. */
+function blockRanges(content: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let fenceOpen: number | null = null, offset = 0;
+  for (const line of content.split("\n")) {
+    const end = Math.min(content.length, offset + line.length);
+    if (/^[ \t]{0,3}(```|~~~)/.test(line)) {
+      if (fenceOpen === null) fenceOpen = offset;
+      else { ranges.push({ start: fenceOpen, end }); fenceOpen = null; }
+    }
+    offset = end + 1;
+  }
+  if (fenceOpen !== null) ranges.push({ start: fenceOpen, end: content.length });
+  const rows: Array<{ start: number; end: number; table: boolean }> = [];
+  let cursor = 0;
+  for (const line of content.split("\n")) {
+    const end = Math.min(content.length, cursor + line.length);
+    rows.push({ start: cursor, end, table: /^[ \t]*\|/.test(line) });
+    cursor = end + 1;
+  }
+  for (let index = 0; index < rows.length; index++) {
+    if (!rows[index]!.table) continue;
+    let last = index;
+    while (last + 1 < rows.length && rows[last + 1]!.table) last++;
+    ranges.push({ start: rows[index]!.start, end: rows[last]!.end });
+    index = last;
+  }
+  return ranges.sort((left, right) => left.start - right.start);
+}
+
+/** Split on line boundaries; a table or fenced block that fits stays whole. */
 function splitParts(offset: number, content: string): Array<{ start: number; end: number }> {
   const parts: Array<{ start: number; end: number }> = [];
+  const blocks = blockRanges(content);
   let start = 0;
   while (start < content.length && parts.length < SECTION_LIMITS.maxParts) {
     let end = Math.min(content.length, start + SECTION_LIMITS.partBytes);
     if (end < content.length) {
       const newline = content.lastIndexOf("\n", end);
       if (newline > start + Math.floor(SECTION_LIMITS.partBytes / 2)) end = newline + 1;
+      const block = blocks.find(range => range.start < end && end < range.end);
+      if (block) end = block.end - start <= Math.floor(SECTION_LIMITS.partBytes * 1.5)
+        ? block.end : Math.max(start + 1, block.start);
+      if (end <= start) end = Math.min(content.length, start + SECTION_LIMITS.partBytes);
     }
     parts.push({ start: offset + start, end: offset + end });
     start = end;
   }
   return parts.length ? parts : [{ start: offset, end: offset + content.length }];
+}
+
+/** A PDF carries no markdown headings; page boundaries are the only structure it has. */
+function pageSections(chunks: ReadonlyArray<{ start: number; end: number; page?: number | null }>): LogicalSection[] {
+  const byPage = new Map<number, { start: number; end: number }>();
+  for (const chunk of chunks) {
+    if (typeof chunk.page !== "number" || chunk.page < 1) return [];
+    const current = byPage.get(chunk.page);
+    byPage.set(chunk.page, current
+      ? { start: Math.min(current.start, chunk.start), end: Math.max(current.end, chunk.end) }
+      : { start: chunk.start, end: chunk.end });
+  }
+  if (byPage.size < 2) return [];
+  return [...byPage.entries()].sort((left, right) => left[0] - right[0]).map(([page, span]) => ({
+    start: span.start, end: span.end, level: 1, heading: `Page ${page}`, headingPath: `Page ${page}`, parentOrdinal: null,
+  }));
 }
 
 interface LogicalSection { start: number; end: number; level: number; heading: string; headingPath: string; parentOrdinal: number | null }
@@ -92,7 +143,9 @@ export function buildSections(input: {
   chunks: ReadonlyArray<{ id: string; start: number; end: number }>;
 }): BuiltSections {
   const { revisionId, text, chunks } = input;
-  const logical = logicalSections(text);
+  const headings = logicalSections(text);
+  const pages = headings.length === 1 && headings[0]!.heading === "Document" ? pageSections(chunks) : [];
+  const logical = pages.length ? pages : headings;
   const sections: SectionPart[] = [];
   const spans: Array<{ ordinal: number; start: number; end: number; parts: Array<{ part: number; start: number; end: number }> }> = [];
   for (const [ordinal, section] of logical.entries()) {

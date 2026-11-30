@@ -28,7 +28,7 @@ export function AgentConversations({ organizationId, agentId, onNewChat, embedde
     } catch (reason) { setError(message(reason)); } finally { setBusy(false); }
   }
   return <section className="agent-section agent-conversations-page">
-    {embedded ? null : <header className="agent-section-heading"><div><h1>Conversations</h1><p>Customer chats handled by this agent.</p></div><Button size="sm" onClick={onNewChat}><Plus size={15} />New chat</Button></header>}
+    {embedded ? null : <header className="agent-section-heading"><div><h1>Test</h1><p>Test conversations with this agent.</p></div><Button size="sm" onClick={onNewChat}><Plus size={15} />New chat</Button></header>}
     <ErrorMessage value={error} />
     {!conversations && !error ? <Loading /> : null}
     {conversations?.length ? <div className="agent-conversation-list">{conversations.map(conversation => <Link key={conversation.id} className="agent-conversation-row" to={`/app/agents/${agentId}/conversations/${conversation.id}`}>

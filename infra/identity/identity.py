@@ -25,6 +25,13 @@ def postgres_bin():
     configured = os.environ.get('IDENTITY_POSTGRES_BIN')
     if configured:
         return Path(configured)
+    # Use the version that owns the existing cluster before falling back to the newest install.
+    version_file = STATE / 'postgres/PG_VERSION'
+    if version_file.exists():
+        version = version_file.read_text(encoding='utf-8').strip()
+        candidate = Path('/usr/lib/postgresql') / version / 'bin'
+        if (candidate / 'pg_ctl').exists():
+            return candidate
     binaries = sorted(Path('/usr/lib/postgresql').glob('*/bin/pg_ctl'), key=lambda p: int(p.parts[-3]), reverse=True)
     if binaries:
         return binaries[0].parent

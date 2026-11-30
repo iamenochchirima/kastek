@@ -1350,3 +1350,9 @@ of instructions/model customization. Apply checks target/diff digests and all fe
 revalidates current authority and publishes immutable versions. Affected customized coordinators
 receive an explicit specialist-pin decision; child-only authority stays narrowed. Schema115 stores
 capability-baseline provenance, not permission. See [the upgrade runbook](../operations/growth-capability-upgrades.md).
+
+## Knowledge retrieval
+
+Approved sources are chunked into heading-bounded sections and, when an embedding release is pinned, retrieved with hybrid lexical and semantic search fused by reciprocal rank. A deterministic rerank stage scores fused candidates on query-term coverage, heading overlap and exact phrase before section selection. Results carry evidence ids, page and span, and report `outcome: "no_evidence"` when no passage matches. Unanswered searches are recorded in `knowledge_gaps` for corpus maintenance.
+
+Supported inputs are plain text, Markdown, HTML, JSON, CSV and born-digital PDF. HTML is reduced to article text, JSON and CSV are normalised to Markdown records, and PDF text is extracted per page. A PDF with no extractable text — a scan or an image-only export — fails with `DOCUMENT_NO_TEXT` instead of indexing an empty source. PDF lines are rebuilt from text-item coordinates: larger lines become headings, and lines with column gaps become markdown table rows. A PDF without headings becomes page-level sections, so retrieval still has page-sized units. Column boundaries are heuristic, so multi-column prose can merge into a single row. Tables and fenced code blocks in markdown are kept whole when a section is split across parts.

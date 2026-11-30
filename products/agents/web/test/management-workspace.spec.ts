@@ -21,7 +21,7 @@ for(const width of [1440,768,390])test(`mock transport: management and settings 
  await page.goto("/app/settings");await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();await expect(page.getByRole("region",{name:"Account",exact:true}).getByText("owner@example.test",{exact:true})).toBeVisible();
  await page.getByRole("button",{name:"Dark",exact:true}).click();await expect(page.locator("html")).toHaveClass(/dark/);await page.getByRole("button",{name:"Light",exact:true}).click();await expect(page.locator("html")).not.toHaveClass(/dark/);await page.getByRole("button",{name:"System",exact:true}).click();await page.emulateMedia({colorScheme:"dark"});await expect(page.locator("html")).toHaveClass(/dark/);await page.emulateMedia({colorScheme:"light"});await expect(page.locator("html")).not.toHaveClass(/dark/);
  await page.getByRole("button",{name:"Create workspace",exact:true}).click();await expect(page.getByRole("dialog")).toBeVisible();await page.keyboard.press("Escape");
- await page.goto("/app/knowledge");await expect(page.getByRole("heading",{name:"Research notes",exact:true})).toBeVisible();await page.getByRole("button",{name:"Add source",exact:true}).click();await expect(page.getByRole("dialog").getByLabel("Title",{exact:true})).toBeVisible();await page.keyboard.press("Escape");
+ await page.goto("/app/knowledge");await expect(page.getByRole("button",{name:"Research notes",exact:true})).toBeVisible();await page.getByRole("button",{name:"Add source",exact:true}).click();await expect(page.getByRole("dialog").getByLabel("Title",{exact:true})).toBeVisible();await page.keyboard.press("Escape");
  await page.goto("/app/connections");await page.getByRole("button",{name:"Add connection",exact:true}).click();await expect(page.getByRole("dialog").getByText("Approved repositories",{exact:true})).toBeVisible();await expect(page.getByRole("dialog").getByLabel("API key",{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:test.info().outputPath(`connections-${width}.png`),fullPage:true});await page.keyboard.press("Escape");
  await page.goto("/app/schedules");await expect(page.getByRole("heading",{name:"Schedules",exact:true})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(errors).toEqual([]);
@@ -115,9 +115,9 @@ test("tablet task detail and knowledge preview visual states", async ({ page }) 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`task-detail-${theme}-768.png`), animations: "disabled" });
     await page.goto("/app/knowledge");
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page.getByRole("button", { name: "Support guide", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Support guide" });
-    await expect(dialog.getByText("Support requests should be answered using the approved support guide.")).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "Document content", exact: true })).toHaveValue("Support requests should be answered using the approved support guide.");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`knowledge-preview-${theme}-768.png`), animations: "disabled" });
     await page.keyboard.press("Escape");
@@ -153,3 +153,141 @@ test("task detail long output and access denial fit desktop and phone in both th
     await page.screenshot({ path: test.info().outputPath(`task-denied-${theme}-${width}.png`), animations: "disabled" });
   }
 });
+
+test("workspace knowledge uses unified table, filters, inline editing, and version history without withdraw", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const sources = [
+    {
+      id: "source-menu",
+      title: "Sandwich Baron - Menu",
+      kind: "upload",
+      state: "active",
+      generation: 1,
+      canApprove: true,
+      attachedAgents: ["Sandwich Baron"],
+      revisions: [{ id: "rev-menu-1", revision: 1, state: "approved", acquiredAt: "2026-10-18T12:00:00Z", authorName: "Owner" }],
+    },
+    {
+      id: "source-faq",
+      title: "Delivery FAQ",
+      kind: "public_url",
+      state: "active",
+      generation: 1,
+      canApprove: true,
+      attachedAgents: [],
+      revisions: [{ id: "rev-faq-1", revision: 1, state: "candidate", acquiredAt: "2026-10-18T12:00:00Z", authorName: "Owner" }],
+    },
+    {
+      id: "source-archived",
+      title: "Old brochure",
+      kind: "upload",
+      state: "deleted",
+      generation: 2,
+      canApprove: true,
+      attachedAgents: [],
+      revisions: [{ id: "rev-old-1", revision: 1, state: "withdrawn", acquiredAt: "2026-10-10T12:00:00Z", authorName: "Owner" }],
+    },
+  ];
+  const texts = new Map<string, string>([
+    ["rev-menu-1", "Chicken Mayo — R47"],
+    ["rev-faq-1", "Deliveries take 30 minutes."],
+  ]);
+
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const method = req.method();
+    const body = req.postData() ? req.postDataJSON() : {};
+    if (path === "/api/session") return route.fulfill({ json: session });
+    if (path.endsWith("/knowledge/sources")) return route.fulfill({ json: { sources, imports: [] } });
+    if (path.endsWith("/knowledge/imports") && method === "POST") {
+      const target = sources.find(item => item.id === body.sourceId)!;
+      const nextRevNum = Math.max(...target.revisions.map(item => item.revision)) + 1;
+      const nextRevId = `rev-menu-${nextRevNum}`;
+      texts.set(nextRevId, Buffer.from(body.contentBase64, "base64").toString("utf8"));
+      target.revisions.push({ id: nextRevId, revision: nextRevNum, state: "candidate", acquiredAt: "2026-10-19T10:00:00Z", authorName: "Owner" });
+      return route.fulfill({ json: { job: { id: `job-${nextRevNum}`, sourceId: target.id, revisionId: nextRevId, revision: nextRevNum, acceptedGeneration: target.generation, state: "ready", parserRelease: "inline-text-v1", deadline: "2026-10-19T10:10:00Z", contentType: body.contentType, errorCode: null, createdAt: "2026-10-19T10:00:00Z" } } });
+    }
+    if (path.endsWith("/policy") && method === "POST") {
+      const sourceId = path.split("/").at(-2);
+      const target = sources.find(item => item.id === sourceId)!;
+      const rev = target.revisions.find(item => item.id === body.revisionId);
+      if (rev && body.action === "approve") rev.state = "approved";
+      target.generation++;
+      return route.fulfill({ json: { source: target } });
+    }
+    if (path.endsWith("/restore") && method === "POST") {
+      const sourceId = path.split("/").at(-2);
+      const target = sources.find(item => item.id === sourceId)!;
+      target.state = "active";
+      target.revisions[0]!.state = "approved";
+      return route.fulfill({ json: { source: target } });
+    }
+    if (method === "DELETE" && path.includes("/knowledge/sources/")) {
+      const sourceId = path.split("/").at(-1)!;
+      const target = sources.find(item => item.id === sourceId)!;
+      target.state = "deleted";
+      return route.fulfill({ json: { source: target, purged: true } });
+    }
+    if (path.endsWith("/preview")) {
+      const revId = path.split("/").at(-2)!;
+      return route.fulfill({ json: { text: texts.get(revId) ?? "", chunks: [], acquiredAt: "2026-10-18T12:00:00Z", revisionId: revId, revision: 1 } });
+    }
+    return route.fulfill({ status: 404, json: { error: { message: "Not found" } } });
+  });
+
+  await page.goto("/app/knowledge");
+  const rows = page.locator(".agent-knowledge-table tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Withdraw", exact: true })).toHaveCount(0);
+  await expect(rows.first()).toContainText("1 agent");
+
+  // Search, status, and agent filtering
+  await page.getByRole("combobox", { name: "Filter by status", exact: true }).selectOption("candidate");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Delivery FAQ");
+
+  await page.getByRole("combobox", { name: "Filter by status", exact: true }).selectOption("deleted");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Old brochure");
+
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+
+  await page.getByRole("combobox", { name: "Filter by agent", exact: true }).selectOption("agent:Sandwich Baron");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Sandwich Baron - Menu");
+
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await page.getByRole("textbox", { name: "Search knowledge", exact: true }).fill("Delivery");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Delivery FAQ");
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+
+  await page.screenshot({ path: test.info().outputPath("workspace-knowledge-dark.png"), fullPage: true });
+
+  // Three-dot menu exposes Version history, Approve source, Refresh, and Delete (no Withdraw)
+  await page.getByRole("button", { name: "Actions for Delivery FAQ", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Version history", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Approve source", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Refresh", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Withdraw", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Clicking title opens shared inline-editable modal and Version history
+  await page.getByRole("button", { name: "Sandwich Baron - Menu", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Sandwich Baron - Menu" });
+  const editor = dialog.getByRole("textbox", { name: "Document content", exact: true });
+  await expect(editor).toHaveValue("Chicken Mayo — R47");
+  await editor.fill("Chicken Mayo — R55");
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(dialog).toContainText("Revision 2");
+  await dialog.getByRole("button", { name: "Version history", exact: true }).click();
+  await expect(dialog.getByRole("complementary", { name: "Version history", exact: true })).toContainText("Current version · Revision 2");
+  await page.keyboard.press("Escape");
+  await expect(rows.filter({ hasText: "Sandwich Baron - Menu" })).toContainText("Revision 2");
+});
+
