@@ -40,6 +40,28 @@ export async function setupPlatformSchema(pool: Pool): Promise<void> {
           const recursive = localBranch.indexOf("099_recursive_delegation.sql");
           if (recursive >= 0) applied = prefixes(localBranch, recursive + 1);
         }
+        if (!applied) {
+          // PR #66/#67 (schedules + web search) shipped before PR #68/#69 (comments + knowledge 168-171).
+          const commentAndKnowledge = new Set([
+            "168_channel_comments.sql",
+            "169_comment_auto_replies.sql",
+            "170_knowledge_multilingual_lexical.sql",
+            "171_knowledge_gaps.sql",
+          ]);
+          const schedulesBranch = files.filter(name => !commentAndKnowledge.has(name));
+          const schedulesIndex = schedulesBranch.indexOf("168_schedules.sql");
+          if (schedulesIndex >= 0) applied = prefixes(schedulesBranch, schedulesIndex);
+        }
+        if (!applied) {
+          // PR #68 (comments) shipped before PR #69 (knowledge 170-171).
+          const knowledge170 = new Set([
+            "170_knowledge_multilingual_lexical.sql",
+            "171_knowledge_gaps.sql",
+          ]);
+          const commentsBranch = files.filter(name => !knowledge170.has(name));
+          const commentsIndex = commentsBranch.indexOf("168_channel_comments.sql");
+          if (commentsIndex >= 0) applied = prefixes(commentsBranch, commentsIndex);
+        }
         if (!applied) throw new Error("Unsupported Agents platform schema");
         for (const name of files) if (!applied.has(name)) await client.query(contents.get(name)!);
         await client.query("UPDATE agents_platform.schema_version SET checksum=$1 WHERE version='001_platform'", [checksum]);
