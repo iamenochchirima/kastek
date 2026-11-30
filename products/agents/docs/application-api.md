@@ -65,6 +65,7 @@ draft; a minimal generic template ships in
 | --- | --- | --- |
 | Start run | `POST /v1/runs` `{ agentId, message, requestId, conversationId?, assertion? }` | `202 { taskId, conversationId, state, replayed }` |
 | Read run | `GET /v1/runs/:taskId` | run state, public activity, output availability and result |
+| Activity | `GET /v1/runs/:taskId/activity` | task timings and counts, operations and sanitized events |
 | Activity stream | `GET /v1/runs/:taskId/events` | server-sent snapshots |
 | Pending decisions | `GET /v1/runs/:taskId/pending` | `{ taskId, state, pending: [{ reviewId, state, expiresAt }] }` |
 | Steer | `POST /v1/runs/:taskId/instructions` `{ instruction, requestKey }` | accepted or replayed instruction |
@@ -73,6 +74,12 @@ draft; a minimal generic template ships in
 Runs are bound to the application principal and the starting credential. The application sees
 only its own runs for currently assigned agents. Removing an agent stops access to existing
 runs for that agent.
+
+`GET /v1/runs/:taskId/activity` returns the execution trace for an authorized run: task
+timings and counts, model and tool operations, and ordered task events. Event payloads are
+projected to fields an integrating product may see. Model text, prompts, reasoning, private
+tool arguments and internal context budgets are excluded. `operationsLimit` and `eventsLimit`
+accept 1-100 and default to 100.
 
 ## Schedules
 

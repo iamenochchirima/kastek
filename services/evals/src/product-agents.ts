@@ -115,6 +115,26 @@ export async function ownerRequest(
   return value;
 }
 
+/** Fetch a product URL with the same owner cookie used by ownerRequest. */
+export async function ownerFetch(
+  session: OwnerSession,
+  cookieName: string,
+  path: string,
+): Promise<Response> {
+  const origin = new URL(session.origin);
+  const target = new URL(path, origin);
+  if (target.origin !== origin.origin) {
+    throw new Error("Product artifact URL leaves the owner origin");
+  }
+  return fetch(target, {
+    headers: {
+      origin: session.origin,
+      cookie: `${cookieName}=${session.session}`,
+    },
+    signal: AbortSignal.timeout(30_000),
+  });
+}
+
 async function ensureRef(
   pool: Pool,
   sandboxId: string,

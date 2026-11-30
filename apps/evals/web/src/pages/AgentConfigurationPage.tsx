@@ -44,7 +44,7 @@ export default function AgentConfigurationPage() {
         eyebrow="Evals"
         title="Agent configuration"
         description="The fields a user can configure on a sandbox agent, and which ones apply to each template archetype. Use this catalogue to define templates and dataset cases."
-        actions={<Link className="button ghost" to="/">Sandboxes</Link>}
+        actions={<Link className="button ghost" to="/">Environments</Link>}
       />
 
       <div className="agent-catalogue-toolbar">

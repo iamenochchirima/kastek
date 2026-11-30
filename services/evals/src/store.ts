@@ -1031,6 +1031,69 @@ export async function appendInteractiveTurn(
   });
 }
 
+export interface InteractiveMessage {
+  id: string;
+  sessionId: string;
+  turnId: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
+}
+
+export async function appendInteractiveMessage(
+  pool: Pool,
+  sessionId: string,
+  turnId: string,
+  role: "user" | "assistant",
+  text: string,
+): Promise<InteractiveMessage> {
+  const result = await pool.query(
+    `INSERT INTO evals.interactive_messages(id, session_id, turn_id, role, text)
+     SELECT $1,$2,t.id,$4,$5 FROM evals.interactive_turns t
+     WHERE t.id=$3 AND t.session_id=$2
+     RETURNING *`,
+    [randomUUID(), sessionId, turnId, role, text],
+  );
+  if (!result.rows[0]) {
+    throw new InteractiveSessionError("TURN_NOT_FOUND", "Turn does not belong to this session");
+  }
+  const row = result.rows[0] as Row;
+  return {
+    id: String(row.id),
+    sessionId: String(row.session_id),
+    turnId: String(row.turn_id),
+    role: row.role as "user" | "assistant",
+    text: String(row.text),
+    createdAt: iso(row.created_at),
+  };
+}
+
+export async function listInteractiveMessages(
+  pool: Pool,
+  sessionId: string,
+): Promise<Array<InteractiveMessage & { taskId: string }>> {
+  const result = await pool.query(
+    `SELECT m.*, t.product_task_id
+     FROM evals.interactive_messages m
+     JOIN evals.interactive_turns t ON t.id=m.turn_id
+     WHERE m.session_id=$1
+     ORDER BY m.created_at, m.id`,
+    [sessionId],
+  );
+  return result.rows.map((value) => {
+    const row = value as Row;
+    return {
+      id: String(row.id),
+      sessionId: String(row.session_id),
+      turnId: String(row.turn_id),
+      role: row.role as "user" | "assistant",
+      text: String(row.text),
+      createdAt: iso(row.created_at),
+      taskId: String(row.product_task_id),
+    };
+  });
+}
+
 export async function listInteractiveSessions(
   pool: Pool,
   sandboxId: string,

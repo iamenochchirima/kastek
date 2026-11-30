@@ -38,8 +38,10 @@ pnpm --filter @kasitek/evals start
 - **Session detail** — task references, states and transcript digests.
 - **Outcomes** — saved business results across sandboxes.
 
-Transcript text and customer records stay in the product runtime. The control plane
-stores identifiers, digests and states, not copies of the transcript.
+Interactive transcript text and customer records stay in the product runtime.
+Evaluation runs store their own transcripts, traces, verifier evidence and job
+bundles as private evidence under `EVALS_JOB_DIR`; these are isolated from
+production and customer PII databases.
 
 ## API
 
@@ -115,6 +117,12 @@ creation uses the application API:
 4. `POST /v1/agents/:id/versions` to publish.
 5. Record an Evals agent ref for the published version.
 
+**Open** runs the agent through `POST /v1/runs` and records the turn in Evals.
+The application credential therefore also needs `runs:start` and `runs:read`.
+The test-org flow requests both. Deployed agents keep their own transcript; Evals
+stores the messages it records for API runs. The Activity panel reads the run
+trace from `GET /v1/runs/:taskId/activity`.
+
 Deleting an API environment removes the stored credential and retires the
 record; it does not change the deployment or its agents.
 
@@ -122,3 +130,18 @@ The same pattern is the intended path for a deployed Growth environment and,
 when its runtime is defined, an Agency environment. A provisioned sandbox remains
 the way to exercise product tools and platform behaviour.
 
+
+## Evaluation harness
+
+- **Datasets** lists versioned case sets. A dataset detail shows each version, its cases and a JSON editor for turns, graders, tags and severity. New versions copy the current cases so an in-use version stays immutable.
+- **Jobs** starts a dataset against one or more agents, with `k` trials and a searchable judge model picker. The list shows the batch id.
+- **Job detail** has tabs:
+  - **Summary** — pass rate with a Wilson 95% interval, `pass@k`, `pass^k`, case outcomes, verifier counts, tool usage, failures and recent job history.
+  - **Trials** — every trial with its trajectory, verifier evidence, transcript and config. A failures-only filter selects failing trials. **Save as case** adds the trial's user turns to a new dataset version.
+  - **Compare** — a completed baseline and fixed, regressed and unchanged cases with judge score deltas. Regressions are listed first.
+  - **Calibration** — judge review agreement, when judge grades exist.
+  - **Config** — the resolved config and lock.
+  - **Artifacts** — the job bundle file tree, sizes and downloads, with generate/regenerate for terminal jobs.
+- **Trial tabs** are **Trajectory**, **Verifier**, **Transcript**, **Config** and **Artifacts**. Trial artifacts list collected files with download links. A failed or cancelled job shows its status and can export partial evidence.
+
+API routes mirror the within-client paths: `/api/eval-agents`, `/api/judge-models`, `/api/eval-datasets`, `/api/eval-runs`, `/api/eval-runs/:id/compare`, `/api/eval-runs/:id/calibration`, `/api/eval-runs/:id/insights`, `/api/eval-runs/:id/history`, `/api/eval-runs/:id/artifacts`, `/api/eval-runs/:id/artifacts/file`, `/api/eval-grades/:id/review` and `/api/eval-runs/:id/attempts/:attemptId/case`.
