@@ -30,13 +30,14 @@ import { KnowledgeUpload } from "./knowledge-upload";
 import { AgentMemory } from "./agent-memory";
 import { AgentAvatar } from "./agent-avatar";
 import { AgentOverview } from "./agent-overview";
+import { AgentInbox } from "./agent-inbox";
 import { AgentConversations } from "./agent-conversations";
 import { AgentCapabilities, type CapabilityId } from "./agent-capabilities";
 import { PlatformCapabilities } from "./platform-capabilities";
 import { AgentSettings } from "./agent-settings";
 import { Switch } from "@/components/ui/switch";
 
-const sections = ["overview", "conversations", "capabilities", "knowledge", "behaviour", "widget", "deploy", "settings"] as const;
+const sections = ["overview", "inbox", "conversations", "capabilities", "knowledge", "behaviour", "widget", "deploy", "settings"] as const;
 const memoryTools = ["memory.search", "memory.read", "memory.propose"] as const;
 
 /** Compare configurations without depending on JSON key order. */
@@ -306,6 +307,7 @@ export function AgentEditor() {
     <div className="agent-editor-body"><ErrorMessage value={error} />{!chatOpen && editableSection && pendingSetup ? <p role="status" className="agent-unsaved-note">Save changes to apply the updated setup.</p> : null}
     {chatOpen ? <Chat endpoint={`${organizationPath(organizationId)}/tasks`} key={`${agent.id}.${conversationId ?? "new"}.${chatGeneration}`} storageKey={`agents.chat.${session.account.id}.${organizationId}.${agent.id}.${conversationId ?? "new"}`} agentId={agent.id} initialConversationId={conversationId} expectedAgentId={agent.id} onConversationReady={id => { refresh(); if (!conversationId) navigate(`/app/agents/${agent.id}/conversations/${id}`, { replace: true }); }} view="chat" composerAccessory={<ChatModelPicker organizationId={organizationId} agentId={agent.id} configuration={agent.draft} dirty={dirty} saving={busy} onSelect={changeChatModel} />} cancellable canCompact={canConfigure} /> :
     section === "overview" ? <AgentOverview organizationId={organizationId} agent={agent} /> :
+    section === "inbox" ? <AgentInbox organizationId={organizationId} agentId={agent.id} /> :
     section === "conversations" ? <AgentConversations organizationId={organizationId} agentId={agent.id} onNewChat={newChat} /> :
     section === "capabilities" ? <>{agent.setup || agent.offering ? <AgentCapabilities agent={agent} configuration={configuration} knowledgeCount={knowledgeCount} busy={busy || dirty || pendingSetup} onToggle={(id, enabled) => void changeCapabilities(id, enabled)} onConfigure={configureCapability} /> : null}<PlatformCapabilities organizationId={organizationId} configuration={configuration} onConfigure={destination => destination === "knowledge" ? goSection("knowledge") : goSection("behaviour", destination === "general" ? undefined : destination)} onToggleSchedules={() => setConfiguration({ ...configuration, capabilities: { ...configuration.capabilities, schedules: configuration.capabilities.schedules.enabled ? { enabled: false } : { enabled: true, maxActive: 10, taskKinds: ["agent_prompt", "unread_digest"] } } })} onToggleWeb={(enabled) => setConfiguration(current => current ? { ...current, capabilities: { ...current.capabilities, web: { enabled } } } : current)} />{agent.setup?.responsibilities.includes("bookings") ? <section className="agent-section agent-capability-config" id="agent-booking-config"><BookingPolicies agentId={agent.id} configuration={configuration} onChange={setConfiguration} embedded returnTo={`/app/agents/${agent.id}?section=capabilities`} onBeforeConnect={async () => { await beforeConnect(); }} onBusyChange={setBusy} /></section> : null}</> :
     section === "knowledge" ? <section className="agent-section agent-knowledge-page"><p className="agent-section-lead">Sources this agent answers from.</p><SourceConfiguration agentId={agent.id} sources={knowledge} configuration={configuration} onChange={setConfiguration} onRefresh={refreshKnowledge} action={<div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={dirty || busy} onClick={() => setDocumentsOpen(true)}><Upload size={15} />Add documents</Button>{["faq", "customer-service"].includes(agent.offering ?? "") && (!agent.setup || agent.setup.responsibilities.some(value => ["answer-questions", "customer-support"].includes(value))) ? <Button type="button" size="sm" variant="outline" disabled={dirty || busy} onClick={() => setKnowledgeOpen(true)}><Upload size={15} />Import website</Button> : null}</div>} /></section> :

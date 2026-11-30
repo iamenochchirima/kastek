@@ -19,6 +19,11 @@ import {ToolReviewStore} from "../capabilities/reviews/tool-reviews";
 import { growthChannelLinkClientFromEnvironment } from "../adapters/products/growth-channel-links";
 import { ChannelAdapterError } from "../contracts/channel-adapters";
 import type { GrowthAgentChannelRequest } from "@kasitek-labs/contracts";
+import type { GrowthChannelLinkClient } from "../adapters/products/growth-channel-links";
+import { ChannelComments } from "../product/channels/channel-comments";
+import { commentDrafter } from "../product/channels/comment-draft";
+import { messagingChannelAdapter } from "../adapters/channels/providers";
+import type { ModelProviderStore } from "../product/model-providers/store";
 
 /** Installed setup services are the only callers; destinations and credentials remain server controlled. */
 export const channelSetupFetch: typeof fetch = async (input, init={}) => {
@@ -150,4 +155,57 @@ export function composeChannels(pool: Pool,inbox: InboxStore,publicUrl: string,s
   });
   if(vault)fixtures=new EvaluationChannelFixtures(pool,vault,delivery,inbox);
   return {channels,telegram,meta,growthLinks,profiles,delivery,templates,attachments,media,fixtures,vaultAvailable:Boolean(vault),webhookOrigin};
+}
+
+/**
+ * Comment replies use the provider comment edge with the same bounded transport and
+ * current credential revision as private channel sends. Growth-managed replies remain
+ * closed until Growth exposes a reviewed comment reply operation.
+ */
+export function composeChannelComments(pool: Pool, channels: ChannelStore,
+  profiles: readonly z.infer<typeof metaSetupProfileSchema>[], modelProviders?: ModelProviderStore,
+  growthLinks?: GrowthChannelLinkClient): ChannelComments {
+  return new ChannelComments(pool, channels, async ({ connection, comment, body, replyId }) => {
+    const commentId = typeof comment.provider_comment_id === "string" ? comment.provider_comment_id : comment.providerCommentId;
+    if (connection.mode === "growth_managed") {
+      if (!growthLinks) throw new PlatformError("GROWTH_CHANNEL_UNAVAILABLE", 503, "Growth connections are unavailable");
+      if (connection.kind !== "facebook" && connection.kind !== "instagram")
+        throw new PlatformError("CHANNEL_PROVIDER_UNAVAILABLE", 503, "Comment replies are unavailable for this channel");
+      const authority = await channels.growthManagedDeliveryAuthority({ connectionId: connection.id, deploymentId: connection.deployment_id });
+      let result;
+      try {
+        result = await growthLinks.request({ version: "1", requestId: replyId, operation: "comment.reply", actor: authority.actor,
+          workspaceId: authority.workspaceId, agentId: authority.agentId, grantId: authority.grantId,
+          agentsConnectionId: authority.connectionId, provider: connection.kind,
+          providerAssetId: authority.providerAssetId, deliveryId: replyId, commentId, text: body });
+      } catch (error) {
+        const repairCodes = new Set(["AGENT_CHANNEL_CONNECTION_NEEDS_ATTENTION", "AGENT_CHANNEL_PERMISSION_MISSING", "AGENT_CHANNEL_ACCESS_DENIED"]);
+        if (error instanceof PlatformError && error.statusCode >= 400 && error.statusCode < 500 && repairCodes.has(error.code)) {
+          await channels.markGrowthManagedNeedsAttention(connection.id, error.code);
+          throw new ChannelAdapterError(error.code, "rejected", error.statusCode);
+        }
+        if (error instanceof PlatformError && error.statusCode >= 400 && error.statusCode < 500)
+          throw new ChannelAdapterError(error.code, "rejected", error.statusCode);
+        throw error;
+      }
+      if (result.operation !== "comment.reply") throw new PlatformError("GROWTH_CHANNEL_RESPONSE_INVALID", 502, "Growth returned an invalid comment result");
+      if (result.state === "failed") throw new ChannelAdapterError(result.code ?? "GROWTH_COMMENT_REPLY_REJECTED", "rejected", 400);
+      return { providerMessageId: result.providerMessageId, status: result.state === "accepted" ? "accepted" as const : "unknown" as const };
+    }
+    const profile = profiles.find(item => item.kind === connection.kind && item.mode === connection.mode);
+    if (!profile) throw new PlatformError("CHANNEL_PROVIDER_UNAVAILABLE", 503, "Channel provider is unavailable");
+    const credentials = await channels.resolveCredential({ organizationId: connection.organization_id, connectionId: connection.id,
+      expectedRevision: connection.revision, credentialRevision: connection.credential_revision });
+    const credential = credentials.accessToken;
+    if (!credential) throw new PlatformError("CHANNEL_CREDENTIAL_UNAVAILABLE", 503, "Channel credentials are unavailable");
+    const host = connection.mode === "instagram_login" ? "graph.instagram.com" : "graph.facebook.com";
+    const fetch = createBoundedFetch({ authorizeUrl: url => url.hostname === host && url.pathname.startsWith(`/${profile.apiVersion}/`),
+      headers: { authorization: `Bearer ${credential}` }, deadlineAt: Date.now() + 15000, maxAttempts: 1, maxRequests: 1,
+      maxRequestBytes: 16384, maxResponseBytes: 1048576, returnProviderErrorResponses: true, returnAuthenticationResponses: true });
+    const adapter = messagingChannelAdapter(connection.kind);
+    if (!adapter.sendComment) throw new PlatformError("CHANNEL_PROVIDER_UNAVAILABLE", 503, "Comment replies are unavailable for this channel");
+    return adapter.sendComment({ assetId: connection.asset_id, commentId, text: body },
+      { credential, fetch, mode: connection.mode, apiVersion: profile.apiVersion,
+        pageId: typeof connection.metadata?.pageId === "string" ? connection.metadata.pageId : undefined });
+  }, modelProviders ? commentDrafter(pool, modelProviders) : undefined);
 }

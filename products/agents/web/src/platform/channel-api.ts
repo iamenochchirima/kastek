@@ -16,6 +16,8 @@ export function channelError(error:unknown):string {
     CHANNEL_SETUP_EXPIRED_OR_CHANGED:"Setup expired or changed. Connect the account again.",
     CHANNEL_SETUP_CONFIGURATION_CHANGED:"Setup changed. Connect the account again.",
     CHANNEL_ASSET_CONFLICT:"This asset is already connected. Disconnect its current connection first.",
+    GROWTH_CHANNEL_UNAVAILABLE:"Growth is unavailable. Try again shortly.",
+    AGENT_CHANNEL_ACCESS_DENIED:"This workspace is not linked to a Growth account.",
     GROWTH_CHANNEL_REPAIR_REQUIRED:"Reconnect this account in Growth Connections, then try again.",
     GROWTH_CHANNEL_NEEDS_ATTENTION:"Reconnect this account in Growth Connections, then try again.",
     CHANNEL_PERMISSION_DENIED:"Messaging permissions are missing. Reconnect and grant the required access.",

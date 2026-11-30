@@ -23,7 +23,7 @@ const channelAttachment = z.strictObject({
   fileName: z.string().max(256).optional(),
 });
 export const growthAgentChannelEventSchema = z.strictObject({
-  kind: z.enum(["message", "receipt", "interaction"]),
+  kind: z.enum(["message", "receipt", "interaction", "comment"]),
   assetId: z.string().trim().min(1).max(512),
   eventId: z.string().trim().min(1).max(512),
   externalConversationId: z.string().trim().min(1).max(512),
@@ -41,6 +41,14 @@ export const growthAgentChannelEventSchema = z.strictObject({
   errorCode: z.string().max(128).optional(),
   interaction: z.string().max(4096).optional(),
   callbackQueryId: z.string().trim().min(1).max(512).optional(),
+  /** Public post/media comment. Never routed into the private Inbox task path. */
+  providerCommentId: z.string().trim().min(1).max(512).optional(),
+  providerPostId: z.string().trim().min(1).max(512).optional(),
+  parentProviderCommentId: z.string().trim().min(1).max(512).optional(),
+  authorProviderId: z.string().trim().min(1).max(512).optional(),
+  authorName: z.string().trim().min(1).max(256).optional(),
+  permalink: z.string().max(2048).optional(),
+  change: z.enum(["created", "edited", "deleted"]).optional(),
 });
 export type GrowthAgentChannelEvent = z.infer<typeof growthAgentChannelEventSchema>;
 
@@ -106,6 +114,16 @@ export const growthAgentChannelRequestSchema = z.discriminatedUnion("operation",
       buttons: z.array(z.strictObject({ title: z.string().min(1).max(20), payload: z.string().min(1).max(64) })).max(2).optional(),
       template: z.strictObject({ name: z.string().min(1).max(512), language: z.string().min(1).max(32), components: z.array(z.unknown()).max(16).optional() }).optional(),
     }),
+  }),
+  shared.extend({
+    operation: z.literal("comment.reply"),
+    grantId: z.uuid(),
+    agentsConnectionId: z.uuid(),
+    provider: z.enum(["facebook", "instagram"]),
+    providerAssetId: z.string().trim().min(1).max(512),
+    deliveryId: z.uuid(),
+    commentId: z.string().trim().min(1).max(512),
+    text: z.string().trim().min(1).max(8000),
   }),
   shared.extend({
     operation: z.literal("webhook.deliver"),
@@ -191,6 +209,12 @@ export const growthAgentChannelResponseSchema = z.union([
   shared.pick({ requestId: true }).extend({ operation: z.literal("grant.revoke"), grant: growthAgentChannelGrantSchema }),
   shared.pick({ requestId: true }).extend({
     operation: z.literal("message.send"),
+    state: z.enum(["accepted", "failed", "unknown"]),
+    providerMessageId: z.string().trim().min(1).max(512).nullable(),
+    code: z.string().max(128).nullable(),
+  }),
+  shared.pick({ requestId: true }).extend({
+    operation: z.literal("comment.reply"),
     state: z.enum(["accepted", "failed", "unknown"]),
     providerMessageId: z.string().trim().min(1).max(512).nullable(),
     code: z.string().max(128).nullable(),

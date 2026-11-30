@@ -100,11 +100,11 @@ are excluded from this block.
 
 ### Workspace and agent chat
 
-The public landing and `/pricing` page lead to registration and sign-in. The target workspace includes Inbox,
-Agents, Customers, Knowledge, Connections, Tasks, Automations, and Settings. Inbox is the customer-service
-workspace. Every agent also opens a job-based workspace with Overview, Conversations, Capabilities,
-Knowledge, Behaviour, Chat widget, Deploy and Settings. Direct operator chat and task history
-do not replace Inbox.
+The public landing and `/pricing` page lead to registration and sign-in. The target workspace includes
+Agents, Customers, Knowledge, Connections, Tasks, Automations, and Settings. Customer conversations
+open under the agent that owns them. Every agent also opens a job-based workspace with Overview,
+Inbox, Chats, Capabilities, Knowledge, Behaviour, Chat widget, Deploy and Settings. Direct operator
+chat and task history do not replace Inbox.
 
 Connections distinguishes customer channels from business-system connections. Customers authorize
 accounts, choose resources and permitted operations, and bind them to agents. Adapter transport
@@ -192,6 +192,30 @@ provider dispatch rechecks connection revisions, deployment and ownership. Netwo
 outside database transactions. A lost send acknowledgement remains unknown; expiry cannot
 authorize another send. Provider acceptance, delivery and read receipts remain separate facts.
 An explicit assigned-staff decision may continue later messages without resending an unknown one.
+
+### Public comments
+
+Facebook Page and Instagram comments are public interactions, not private conversations. They are
+stored under the agent that owns the connected asset and appear in the agent Inbox as a separate
+Comments tab. Comment ingress verifies the active asset route, deduplicates the provider comment ID,
+applies edits and retains deletion state. Comments never create a customer conversation, task or
+agent execution.
+
+Drafting sends only public post/comment text and the agent's saved identity to the model. The
+comment path has no knowledge, memory, customer-record, analytics or Growth business tools. A
+member with `comments.reply` reviews the draft and sends it. Replies are idempotent by request key;
+rejected sends are recorded as failed and unknown provider outcomes are never resent.
+
+Each agent has a reply policy. **Draft only** keeps the human send step. **Shadow** records the
+reply the agent would send without posting it. **Automatic** sends only comments that match the
+configured intents and pass the link, length, sensitive-topic, blocked-phrase and hourly-limit
+guardrails. Automatic replies are off by default and require `comments.auto_reply`. Everything
+else becomes an agent draft for human review. Ads, mentions,
+tags, hiding and automatic public replies are outside this capability. Growth-managed connections
+use the signed grant bridge for ingestion and reviewed replies; reply state remains in the agent's
+comment queue. Growth can create a dedicated customer-service agent in the linked Agents workspace
+for a Page or Instagram account, with its own name and instructions. Unlinking revokes the route,
+not the agent or its history.
 
 Account setup uses server-held credentials, explicit eligible-asset selection and revision checks.
 Setup claims serialize mutations and preserve uncertainty. Definitions select installed adapters;

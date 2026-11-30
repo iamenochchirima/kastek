@@ -27,7 +27,9 @@ export type WorkspacePermission =
   | "credentials.manage"
   | "conversations.read"
   | "conversations.manage"
-  | "conversations.assign";
+  | "conversations.assign"
+  | "comments.reply"
+  | "comments.auto_reply";
 
 export const workspacePermissions: readonly WorkspacePermission[] = [
   "workspace.manage",
@@ -52,6 +54,8 @@ export const workspacePermissions: readonly WorkspacePermission[] = [
   "conversations.read",
   "conversations.manage",
   "conversations.assign",
+  "comments.reply",
+  "comments.auto_reply",
 ];
 
 const permissionSet = new Set<string>(workspacePermissions);

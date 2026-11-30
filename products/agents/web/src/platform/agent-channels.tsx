@@ -149,14 +149,20 @@ export function AgentChannels({ organizationId, agentId, owner, hideWebsite = fa
   }
   const activeChannels = list?.connections.filter(connection => connection.kind !== "website" &&
     list.deployments.some(binding => binding.connectionId === connection.id && binding.agentId === agentId && binding.state === "active")) ?? [];
+  const commentReady = (connection: ChannelConnection) => {
+    const fields = Array.isArray(connection.metadata.subscribedFields) ? connection.metadata.subscribedFields.map(String) : [];
+    return connection.kind === "facebook" ? fields.includes("feed") : connection.kind === "instagram" ? fields.includes("comments") : false;
+  };
+  const supportsComments = (connection: ChannelConnection) => connection.kind === "facebook" || connection.kind === "instagram";
 
   return <div className="max-w-3xl space-y-6" aria-label="Agent channels">
     <section className="agent-config-panel space-y-4">
       <div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Channels</h2></div>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {activeChannels.length ? <ul className="divide-y rounded-md border">{activeChannels.map(connection => <li key={connection.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-        <div><p className="text-sm font-medium">{connection.name}</p><p className="text-xs text-muted-foreground">{channelNames[connection.kind]} · {connection.providerHealth === "needs_attention" ? "Needs attention" : connection.state === "active" ? "Connected" : connection.state}</p></div>
+        <div><p className="text-sm font-medium">{connection.name}</p><p className="text-xs text-muted-foreground">{channelNames[connection.kind]} · {connection.providerHealth === "needs_attention" ? "Needs attention" : connection.state === "active" ? "Connected" : connection.state}</p>{supportsComments(connection) ? <p className="mt-1 text-xs text-muted-foreground">{commentReady(connection) ? "Messages and comments" : "Messages only · reconnect to enable comments"}</p> : null}</div>
         {owner ? <div className="flex gap-2">
+          {supportsComments(connection) ? <Link className="inline-flex min-h-8 items-center rounded-md border px-3 text-xs font-medium" to={`/app/agents/${agentId}?section=inbox&tab=comments`}>Comments</Link> : null}
           {connection.providerHealth === "needs_attention" && ["facebook","instagram","whatsapp"].includes(connection.kind)
             ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void begin(connection.kind as Provider)}>Reconnect</Button> : null}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void disconnect(connection)}>Disconnect</Button>

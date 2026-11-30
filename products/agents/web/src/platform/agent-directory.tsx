@@ -19,7 +19,8 @@ export const useAgentDirectory = () => useContext(DirectoryContext);
 
 export const agentSections = [
   ["overview", "Overview", PiSquaresFour],
-  ["conversations", "Conversations", PiChatCircle],
+  ["inbox", "Inbox", PiChatCircle],
+  ["conversations", "Chats", PiChatTeardrop],
   ["capabilities", "Capabilities", PiLightning],
   ["knowledge", "Training data", PiBookOpen],
   ["behaviour", "Behaviour", PiSlidersHorizontal],
