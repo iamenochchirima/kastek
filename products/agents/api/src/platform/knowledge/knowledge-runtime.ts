@@ -65,7 +65,15 @@ export class KnowledgeRuntime implements KnowledgeContextReader, KnowledgeRuntim
       console.error(JSON.stringify({ event: "knowledge.gap.record_failed", taskId,
         message: error instanceof Error ? error.message : "unknown" }));
     });
-    const observation: KnowledgeObservation = { profile: config.retrievalProfile.kind, passages: [], omitted: hits.length, outcome, topScore };
+    const boundVersion = execution.toolBindings.find(
+      binding => binding.name === (operationId === `knowledge:${taskId}:initial` ? "knowledge.initial" : "knowledge.search"),
+    )?.version;
+    const observation: KnowledgeObservation = {
+      profile: config.retrievalProfile.kind,
+      passages: [],
+      omitted: hits.length,
+      ...(boundVersion === "1" ? {} : { outcome, topScore }),
+    };
     for (const [index, hit] of hits.entries()) {
       const remaining = 8192 - Buffer.byteLength(JSON.stringify(observation));
       if (remaining < 900) break;
