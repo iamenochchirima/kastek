@@ -6,7 +6,7 @@ The standalone product creates customer-service agents with configurable questio
 appointments and native enquiries for websites and messaging channels, with a shared staff inbox. Research
 and campaign experiences belong in Growth or Agencies using the shared execution backend.
 The website/widget path includes a shared staff Inbox, assignment, human replies, takeover and
-explicit return to automation. Google and Microsoft Calendar appointments use explicit organization service access, a pinned booking policy, and
+explicit return to the agent. Google and Microsoft Calendar appointments use explicit organization service access, a pinned booking policy, and
 exact customer confirmation. Configured messaging adapters share the same Inbox. Live provider
 acceptance remains owner-run. See the
 [product and inbox contracts](docs/architecture/agent-platform-architecture.md#standalone-agents-product).
@@ -202,7 +202,7 @@ Earlier programs retain their two-binding behavior. See the
 [adaptive orchestration reference](docs/operations/adaptive-orchestration.md) for contracts,
 policy, progress, queued instructions and controlled verification.
 
-## Reviewed reports and automation
+## Reviewed reports and schedules
 
 This setup verifies shared runtime capabilities. It does not add research or campaign offerings
 to the standalone client. Those customer experiences belong in Growth or Agencies.
@@ -214,14 +214,37 @@ endpoint and resource. Loopback HTTP is restricted to local development.
 
 Create a scoped connection in **Connections**, enable **Report delivery** on an
 agent, select its connection and artifact name, and publish an immutable version.
-**Automations** binds that version to a one-shot UTC time, fixed UTC interval, or
-authenticated event. Each occurrence has its own task and exact human report
-review. Automation authorization is finite and does not preapprove any delivery.
+**Schedules** binds that version to a daily, weekly, once or fixed-interval rule.
+Each occurrence has its own task and exact human report review. Schedule
+authorization is finite and does not preapprove any delivery.
 
 The first adapter implements ReportDeliveryHTTP, with a persistent acceptance
 receiver for local verification. It does not configure a third-party provider,
-OAuth or external MCP connection. See the [implementation boundary](docs/source-boundary.md#connected-reports-and-automation)
+OAuth or external MCP connection. See the [implementation boundary](docs/source-boundary.md#connected-reports-and-schedules)
 for policy, expiry and uncertainty behavior.
+
+## Schedules
+
+**Schedules** binds a published agent version to a daily, weekly, once or fixed-interval rule in an
+IANA timezone. Each schedule carries one typed task:
+
+- **Unread messages** lists the acting member's unread customer conversations from the read cursor.
+  The list is queried and rendered by the platform; the model cannot invent or omit a conversation.
+- **Agent task** runs the saved instruction in a fresh conversation. The final answer is the
+  deliverable and must not ask a follow-up question.
+- **Workspace attention** lists conversations waiting for support or human ownership.
+
+Agents with the Schedules capability can list, create, pause, resume, revoke, run now, skip the next
+run and preview schedules for the member they are acting for. Workspace schedules require an owner
+or admin at creation and at every occurrence. Private schedules stay private to their owner.
+
+Delivery uses in-app notifications, email, and linked WhatsApp or Telegram member channels. A
+notification that is not acknowledged expires. Acknowledging a digest does not mark the
+conversations read.
+
+Report delivery uses the same schedule path. The agent's report delivery tool keeps its reviewed
+delivery step. See the [Schedules operations runbook](docs/operations/schedules.md) and
+[ADR 0006](docs/adr/0006-schedules-typed-tasks-and-notifications.md).
 
 ## Platform interface
 
@@ -234,7 +257,7 @@ identity provider; registration requires email verification. A signed, transacti
 return destination preserves internal application links through login.
 
 The workspace sidebar contains Agents, Inbox, Customers, Tasks, Knowledge, Connections,
-Automations and Settings. Creation exposes one customer-service offering with selectable
+Schedules and Settings. Creation exposes one customer-service offering with selectable
 responsibilities.
 The conditional appointment step binds an authorized Google or Microsoft calendar policy.
 Every runnable business agent opens with an agent-scoped menu: **Overview**, **Conversations**,
@@ -453,7 +476,7 @@ support hours defer updates to the next opening in the published timezone; missi
 unknown. The initial handoff alert is immediate regardless of hours.
 
 Assignment, takeover and unassignment preserve the waiting episode. An actual human reply,
-resolution, return to automation, a superseding handoff or channel revocation stops later waiting
+resolution, return to the agent, a superseding handoff or channel revocation stops later waiting
 work. Removing the published human-support capability also stops agent-initiated waiting work.
 Customer notices use a separate
 receipt and current ownership generation. They do not grant the agent ordinary replying or business
@@ -501,7 +524,7 @@ Rejected and unknown notification outcomes remain visible to authorized Inbox st
 
 The email contains a 30-minute one-use return link with its secret in the fragment. Exchange
 requires a valid same-deployment website session and grants access only to that conversation.
-Returning after staff explicitly resumes automation retains the execution conversation while
+Returning after staff explicitly returns control to the agent retains the execution conversation while
 checking the new session's scoped access. Evidence inheritance rechecks both session lineages,
 source policy and original grants. A shared email address does not authorize another customer.
 Revoking or changing the preference invalidates recovered-session access and future effects.
@@ -622,7 +645,7 @@ For scheduled report review and delivery, build the API first, then run:
 
 ```sh
 pnpm --filter @kasitek/agents build
-AGENTS_AUTOMATION_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
+AGENTS_SCHEDULE_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
   node --env-file-if-exists=.env --import tsx test/browser-fixture.ts
 ```
 
@@ -696,7 +719,7 @@ private MinIO fixture. Build the API first; the fixture starts its own UI. From 
 repository root:
 
 ```sh
-AGENTS_GITHUB_JOURNEY=1 AGENTS_AUTOMATION_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
+AGENTS_GITHUB_JOURNEY=1 AGENTS_SCHEDULE_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
   node --env-file=products/agents/api/.env \
   --import ./products/agents/api/node_modules/tsx/dist/loader.mjs \
   products/agents/api/test/browser-fixture.ts
@@ -720,7 +743,7 @@ prepared document and analysis runtimes and local MinIO binary are required. Fro
 the repository root:
 
 ```sh
-AGENTS_PUBLIC_REPOSITORY_JOURNEY=1 AGENTS_AUTOMATION_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
+AGENTS_PUBLIC_REPOSITORY_JOURNEY=1 AGENTS_SCHEDULE_LIVE=1 AGENTS_BROWSER_REAL_MODEL=1 \
   node --env-file=products/agents/api/.env \
   --import ./products/agents/api/node_modules/tsx/dist/loader.mjs \
   products/agents/api/test/browser-fixture.ts
@@ -735,7 +758,7 @@ verifies exact evidence quotes, a dated report
 with explicit gaps, isolated analysis, completed-read replay after restart and
 reviewed delivery recovery. It uses the approved free model and no provider token.
 
-For private Stash acceptance, use `AGENTS_STASH_JOURNEY=1` with the same automation
+For private Stash acceptance, use `AGENTS_STASH_JOURNEY=1` with the same schedule live
 and model flags. Supply `STASH_AGENT_KEY`, the explicitly approved project note or
 idea ID in `AGENTS_STASH_ACCEPTANCE_ITEM_ID`, and an exact first-passage quote in
 `AGENTS_STASH_ACCEPTANCE_EXPECT`. The two specialists use `get_item` and

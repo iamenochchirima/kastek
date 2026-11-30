@@ -39,6 +39,7 @@
     "control:runtime": "node --env-file-if-exists=.env --import tsx src/composition/rollout-runtime.ts"
   },
   "dependencies": {
+    "@date-fns/tz": "1.4.1",
     "@earendil-works/pi-ai": "1.1.0",
     "@fastify/cookie": "^11.1.2",
     "@kasitek-labs/contracts": "workspace:*",
@@ -51,6 +52,7 @@
     "@opentelemetry/resources": "2.10.0",
     "@opentelemetry/sdk-node": "0.221.0",
     "@restatedev/restate-sdk": "1.17.3",
+    "date-fns": "4.1.0",
     "fastify": "^5.4.0",
     "ipaddr.js": "2.5.0",
     "jose": "6.1.0",

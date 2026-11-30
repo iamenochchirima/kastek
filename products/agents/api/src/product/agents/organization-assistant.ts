@@ -106,7 +106,7 @@ export class OrganizationAssistantStore extends AuthorityStore {
     return this.transaction(async db => {
       let assistant = await ensureOrganizationAssistantInTransaction(db, { accountId, organizationId, pool: this.pool });
       if (assistant.state === "deleted") {
-        // Restore configuration only. Deleted deployments, automations and grants remain revoked.
+        // Restore configuration only. Deleted deployments, schedules and grants remain revoked.
         await db.query("UPDATE agents_platform.agents SET deleted_at=NULL,updated_at=now() WHERE organization_id=$1 AND id=$2", [organizationId, assistant.agentId]);
         assistant = await readAssistant(db, organizationId);
         await recordAssistantLifecycle(db,{organizationId,key:`restore:${assistant.agentId}:${Date.now()}`,action:"restored",channel:"app"});

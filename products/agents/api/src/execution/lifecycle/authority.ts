@@ -12,7 +12,7 @@ import { assertChannelCustomerAuthority } from "../admission/channel-authority";
 import { assertPublicSkillPolicy } from "../../capabilities/skills/public-policy";
 import { assertCurrentSkillPolicy } from "../../capabilities/skills/current-policy";
 import { loadBookingPolicy } from "../../workflows/booking/policy";
-import { assertAutomationAuthority } from "./automation-authority";
+import { assertScheduleAuthority } from "./schedule-authority";
 export { transaction } from "../../infrastructure/database";
 
 import type { Execution } from "../../contracts/execution";
@@ -107,9 +107,9 @@ async function assertBaseAuthorityForPurpose(db: Pool | PoolClient, execution: E
     }
     if (channelBindingSchema.parse(task.channel_binding).customerConversationId !== task.principal.participantId) throw new PlatformError("DEPLOYMENT_SCOPE_DENIED", 403, "Customer participant changed");
     await assertChannelCustomerAuthority(db, { organizationId: task.organization_id, principal: task.principal, agentId, versionId: task.version_id });
-  } else if(task.principal.kind==="automation")await assertAutomationAuthority(db,execution);
+  } else if(task.principal.kind==="schedule")await assertScheduleAuthority(db,execution);
   else if(task.parent_task_id && isCustomerPrincipal(task.principal)) { /* The ancestor validates the deployment, session and ownership generation. */ }
-  else throw new PlatformError("AUTOMATION_UNAVAILABLE", 403, "Automation execution is unavailable");
+  else throw new PlatformError("SCHEDULE_UNAVAILABLE", 403, "Scheduled execution is unavailable");
   if (isCustomerPrincipal(task.principal)) {
     if (configuration.memory.enabled || configuration.capabilities.sandbox.enabled || configuration.capabilities.workflows.enabled || configuration.tools.some(t => t.startsWith("memory."))) throw new PlatformError("DEPLOYMENT_SCOPE_DENIED",403,"Customer agents require public capabilities");
     await assertPublicSkillPolicy(db,task.organization_id,agentId,configuration.skillIds);

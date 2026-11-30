@@ -412,7 +412,7 @@ async function buildSnapshot(pool: Pool, taskId: string, step: number, working: 
       injectedBytes, nextOffset: selected.nextOffset, queryBytes: Buffer.byteLength(task.input, "utf8"),
     }).catch(() => undefined);
   }
-  const sharedSkills = task.product !== "agents" || task.principal.kind === "automation" || isCustomerPrincipal(task.principal);
+  const sharedSkills = task.product !== "agents" || task.principal.kind === "schedule" || isCustomerPrincipal(task.principal);
   if (config.skillIds.length && !sharedSkills && !recall) throw new PlatformError("MEMORY_READER_UNAVAILABLE", 503, "Memory reader is unavailable");
   const skills = !config.skillIds.length ? [] : sharedSkills ?
     await loadSkillRevisions(pool,task.organization_id,execution.agentId,config.skillIds,skillPackageCodec) :
@@ -511,7 +511,7 @@ async function buildSnapshot(pool: Pool, taskId: string, step: number, working: 
   const hasContinuation=continuation&&(continuation.checkpoint.operations.length||continuation.checkpoint.delegations.length||continuation.checkpoint.artifacts.length);
   const allowance=await executionAllowanceObservation(pool,execution);
   const historyArtifactsAvailable=recoveryTools.length>0&&Boolean(options.artifacts?.objects)&&protocolVersions.get("history.search")==="2"&&
-    ["human","automation"].includes(task.principal.kind)&&
+    ["human","schedule"].includes(task.principal.kind)&&
     Boolean((await pool.query("SELECT 1 FROM agents_platform.execution_grants WHERE id=$1 AND operations ? $2",[task.grant_id,"artifact.read"])).rowCount);
   const recoveryInstructions=sharedProtocol?sharedProtocolInstructions({
     delegationEnabled:config.capabilities.delegation.enabled,toolCalling:toolCalling&&modelTools.length>0,

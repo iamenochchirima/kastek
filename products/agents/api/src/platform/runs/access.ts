@@ -4,7 +4,7 @@ import { z } from "zod";
 import { canonicalJson, PlatformError, type AdmissionAuthority } from "../../contracts/contracts";
 import type { Account, TaskRecord } from "../../contracts/records";
 import { projectRecipientText, taskRecipientTextScope } from "../../execution/context/recipient-text";
-import { resolveAutomationOwner, resolveAutomationReviewer } from "../../execution/lifecycle/automation-authority";
+import { resolveScheduleOwner, resolveScheduleReviewer } from "../../execution/lifecycle/schedule-authority";
 
 /**
  * Run access projections shared by the HTTP transports. Composition supplies the stores and
@@ -44,8 +44,8 @@ export function createRunAccess(options: RunAccessPorts) {
     if (!root || canonicalJson(root.principal) !== canonicalJson(task.principal)) throw new PlatformError("NOT_FOUND", 404, "Task not found");
     let authority = humanAuthority(user, org, root.resource_id);
     let reviewOnly = false;
-    if (root.principal.kind === "automation") {
-      const owner = await resolveAutomationOwner(pool, org, root.principal), reviewer = await resolveAutomationReviewer(pool, org, root.id);
+    if (root.principal.kind === "schedule") {
+      const owner = await resolveScheduleOwner(pool, org, root.principal), reviewer = await resolveScheduleReviewer(pool, org, root.id);
       if (user.id !== owner && user.id !== reviewer) throw new PlatformError("NOT_FOUND", 404, "Task not found");
       reviewOnly = user.id !== owner;
       if (reviewOnly && task.parent_task_id) throw new PlatformError("NOT_FOUND", 404, "Task not found");

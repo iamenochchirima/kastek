@@ -3,9 +3,10 @@ import type { Configuration } from "./api";
 
 type Destination = "knowledge" | "general" | "tools" | "skills";
 
-export function PlatformCapabilities({ configuration, onConfigure }: {
+export function PlatformCapabilities({ configuration, onConfigure, onToggleSchedules }: {
   configuration: Configuration;
   onConfigure: (destination: Destination) => void;
+  onToggleSchedules?: () => void;
 }) {
   const selectedTools = configuration.connectedToolBindingIds?.length ?? 0;
   const knowledge = configuration.sourceRevisionIds?.length ?? 0;
@@ -21,7 +22,7 @@ export function PlatformCapabilities({ configuration, onConfigure }: {
     { name: "Delegation", status: delegation.enabled ? `${delegation.bindings.length} agents assigned` : "Off", destination: "general" },
     { name: "Workflows", status: workflows ? `${workflows} selected` : "None selected", destination: "tools" },
     { name: "Skills", status: skills ? `${skills} selected` : "None selected", destination: "skills" },
-    { name: "Schedules", status: "Unavailable" },
+    { name: "Schedules", status: configuration.capabilities.schedules.enabled ? "On" : "Off" },
     { name: "Code execution", status: "Unavailable", note: "Python analysis is configured in Behaviour." },
     { name: "Browser use", status: "Unavailable" },
   ];
@@ -30,7 +31,7 @@ export function PlatformCapabilities({ configuration, onConfigure }: {
     <div className="agent-capability-grid">{cards.map(card => <article className="agent-capability-card" key={card.name}>
       <div className="agent-capability-main"><h2>{card.name}</h2><span className="agent-capability-status">{card.status}</span></div>
       {card.note ? <p className="text-xs text-muted-foreground">{card.note}</p> : null}
-      {card.destination ? <div className="agent-capability-actions"><Button type="button" size="sm" variant="outline" onClick={() => onConfigure(card.destination!)}>Configure</Button></div> : null}
+      {card.name === "Schedules" && onToggleSchedules ? <div className="agent-capability-actions"><Button type="button" size="sm" variant="outline" onClick={onToggleSchedules}>{configuration.capabilities.schedules.enabled ? "Disable" : "Enable"}</Button></div> : card.destination ? <div className="agent-capability-actions"><Button type="button" size="sm" variant="outline" onClick={() => onConfigure(card.destination!)}>Configure</Button></div> : null}
     </article>)}</div>
   </section>;
 }

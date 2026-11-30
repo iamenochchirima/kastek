@@ -41,10 +41,10 @@ export function registerModelProviderDependencyRoutes(app: FastifyInstance, opti
           EXISTS(SELECT 1 FROM (SELECT a.draft->'model'->'selection' s UNION ALL
             SELECT v.configuration->'model'->'selection' FROM agents_platform.agent_versions v WHERE v.organization_id=$1 AND v.agent_id=a.id AND v.number=(SELECT max(number) FROM agents_platform.agent_versions WHERE agent_id=a.id)) selections WHERE ${depends}))
         UNION ALL
-        SELECT 'schedule:'||a.id,'schedule',a.id,a.name,a.revision,false,false FROM agents_platform.automations a
-          JOIN agents_platform.automation_revisions r ON r.automation_id=a.id AND r.revision=a.revision
-          JOIN agents_platform.automation_model_routes model_routes ON model_routes.automation_id=a.id AND model_routes.revision=a.revision AND model_routes.organization_id=a.organization_id
-          WHERE a.organization_id=$1 AND a.state<>'revoked' AND model_routes.routes->'primary'->'binding'->>'connectionId'=$2::text
+        SELECT 'schedule:'||s.id,'schedule',s.id,s.name,s.revision,false,false FROM agents_platform.schedules s
+          JOIN agents_platform.schedule_revisions r ON r.schedule_id=s.id AND r.revision=s.revision
+          JOIN agents_platform.schedule_model_routes model_routes ON model_routes.schedule_id=s.id AND model_routes.revision=s.revision AND model_routes.organization_id=s.organization_id
+          WHERE s.organization_id=$1 AND s.state<>'revoked' AND model_routes.routes->'primary'->'binding'->>'connectionId'=$2::text
       ) SELECT *, (SELECT count(*)::integer FROM dependencies) AS total FROM dependencies WHERE ($3::text IS NULL OR cursor>$3) ORDER BY cursor LIMIT 51`, [scope.organizationId, connectionId, cursor ?? null]);
       const page = result.rows.slice(0, 50);
       const active = (await db.query(`SELECT (count(DISTINCT t.task_id) FILTER (WHERE task.state<>'uncertain'))::integer AS count, (count(DISTINCT t.task_id) FILTER (WHERE task.state='uncertain'))::integer AS uncertain FROM agents_platform.task_model_routes t

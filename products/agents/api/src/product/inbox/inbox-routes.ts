@@ -19,6 +19,7 @@ export function inboxConversation(row: CustomerConversation) {
     createdAt: row.created_at, updatedAt: row.updated_at, agentName: (row as CustomerConversation & { agent_name?: string }).agent_name,
     agentAvatar: (row as CustomerConversation & { agent_avatar?: string }).agent_avatar,
     customerName: row.customer_name ?? null, customerContactId: row.customer_contact_id ?? null,
+    unreadCount: Number((row as CustomerConversation & { unread_count?: number }).unread_count ?? 0),
     ...(row.channel_available === undefined ? {} : { channelAvailable: row.channel_available }),
     lastMessage: row.last_message_body != null && row.last_message_author_kind && row.last_message_created_at
       ? { body: row.last_message_body, authorKind: row.last_message_author_kind, createdAt: row.last_message_created_at } : null };

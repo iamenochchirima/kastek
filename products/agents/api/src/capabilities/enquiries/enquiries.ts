@@ -31,7 +31,7 @@ export class EnquiryStore {
  constructor(readonly pool:Pool){}
  private async authority(db:PoolClient,taskId:string,operation="enquiry.submit"){
   const execution=await loadExecution(db,z.uuid().parse(taskId),true);await assertCurrentAuthority(db,execution);
-  if(execution.task.parent_task_id||execution.task.principal.kind==="automation")throw new PlatformError("ENQUIRY_SCOPE_DENIED",403,"Enquiry submission requires a conversation");
+  if(execution.task.parent_task_id||execution.task.principal.kind==="schedule")throw new PlatformError("ENQUIRY_SCOPE_DENIED",403,"Enquiry submission requires a conversation");
   const grant=(await db.query("SELECT operations FROM agents_platform.execution_grants WHERE id=$1",[execution.task.grant_id])).rows[0];
   if(!grant?.operations.includes(operation))throw new PlatformError("ENQUIRY_SCOPE_DENIED",403,"Enquiry submission is unavailable");
   return execution;

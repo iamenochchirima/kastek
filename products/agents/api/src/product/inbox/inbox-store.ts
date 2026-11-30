@@ -344,6 +344,18 @@ export class InboxStore {
         ORDER BY c.updated_at ${sort === "oldest" ? "ASC" : "DESC"},c.id ${sort === "oldest" ? "ASC" : "DESC"} LIMIT $9`, [scope.organizationId, filters.state ?? null, filters.agentId ?? null, filters.assigned ?? null, scope.accountId,
         anchor.snapshot, anchor.position || null, anchor.id || null, filters.limit + 1, filters.channel ?? null, filters.connectionId ?? null, search])).rows;
       const items = rows.slice(0, filters.limit), last = items.at(-1);
+      if (items.length) {
+        const counts = (await db.query(`SELECT m.conversation_id,count(*)::int AS unread
+          FROM agents_platform.customer_messages m
+          LEFT JOIN agents_platform.conversation_read_cursors rc ON rc.conversation_id=m.conversation_id AND rc.account_id=$2
+          LEFT JOIN agents_platform.membership_read_epochs re ON re.organization_id=$1 AND re.account_id=$2
+          WHERE m.conversation_id=ANY($3::uuid[]) AND m.author_kind='visitor'
+            AND m.sequence>coalesce(rc.last_seen_sequence,0)
+            AND m.created_at>coalesce(re.read_epoch_at,'epoch'::timestamptz)
+          GROUP BY m.conversation_id`, [scope.organizationId, scope.accountId, items.map((item) => item.id)])).rows;
+        const unread = new Map(counts.map((row) => [row.conversation_id, Number(row.unread)]));
+        for (const item of items) (item as CustomerConversation & { unread_count?: number }).unread_count = unread.get(item.id) ?? 0;
+      }
       for (const item of items) if (item.last_message_body != null) {
         if (item.last_message_author_kind === "assistant") {
           const candidate = { id: item.last_message_id, conversation_id: item.id, task_id: item.last_message_task_id, request_key: (item as unknown as {last_message_request_key:string}).last_message_request_key, body: item.last_message_body, ownership_generation: item.last_message_ownership_generation } as CustomerMessage;

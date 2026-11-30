@@ -10,3 +10,4 @@ Current decisions:
 - [0002: Per-member permission overrides](0002-member-permission-overrides.md)
 - [0003: Structured agent identity and separate knowledge states](0003-agent-identity-and-knowledge-states.md)
 - [0005: Knowledge is usable when attached](0005-knowledge-usable-when-attached.md)
+- [0006: Schedules use typed tasks and separate notifications](0006-schedules-typed-tasks-and-notifications.md)
