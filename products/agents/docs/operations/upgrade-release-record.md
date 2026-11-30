@@ -19,6 +19,9 @@ Post-release review date: after the owner approves and completes a production ro
 ## Release decisions
 
 - Production release, production migration and push are **not authorized** by this record.
+- The schedules and web-search branches were merged into local `main` on 2026-11-24. Nothing was
+  pushed, deployed or migrated in production. Merge verification: 103 API tests passed with 2
+  skipped, 6 browser checks passed, API and web builds passed, and the boundary check passed.
 - The 100-root/2-replica mixed load met its declared targets under both a worker restart and a
   provider limit; physical-call attribution matched every native operation. The measured
   limiting resource was API CPU, not the provider.
@@ -41,7 +44,7 @@ Change: Schedules capability and typed unread/workspace digests
 Owner: iamenochchirima
 Risk: high
 Affected services and user surfaces: Agents API, worker, standalone web UI, agent schedule tools
-Platform release version or release ID: branch feat/agents-schedules; no production release
+Platform release version or release ID: branch feat/agents-schedules, merged into local main at 5213b4af9; no production release
 API/schema/migration changes: schedules, revisions, occurrences, state, mutations, timer outbox, model routes, notifications, read cursors and preferences (168); read epochs (169); schedule model route columns (170); schedule execution principal (171); the legacy scheduler drop (172); accepted occurrence status (173); health views and member-removal pause (174); outcome reconciliation index (175); waiting-review status (176); workspace notification defaults (177); schedule rate limits and organization flag (178); member notification templates (179)
 Feature flag or rollout method: the Schedules capability per agent version; no production rollout without owner approval
 Analytics events and success metrics: schedule.created, schedule.updated, schedule.paused, schedule.resumed, schedule.revoked, schedule.expired, schedule.auto_paused, occurrence.accepted/waiting_review/completed/failed/skipped/blocked, notification.created/attempted/delivered/failed/uncertain/acknowledged/expired logs; no product analytics pipeline

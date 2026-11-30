@@ -28,6 +28,7 @@ export const capabilityRegistry: readonly CapabilityDefinition[] = [
   { id: "workflows", title: "Workflows", optional: true, availability: "available", summary: "Run assigned procedures with durable progress." },
   { id: "skills", title: "Skills", optional: true, availability: "available", summary: "Load assigned instructions and resources." },
   { id: "schedules", title: "Schedules", optional: true, availability: "deferred", summary: "Start runs at configured times." },
+  { id: "web", title: "Web search", optional: true, availability: "available", summary: "Search the public web with cited results." },
   { id: "code", title: "Code execution", optional: true, availability: "deferred", summary: "Run code in an isolated environment." },
   { id: "browser", title: "Browser use", optional: true, availability: "deferred", summary: "Interact with websites through a browser." },
 ] as const;
@@ -47,7 +48,7 @@ export const capabilityOperations: Readonly<Record<CapabilityId, readonly string
   tools: ["tools.invoke"], knowledge: ["knowledge.search", "knowledge.read"],
   memory: ["memory.search", "memory.read", "memory.propose"], handoff: ["channel.request_handoff"],
   delegation: ["agents.discover", "agents.delegate"], workflows: ["workflow.run"],
-  skills: ["skills.activate", "skills.read"], schedules: [], code: [], browser: [],
+  skills: ["skills.activate", "skills.read"], schedules: [], web: ["web.search"], code: [], browser: [],
 };
 
 /** Capabilities that must be enabled before another capability can run. */
