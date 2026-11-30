@@ -65,7 +65,7 @@ describe("public identity route cookies and recovery", () => {
       expect(completed.headers.location).toBe(target); expect(f.sessions()).toBe(1);
       expect(completed.cookies.filter(item => item.maxAge === 0)).toHaveLength(2);
       const replayed = await f.app.inject({ url: "/api/auth/callback?code=fixture&state=fixture", headers });
-      expect(replayed.headers.location).toBe("/login?error=expired"); expect(f.sessions()).toBe(1);
+      expect(replayed.headers.location).toBe("/auth-error?code=expired"); expect(f.sessions()).toBe(1);
       expect(replayed.cookies.filter(item => item.maxAge === 0)).toHaveLength(2);
     } finally { await f.app.close(); }
   });
@@ -88,7 +88,7 @@ describe("public identity route cookies and recovery", () => {
     const f = await fixture({ failBegin: true });
     try {
       const response = await f.app.inject("/api/auth/signup");
-      expect(response.headers.location).toBe("/login?error=unavailable");
+      expect(response.headers.location).toBe("/auth-error?code=unavailable");
       expect(response.cookies.filter(item => item.maxAge === 0)).toHaveLength(2);
       expect(f.sessions()).toBe(0);
     } finally { await f.app.close(); }

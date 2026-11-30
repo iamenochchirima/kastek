@@ -8,7 +8,7 @@ import { WebsiteChat } from "@/platform/website";
 import { SchedulesPage } from "@/platform/schedules";
 import { TaskPage } from "@/platform/task";
 import { Landing } from "@/platform/landing";
-import { Login, Signup } from "@/platform/login";
+import { AuthError, Login, Signup } from "@/platform/login";
 import { AgentDirectory, AgentWelcome } from "@/platform/agent-directory";
 import { TasksPage } from "@/platform/tasks";
 import { SettingsPage } from "@/platform/settings";
@@ -42,6 +42,7 @@ export const router = createBrowserRouter([
   { path: "/pricing", Component: PricingPage },
   { path: "/signup", Component: Signup },
   { path: "/login", Component: Login },
+  { path: "/auth-error", Component: AuthError },
   { path: "/app/oauth/consent", Component: McpConsent },
   { path: "/app/mcp/website-review", Component: McpWebsiteReview },
   { path: "/app/mcp/config-review", Component: McpConfigReview },

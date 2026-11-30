@@ -159,7 +159,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await pool?.end();
     if (admin) { await dropClosedTestDatabase(admin,databaseName); await admin.end(); }
   });
-  async function fixture(changes: Partial<AgentConfiguration> = {}, rootTokenLimit = 32000, sourceContent = "Opening hours. Open at nine.") {
+  async function fixture(changes: Partial<AgentConfiguration> = {}, rootTokenLimit = 32000, sourceContent = "Opening hours. Open at nine.", input = "What are the opening hours?") {
     provider = async () => reply(); calls.length = 0;
     const account = await store.ensureAccount({ issuer: "http://localhost:8080/realms/test", subject: randomUUID(), email: "fixture@example.com", displayName: "Owner" });
     const org = await store.createOrganization(account.id, "Harness fixture");
@@ -175,7 +175,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
       sourceRevisionIds: config.sourceRevisionIds, connectedToolBindingIds: config.connectedToolBindingIds, maxInputBytes: config.model.maxInputBytes, maxOutputTokens: config.model.maxOutputTokens,
       maxContextTokens: contextGrantCeiling(config), rootTokenLimit, expiresAt: new Date(Date.now() + 300_000).toISOString(), revokedAt: null };
     await store.createGrant({ accountId: account.id, grant });
-    const request = { authority, grantId: grant.id, versionId: version.id, requestKey: randomUUID(), input: "What are the opening hours?" };
+    const request = { authority, grantId: grant.id, versionId: version.id, requestKey: randomUUID(), input };
     const { task } = await store.admitTask(request);
     return { task, grant, request, account, org, agent, config, source,
       managed: { accountId: account.id, organizationId: org.id, agentId: agent.id },
@@ -211,6 +211,24 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     expect(result.state).toBe("completed"); expect(round).toBe(2);
     expect((await pool.query("SELECT state FROM agents_platform.private_model_continuations WHERE task_id=$1", [f.task.id])).rows).toEqual([{state:"completed"},{state:"completed"}]);
     expect((await pool.query("SELECT unknown_operations FROM agents_platform.root_model_accounts WHERE root_task_id=$1", [f.task.id])).rows[0].unknown_operations).toBe(0);
+  });
+  it("refuses when the knowledge source does not support an answer", async () => {
+    const f = await fixture({ tools: ["knowledge.search"], knowledge: { mode: "agentic" } }, 32000,
+      "Opening hours. Open at nine.", "What is the refund policy for damaged goods?");
+    let round = 0;
+    provider = async body => {
+      if (round++ === 0) return reply("", "tool_calls", [tool("knowledge_search", { query: "refund policy for damaged goods" }, "no-evidence-search")]);
+      const toolMessages = (body.messages ?? []).filter((message: { role?: string }) => message.role === "tool");
+      expect(toolMessages.length).toBeGreaterThan(0);
+      const observation = JSON.parse(String(toolMessages.at(-1)!.content));
+      expect(observation.outcome).toBe("no_evidence");
+      expect(observation.passages).toEqual([]);
+      expect(JSON.stringify(body.messages)).toContain("If the sources do not answer");
+      return reply("The knowledge base does not cover damaged-goods refunds.");
+    };
+    const result = await execute(f.task.id);
+    expect(result.state, JSON.stringify({state: result.state, error: result.error_code, disposition: result.disposition, output: result.output})).toBe("completed");
+    expect(result.output).toBe("The knowledge base does not cover damaged-goods refunds.");
   });
   it("waits durably for an exact connected-tool review, restarts, then sends once and retains authoritative evidence", async () => {
     const f=await fixture(); await execute(f.task.id); calls.length=0;

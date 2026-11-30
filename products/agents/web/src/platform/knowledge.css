@@ -1,16 +1,68 @@
-.knowledge-record { padding: .875rem .25rem; }
-.knowledge-record-main { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.knowledge-record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin-top: .3rem; color: var(--muted-foreground); font-size: .75rem; }
-.knowledge-status { display: inline-flex; align-items: center; gap: .375rem; }
-.knowledge-status::before { content: ''; width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; }
-.knowledge-status[data-status="Ready"] { color: var(--success); }
-.knowledge-status[data-status="Import failed"], .knowledge-status[data-status="Awaiting approval"] { color: var(--warning); }
-.knowledge-review { display: inline-flex; align-items: center; gap: .375rem; color: var(--warning); }
-.knowledge-review::before { content: ''; width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; }
-.knowledge-review.is-overdue { color: var(--destructive); }
-.knowledge-record-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
-.knowledge-record > details { margin-top: .75rem; }
-@media (max-width: 640px) {
-  .knowledge-record-main { align-items: flex-start; flex-direction: column; gap: .5rem; }
-  .knowledge-record-actions { justify-content: flex-start; margin-left: 2.85rem; }
+.knowledge-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .625rem;
+  margin-bottom: 1rem;
+}
+
+.knowledge-search {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 0 .625rem;
+  border: 1px solid var(--input);
+  border-radius: .375rem;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+
+.knowledge-search:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.knowledge-search input {
+  width: 100%;
+  min-width: 0;
+  height: 2.125rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.knowledge-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.knowledge-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.knowledge-filter {
+  height: 2.25rem;
+  max-width: 100%;
+  padding: 0 .625rem;
+  border: 1px solid var(--border);
+  border-radius: .375rem;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: .8125rem;
+}
+
+.knowledge-empty-filtered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  padding-block: 2rem;
+  color: var(--muted-foreground);
+  font-size: .875rem;
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PlatformError } from "../../contracts/contracts";
 import { transaction } from "../../infrastructure/database";
 import { assertEmbeddingVector } from "./knowledge";
+import { queryTerms, rerankCandidates, RERANK_PROFILE } from "./rerank";
 
 export interface RetrievalScope { organizationId: string; versionId: string; sourceRevisionIds: string[] }
 export type RetrievalProfile = { kind: "lexical-v1" } | { kind: "hybrid-v1"; embeddingRelease: string; queryVector: number[] };
@@ -11,9 +12,9 @@ export interface RetrievalHit { chunkId: string; sourceId: string; revisionId: s
   sectionId: string | null; sectionOrdinal: number | null; sectionPart: number | null; headingPath: string | null }
 /** Sections are returned whole: a hit list is a section list, not a window list. */
 export const RETRIEVAL_PROFILE = Object.freeze({ fusionK: 60, candidatesPerMethod: 20, candidateChunks: 40, maxSections: 4, maxPassages: 8,
-  maxBytes: 8192, perSectionBytes: 4096, maxHits: 5, semanticMinSimilarity: 0.5, version: "hybrid-rrf60-v2" });
+  maxBytes: 8192, perSectionBytes: 4096, maxHits: 5, semanticMinSimilarity: 0.5, rerank: RERANK_PROFILE.version, version: "hybrid-rrf60-rerank-v1" });
 
-interface CandidateRow { id: string; revision_id: string; rank_score: number; section_id: string | null; section_ordinal: number | null;
+interface CandidateRow { id: string; revision_id: string; rank_score: number; content: string; section_id: string | null; section_ordinal: number | null;
   parent_ordinal: number | null; heading_path: string | null; part: number | null; chars: number | null; parent_chars: number | null }
 
 const sectionKey = (revisionId: string, ordinal: number) => `${revisionId}:${ordinal}`;
@@ -29,7 +30,7 @@ export class KnowledgeRetrieval {
     return transaction(this.pool, async db => {
       await db.query("SELECT id FROM agents_platform.organizations WHERE id=$1 FOR SHARE", [scope.organizationId]);
       await authorize(db);
-      const params: unknown[] = [scope.organizationId, scope.versionId, scope.sourceRevisionIds, query];
+      const params: unknown[] = [scope.organizationId, scope.versionId, scope.sourceRevisionIds, query, queryTerms(query)];
       const scoped = `WITH eligible AS MATERIALIZED (
         SELECT c.*,s.id AS source_id,s.generation,s.title,r.acquired_at,r.embedding_release
         FROM agents_platform.source_chunks c
@@ -41,15 +42,23 @@ export class KnowledgeRetrieval {
       ), lexical_query AS (
         SELECT string_agg(quote_literal(term),' | ')::tsquery AS expression
         FROM unnest(tsvector_to_array(to_tsvector('english',$4))) AS terms(term)
+      ), simple_query AS (
+        SELECT string_agg(quote_literal(term),' | ')::tsquery AS expression
+        FROM unnest($5::text[]) AS terms(term)
       ), lexical_candidates AS (
-        SELECT id,ts_rank_cd(search_document,q.expression) AS score FROM eligible CROSS JOIN lexical_query q
-        WHERE search_document @@ q.expression
+        SELECT id,greatest(ts_rank_cd(search_document,q.expression),ts_rank_cd(search_document_simple,s.expression)) AS score
+        FROM eligible CROSS JOIN lexical_query q CROSS JOIN simple_query s
+        WHERE search_document @@ q.expression OR search_document_simple @@ s.expression
         ORDER BY score DESC,id LIMIT 20
       ), lexical AS (SELECT id,row_number() OVER(ORDER BY score DESC,id) AS rank FROM lexical_candidates)`;
       const headingBoost = `CROSS JOIN LATERAL (SELECT CASE WHEN sec.heading_path IS NULL THEN 0::float8 ELSE
-        0.05 * (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))) t(term)
-          WHERE to_tsvector('english',sec.heading_path) @@ to_tsquery('english',t.term))::float8
-        / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4)))))::float8 END AS boost) hb`;
+        0.05 * greatest(
+          (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))) t(term)
+            WHERE to_tsvector('english',sec.heading_path) @@ to_tsquery('english',t.term))::float8
+            / greatest(1,(SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',$4))))),
+          (SELECT count(*) FROM unnest($5::text[]) t(term)
+            WHERE to_tsvector('simple',sec.heading_path) @@ to_tsquery('simple',t.term))::float8
+            / greatest(1,(SELECT count(*) FROM unnest($5::text[])))) END AS boost) hb`;
       let sql: string;
       if (profile.kind === "hybrid-v1") {
         params.push(profile.embeddingRelease, `[${profile.queryVector.join(",")}]`, RETRIEVAL_PROFILE.semanticMinSimilarity);
@@ -63,15 +72,15 @@ export class KnowledgeRetrieval {
             WHERE c.revision_id=r.id AND (e.chunk_id IS NULL OR e.embedding_release<>$4)))`, [scope.organizationId, scope.versionId, scope.sourceRevisionIds, profile.embeddingRelease])).rows[0];
         if (Number(available.missing)) throw new PlatformError("RETRIEVAL_BACKEND_UNAVAILABLE", 503, "The selected knowledge index is unavailable");
         sql = `${scoped}, semantic_candidates AS (
-          SELECT c.id,(e.embedding <=> $6::public.vector) AS distance FROM eligible c
+          SELECT c.id,(e.embedding <=> $7::public.vector) AS distance FROM eligible c
           JOIN agents_platform.chunk_embeddings e ON e.chunk_id=c.id AND e.organization_id=c.organization_id
-          WHERE e.embedding_release=$5 AND c.embedding_release=$5 AND (e.embedding <=> $6::public.vector)<=1-$7::double precision
+          WHERE e.embedding_release=$6 AND c.embedding_release=$6 AND (e.embedding <=> $7::public.vector)<=1-$8::double precision
           ORDER BY distance,c.id LIMIT 20
         ), semantic AS (SELECT id,row_number() OVER(ORDER BY distance,id) AS rank FROM semantic_candidates),
         fused AS (SELECT id,sum(score) AS score FROM (
           SELECT id,1.0/(60+rank) AS score FROM lexical UNION ALL SELECT id,1.0/(60+rank) AS score FROM semantic
         ) candidates GROUP BY id)
-        SELECT c.id,c.revision_id,f.score + hb.boost AS rank_score,
+        SELECT c.id,c.revision_id,c.content,f.score + hb.boost AS rank_score,
           sec.id AS section_id,sec.ordinal AS section_ordinal,sec.parent_ordinal,sec.heading_path,sec.part,sec.chars,
           par.chars AS parent_chars
         FROM fused f JOIN eligible c ON c.id=f.id
@@ -84,7 +93,7 @@ export class KnowledgeRetrieval {
         ${headingBoost}
         ORDER BY rank_score DESC,c.id LIMIT ${RETRIEVAL_PROFILE.candidateChunks}`;
       } else sql = `${scoped}
-        SELECT c.id,c.revision_id,1.0/(60+l.rank) + hb.boost AS rank_score,
+        SELECT c.id,c.revision_id,c.content,1.0/(60+l.rank) + hb.boost AS rank_score,
           sec.id AS section_id,sec.ordinal AS section_ordinal,sec.parent_ordinal,sec.heading_path,sec.part,sec.chars,
           par.chars AS parent_chars
         FROM lexical l JOIN eligible c ON c.id=l.id
@@ -97,11 +106,13 @@ export class KnowledgeRetrieval {
         ${headingBoost}
         ORDER BY rank_score DESC,c.id LIMIT ${RETRIEVAL_PROFILE.candidateChunks}`;
       const candidates = (await db.query(sql, params)).rows as CandidateRow[];
+      const ordered = rerankCandidates(query, candidates.map(row => ({ ...row, text: row.content,
+        headingPath: row.heading_path, fusedScore: Number(row.rank_score) })));
       const leafScore = new Map<string, number>(), leafParent = new Map<string, string | null>(), parentFits = new Map<string, boolean>();
-      for (const row of candidates) {
+      for (const row of ordered) {
         if (!row.section_id || row.section_ordinal === null) continue;
         const key = sectionKey(row.revision_id, row.section_ordinal);
-        leafScore.set(key, Math.max(leafScore.get(key) ?? 0, Number(row.rank_score)));
+        leafScore.set(key, Math.max(leafScore.get(key) ?? 0, row.rerankScore));
         const parent = row.parent_ordinal === null ? null : sectionKey(row.revision_id, row.parent_ordinal);
         leafParent.set(key, parent);
         if (parent) {
@@ -124,7 +135,7 @@ export class KnowledgeRetrieval {
       }
       const chosen = [...selected.entries()].sort((left, right) => right[1] - left[1]).slice(0, RETRIEVAL_PROFILE.maxSections);
       if (!chosen.length) {
-        const ids = candidates.slice(0, RETRIEVAL_PROFILE.maxHits).map(row => row.id);
+        const ids = ordered.slice(0, RETRIEVAL_PROFILE.maxHits).map(row => row.id);
         if (!ids.length) return [];
         const rows = (await db.query(`SELECT c.id,r.source_id,c.revision_id,src.generation,src.title,
             c.start_offset,c.end_offset,c.page,c.content,c.content_digest,r.acquired_at
@@ -133,7 +144,7 @@ export class KnowledgeRetrieval {
           JOIN agents_platform.sources src ON src.id=r.source_id AND src.organization_id=r.organization_id
           WHERE c.organization_id=$1 AND c.id=ANY($2::uuid[])`, [scope.organizationId, ids])).rows;
         const order = new Map(ids.map((id, index) => [id, index]));
-        const score = new Map(candidates.map(row => [row.id, Number(row.rank_score)]));
+        const score = new Map(ordered.map(row => [row.id, row.rerankScore]));
         return rows.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0)).map(row => ({
           chunkId: row.id, sourceId: row.source_id, revisionId: row.revision_id, sourceGeneration: Number(row.generation),
           title: row.title, start: Number(row.start_offset), end: Number(row.end_offset),

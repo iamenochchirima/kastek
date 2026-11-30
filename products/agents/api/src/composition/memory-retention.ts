@@ -2,6 +2,7 @@ import { Pool } from "pg";
 import { databasePoolOptions } from "../infrastructure/pool-policy";
 import { purgeMemoryRevisionContent } from "../platform/memory";
 import { expireInactiveConversations } from "../platform/memory";
+import { pruneKnowledgeGaps } from "../platform/knowledge/gaps";
 
 export async function runMemoryRetention(pool: Pool, signal: AbortSignal): Promise<void> {
   while (!signal.aborted) {
@@ -11,6 +12,8 @@ export async function runMemoryRetention(pool: Pool, signal: AbortSignal): Promi
     if (changed) console.info(JSON.stringify({service:"agents-memory-retention",event:"cleanup.completed",revisionBodies:changed}));
     try { await expireInactiveConversations(pool); }
     catch { console.error(JSON.stringify({service:"agents-memory-retention",event:"conversation_expiry.retry",code:"CONVERSATION_RETENTION_PENDING"})); }
+    try { const pruned = await pruneKnowledgeGaps(pool); if (pruned) console.info(JSON.stringify({service:"agents-memory-retention",event:"knowledge_gaps.pruned",rows:pruned})); }
+    catch { console.error(JSON.stringify({service:"agents-memory-retention",event:"knowledge_gaps.retry",code:"KNOWLEDGE_GAP_RETENTION_PENDING"})); }
     if (!signal.aborted) await new Promise<void>(resolve => {
       const done = () => { clearTimeout(timer); signal.removeEventListener("abort",done); resolve(); };
       const timer = setTimeout(done,changed ? 1000 : 60_000); signal.addEventListener("abort",done,{once:true});
