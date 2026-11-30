@@ -884,7 +884,8 @@ export function createBusinessWorkflow(pool: Pool, options: BusinessOptions, run
           const retrieved = await operation<KnowledgeObservation>(ctx, pool, taskId, { id, kind: "tool", name: "knowledge.search", request: { query },
             reservedTokens: 0, reservedMs: 90000, retrySafe: true, maxResultBytes: 8192 }, async () => {validateBuiltinArguments("knowledge.initial",{query});return { value: await knowledge!.search(taskId, id, query) as KnowledgeObservation, tokens: 0 };});
           if (!retrieved.ok) throw new PlatformError(retrieved.code, 409, "Initial knowledge retrieval is unavailable");
-          validateBuiltinResult("knowledge.initial",retrieved.value);
+          const initialToolVersion = initial.toolBindings.find(binding => binding.name === "knowledge.initial")?.version;
+          validateBuiltinResult("knowledge.initial", retrieved.value, initialToolVersion);
           initialKnowledge = capKnowledge(retrieved.value, route.definition.policy.maxKnowledgeTokens);
           }
         }

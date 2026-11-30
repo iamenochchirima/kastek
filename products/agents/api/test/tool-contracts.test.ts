@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { toolDescriptor } from "../src/capabilities/tool-descriptors";
 import { builtinContract, capabilityContractMetadata, validateBuiltinArguments, validateBuiltinResult } from "../src/capabilities/tool-contracts";
 import { BOOKING_REQUIREMENTS, verifyBookingReceipt } from "../src/contracts/workflows";
-import {toolsFor} from "../src/capabilities/tools";
+import { assertPublishedTools, publishedToolBindings, toolsFor } from "../src/capabilities/tools";
+import { compilePublishedComposition } from "../src/execution/programs/publication";
+import { assertComposition } from "../src/execution/programs/composition";
 import {defaultBusinessConfiguration} from "../src/contracts/contracts";
 import { requestDigest } from "../src/contracts/contracts";
 
@@ -18,8 +20,8 @@ describe("executable built-in capability contracts",()=>{
   });
   it("reuses only immutable built-in JSON metadata while preserving every published descriptor digest",()=>{
     const originalDigests={
-      "knowledge.initial": "72fcb329441eee479caf43472abc688b998ca4c8bd730703845b0b2a9cd58fa2",
-      "knowledge.search": "b4690a3e7b57466ad58eb6631a1cf3cb2e8c0eb696e7e303f146a1c9f41e3c95",
+      "knowledge.initial": "9ae36d4508466543d9adf9a4c3bac8d415430caac155b05ad7838f7d31f6469c",
+      "knowledge.search": "877af54e1daadd39713922fc6529c1be3ee71db3e7dd5387fb61807c4dd15035",
       "knowledge.read": "26b7c53a8d61e14e02ba0217ae87d63689ff0379911319447ef60002eb46d3eb",
       "memory.search": "82d37a42b41c733c9a8c986e050a94bd35ecff7859a0ecfd010a324255517e55",
       "memory.propose": "d5c6c71a23c4a81a65fa3cd222702cbe4ad2a04e276878ebf4a1f2b31998a8e0",
@@ -41,6 +43,11 @@ describe("executable built-in capability contracts",()=>{
       expect(requestDigest(toolDescriptor(name))).toBe(digest);
       expect(Object.isFrozen(contract.input)).toBe(false);expect(Object.isFrozen(contract.output)).toBe(false);
     }
+    expect(requestDigest(toolDescriptor("knowledge.initial",false,"1"))).toBe("72fcb329441eee479caf43472abc688b998ca4c8bd730703845b0b2a9cd58fa2");
+    expect(requestDigest(toolDescriptor("knowledge.search",false,"1"))).toBe("b4690a3e7b57466ad58eb6631a1cf3cb2e8c0eb696e7e303f146a1c9f41e3c95");
+    expect(validateBuiltinResult("knowledge.search",{profile:"lexical-v1",passages:[],omitted:0},"1")).toEqual({profile:"lexical-v1",passages:[],omitted:0});
+    expect(()=>validateBuiltinResult("knowledge.search",{profile:"lexical-v1",passages:[],omitted:0,outcome:"no_evidence",topScore:null},"1")).toThrowError(expect.objectContaining({code:"CAPABILITY_RESULT_INVALID"}));
+    expect(validateBuiltinResult("knowledge.search",{profile:"lexical-v1",passages:[],omitted:0,outcome:"no_evidence",topScore:null},"2")).toEqual({profile:"lexical-v1",passages:[],omitted:0,outcome:"no_evidence",topScore:null});
     expect(()=>capabilityContractMetadata("__proto__")).toThrowError(expect.objectContaining({code:"CAPABILITY_RELEASE_UNAVAILABLE"}));
     expect(()=>capabilityContractMetadata("unknown")).toThrowError(expect.objectContaining({code:"CAPABILITY_RELEASE_UNAVAILABLE"}));
   });
@@ -71,6 +78,20 @@ describe("executable built-in capability contracts",()=>{
     expect(()=>validateBuiltinResult("memory.propose",{candidateId:randomUUID(),status:"accepted"})).toThrowError(expect.objectContaining({code:"CAPABILITY_RESULT_INVALID"}));
     expect(()=>validateBuiltinResult("memory.propose",{candidateId:randomUUID(),status:"pending_review",authorization:"Bearer private"})).toThrow();
     expect(()=>validateBuiltinResult("agents.delegate",{children:[{taskId:"imagined",state:"completed",output:"Looks done"}],partial:false})).toThrow();
+  });
+  it("preserves pinned v1 knowledge and handoff bindings across publication and composition checks",()=>{
+    const config={...defaultBusinessConfiguration(),program:{id:"grounded-conversation" as const,version:"1" as const},sourceRevisionIds:[randomUUID()],tools:["knowledge.search","knowledge.read","channel.request_handoff"] as const};
+    const current=publishedToolBindings({...config,tools:[...config.tools]});
+    expect(current.find(b=>b.name==="knowledge.initial")?.version).toBe("2");
+    expect(current.find(b=>b.name==="knowledge.search")?.version).toBe("2");
+    expect(current.find(b=>b.name==="channel.request_handoff")).toEqual({name:"channel.request_handoff",version:"1",digest:"ca9283b0132d608e062eebb6ed60e6eb3abced7a5d0a3f389c1f9e0d8074d618"});
+    const v1Versions=new Map([["knowledge.initial","1"],["knowledge.search","1"]]);
+    const v1Bindings=publishedToolBindings({...config,tools:[...config.tools]},false,v1Versions);
+    expect(v1Bindings.find(b=>b.name==="knowledge.initial")).toEqual({name:"knowledge.initial",version:"1",digest:"5e30e9eb0c549da0d6dab0cc8843a0f922cf3f94151ac0ebfb05579212bbd768"});
+    expect(v1Bindings.find(b=>b.name==="knowledge.search")).toEqual({name:"knowledge.search",version:"1",digest:"c3716c9e5655f06b32c52e7afc5471db365b99e3889481f27f5436c2bc80440b"});
+    expect(()=>assertPublishedTools({...config,tools:[...config.tools]},v1Bindings)).not.toThrow();
+    const published=compilePublishedComposition({...config,tools:[...config.tools]},[],undefined,v1Bindings);
+    expect(()=>assertComposition(published,compilePublishedComposition({...config,tools:[...config.tools]},[],undefined,v1Bindings))).not.toThrow();
   });
 });
 

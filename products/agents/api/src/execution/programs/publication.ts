@@ -11,7 +11,7 @@ import { PROTOCOL_TOOL_NAMES, type PublishedToolBinding } from "../../capabiliti
 export function compilePublishedComposition(configuration: AgentConfiguration, connectedBindings: readonly CapabilityBinding[], pinnedRuntime?: {release:string;workflow:string},
   acceptedBindings?: readonly PublishedToolBinding[], procedureDefinitions?: ReadonlyMap<string, ProcedureDefinition>) {
   const shared = pinnedRuntime === undefined || pinnedRuntime.release === SHARED_HARNESS_RELEASE;
-  const versions = acceptedBindings === undefined ? shared ? undefined : new Map([["agents.result",pinnedRuntime!.release==="product-capabilities-v13"?"1":"2"],["memory.search","1"],["memory.propose","1"]])
+  const versions = acceptedBindings === undefined ? shared ? undefined : new Map([["agents.result",pinnedRuntime!.release==="product-capabilities-v13"?"1":"2"],["memory.search","1"],["memory.propose","1"],["knowledge.initial","1"],["knowledge.search","1"]])
     : new Map(acceptedBindings.map(binding=>[binding.name,binding.version]));
   const includeProtocol = shared && (acceptedBindings === undefined || PROTOCOL_TOOL_NAMES.some(name=>versions!.has(name)));
   return compileComposition(configuration.program, configuration, {

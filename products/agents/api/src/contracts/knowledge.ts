@@ -17,8 +17,8 @@ export interface KnowledgeObservation {
   passages: KnowledgeSnippet[];
   omitted: number;
   /** Whether the retrieved evidence is strong enough to answer from. */
-  outcome: "supported" | "no_evidence";
-  topScore: number | null;
+  outcome?: "supported" | "no_evidence";
+  topScore?: number | null;
 }
 
 /** Retrieval surface execution depends on. The platform knowledge runtime implements it. */

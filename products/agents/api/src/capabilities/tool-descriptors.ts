@@ -46,8 +46,8 @@ const descriptors: readonly Omit<ToolDescriptor,"inputSchema"|"outputSchema"|"re
   {name:"support.request_handoff_v2",version:"1",effect:"channel_control",maxDurationMs:30000,maxResultBytes:8192,retry:"idempotent_receipt",cancel:"stop_admission"},
   {name:"support.get_status_v2",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
   {name:"support.get_status",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
-  {name:"knowledge.initial",version:"1",effect:"read",maxDurationMs:90000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
-  {name:"knowledge.search",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
+  {name:"knowledge.initial",version:"2",effect:"read",maxDurationMs:90000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
+  {name:"knowledge.search",version:"2",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
   {name:"knowledge.read",version:"1",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
   {name:"memory.search",version:"3",effect:"read",maxDurationMs:30000,maxResultBytes:8192,retry:"safe_read",cancel:"stop_admission"},
   {name:"memory.read",version:"2",effect:"read",maxDurationMs:30000,maxResultBytes:65536,retry:"safe_read",cancel:"stop_admission"},
@@ -74,7 +74,7 @@ export function toolDescriptor(name:string,legacyAdaptive=false,acceptedVersion?
   const currentVersion=!legacyAdaptive&&["agents.start","agents.followup"].includes(name)?"4":name==="agents.result"&&!legacyAdaptive?"3":!legacyAdaptive&&["agents.status","work.inspect"].includes(name)?"2":descriptor.version;
   const version=acceptedVersion??currentVersion;
   const supported=version===currentVersion||["tools.discover","tools.load"].includes(name)&&version==="2"||name==="agents.result"&&version==="2"||["agents.start","agents.followup"].includes(name)&&["1","2","3"].includes(version)||
-    ["tools.discover","tools.load","history.read","history.search","skills.activate","skills.read"].includes(name)&&version==="1"||
+    ["tools.discover","tools.load","history.read","history.search","skills.activate","skills.read","knowledge.initial","knowledge.search"].includes(name)&&version==="1"||
     name==="memory.search"&&["1","2"].includes(version)||["memory.read","memory.propose"].includes(name)&&version==="1";
   if(!supported)return undefined;
   return{...descriptor,version:version as ToolDescriptor["version"],...(!legacyAdaptive&&name==="agents.result"&&version==="3"?{maxResultBytes:65536}:{}),
