@@ -11,7 +11,7 @@ export function operationsForConfiguration(c: AgentConfiguration, staff = false)
     ...(c.capabilities.businessActions.enabled ? ["booking.read" as const, ...(c.capabilities.businessActions.permittedOperations.includes("calendar.book") ? ["booking.execute" as const] : [])] : []),
     ...(c.capabilities.delegation.enabled ? ["delegation.execute"] as const : []), ...(c.capabilities.sandbox.enabled ? ["sandbox.execute"] as const : []),
     ...((c.capabilities.sandbox.enabled || c.capabilities.workflows.enabled) ? ["artifact.read", "artifact.write"] as const : []),
-    ...(c.capabilities.workflows.enabled ? ["effect.deliver"] as const : []), ...(connectedToolAuthorityIds(c).length ? ["connected.read", "connected.execute"] as const : []),
+    ...(c.capabilities.workflows.enabled ? ["effect.deliver"] as const : []), ...(c.capabilities.web?.enabled ? ["web.read"] as const : []), ...(connectedToolAuthorityIds(c).length ? ["connected.read", "connected.execute"] as const : []),
     ...(c.tools.includes("channel.request_handoff") ? ["channel.handoff"] as const : []),
     ...(c.capabilities.schedules?.enabled ? ["schedule.read", "schedule.write", "schedule.run"] as const : [])];
 }

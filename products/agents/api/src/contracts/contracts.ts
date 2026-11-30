@@ -60,6 +60,9 @@ export const businessCapabilitiesSchema = z.strictObject({
       .refine((values) => new Set(values).size === values.length, "Choose each task kind once")
       .default(["agent_prompt", "unread_digest"]),
   })]).default({ enabled: false }),
+  web: z.discriminatedUnion("enabled", [unavailableCapability, z.strictObject({ enabled: z.literal(true),
+    allowedDomains: z.array(z.string().trim().min(1).max(253)).max(20).optional(),
+    blockedDomains: z.array(z.string().trim().min(1).max(253)).max(20).optional() })]).optional(),
 });
 
 function collectConnectedToolAuthorityIds(configuration: { connectedToolBindingIds: string[];
@@ -155,7 +158,7 @@ export function defaultBusinessConfiguration(): AgentConfiguration {
     memory: { enabled: false }, context: { mode:"automatic" }, tools: [], skillIds: [],
     capabilities: {
       delegation: { enabled: false }, sandbox: { enabled: false }, businessActions: { enabled: false },
-      workflows: { enabled: false }, schedules: { enabled: false },
+      workflows: { enabled: false }, schedules: { enabled: false }, web: { enabled: false },
     },
   };
 }
@@ -192,7 +195,7 @@ export const executionGrantSchema = z.strictObject({
   principal: principalSchema,
   applicationCredentialId: z.uuid().nullable().default(null),
   versionId: z.uuid(),
-  operations: z.array(z.enum(["knowledge.read", "model.reply", "memory.read", "memory.propose", "delegation.execute", "sandbox.execute", "artifact.read", "artifact.write", "effect.deliver", "connected.read", "connected.execute", "channel.handoff", "skill.read", "booking.read", "booking.execute", "product.read", "product.write", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.read", "records.write", "tasks.read", "tasks.cancel", "schedule.read", "schedule.write", "schedule.run"])).min(1).max(32),
+  operations: z.array(z.enum(["knowledge.read", "model.reply", "memory.read", "memory.propose", "delegation.execute", "sandbox.execute", "artifact.read", "artifact.write", "effect.deliver", "connected.read", "connected.execute", "channel.handoff", "skill.read", "booking.read", "booking.execute", "product.read", "product.write", "enquiry.submit", "enquiry.read", "enquiry.amend", "records.read", "records.write", "tasks.read", "tasks.cancel", "schedule.read", "schedule.write", "schedule.run", "web.read"])).min(1).max(32),
   sourceRevisionIds: z.array(z.uuid()).max(20).default([]), connectedToolBindingIds: z.array(z.uuid()).max(8).default([]),
   maxInputBytes: storagePositiveInteger,
   maxOutputTokens: storagePositiveInteger,
@@ -243,6 +246,7 @@ export function assertGrantAuthority(
       (configuration.capabilities.sandbox.enabled && (!grant.operations.includes("sandbox.execute") || !grant.operations.includes("artifact.read") || !grant.operations.includes("artifact.write"))) ||
       (configuration.capabilities.workflows.enabled && (!grant.operations.includes("effect.deliver") || !grant.operations.includes("artifact.read") || !grant.operations.includes("artifact.write"))) ||
       (configuration.capabilities.enquiries?.enabled && !grant.operations.includes("enquiry.submit")) ||
+      (configuration.capabilities.web?.enabled && !grant.operations.includes("web.read")) ||
       (configuration.tools.includes("channel.request_handoff") && !grant.operations.includes("channel.handoff")) ||
       (configuration.memory.enabled && (!grant.operations.includes("memory.read") || !grant.operations.includes("memory.propose")))) {
     throw new PlatformError("GRANT_CAPABILITY_DENIED", 403, "Execution exceeds the authorized capabilities or limits");
