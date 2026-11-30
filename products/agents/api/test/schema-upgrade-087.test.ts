@@ -40,4 +40,45 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     await expect(setupPlatformSchema(pool)).rejects.toThrow("Unsupported Agents platform schema");
     expect((await pool.query("SELECT value FROM agents_platform.upgrade_sentinel")).rows).toEqual([{value:"preserved"}]);
   });
+
+  it("upgrades from the schedules and web-search lineage (without 168-171 comments/knowledge)", async () => {
+    const branchDb = `agents_upgrade_branch_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE DATABASE "${branchDb}"`);
+    const url = new URL(databaseUrl!);
+    url.pathname = `/${branchDb}`;
+    const branchPool = new Pool({ connectionString: url.href });
+    try {
+      const directory = join(__dirname, "../schema");
+      const files = (await readdir(directory)).filter(name => /^\d+_[a-z_]+\.sql$/.test(name)).sort();
+      const missing = new Set([
+        "168_channel_comments.sql",
+        "169_comment_auto_replies.sql",
+        "170_knowledge_multilingual_lexical.sql",
+        "171_knowledge_gaps.sql",
+      ]);
+      const branchFiles = files.filter(name => !missing.has(name));
+      const previous = (await Promise.all(branchFiles.map(file => readFile(join(directory, file), "utf8")))).join("\n");
+      await branchPool.query(previous);
+      await branchPool.query("CREATE TABLE agents_platform.schema_version (version text PRIMARY KEY, checksum text NOT NULL)");
+      await branchPool.query(
+        "INSERT INTO agents_platform.schema_version VALUES ('001_platform', $1)",
+        [createHash("sha256").update(previous).digest("hex")],
+      );
+      await setupPlatformSchema(branchPool);
+      await setupPlatformSchema(branchPool);
+      const current = (await Promise.all(files.map(file => readFile(join(directory, file), "utf8")))).join("\n");
+      expect((await branchPool.query("SELECT checksum FROM agents_platform.schema_version")).rows[0].checksum).toBe(
+        createHash("sha256").update(current).digest("hex"),
+      );
+      expect((await branchPool.query("SELECT to_regclass('agents_platform.channel_comments') AS name")).rows[0].name).toBe(
+        "agents_platform.channel_comments",
+      );
+      expect((await branchPool.query("SELECT to_regclass('agents_platform.knowledge_gaps') AS name")).rows[0].name).toBe(
+        "agents_platform.knowledge_gaps",
+      );
+    } finally {
+      await branchPool.end();
+      await dropClosedTestDatabase(admin, branchDb);
+    }
+  });
 });
