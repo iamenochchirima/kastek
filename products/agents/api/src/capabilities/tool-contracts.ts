@@ -14,6 +14,7 @@ const memoryMetadata = z.strictObject({ id: uuid, revision: z.number().int().pos
   origin: z.enum(["user_supplied", "model_candidate"]), verified: z.literal(false), updatedAt: z.iso.datetime({ offset: true }),
   expiresAt: z.iso.datetime({ offset: true }).nullable(), assertion: memoryAssertionSchema, evidence: evidence.pick({ evidenceId: true, label: true, citation: true }).optional() });
 const snippet=evidence.extend({sourceId:uuid.nullable(),revisionId:uuid.nullable(),page:nonnegative.nullable(),acquiredAt:z.iso.datetime({offset:true}),start:nonnegative,end:nonnegative});
+const knowledgeResultV1=z.strictObject({profile:z.enum(["lexical-v1","hybrid-v1"]),passages:z.array(snippet).max(8),omitted:nonnegative});
 const knowledgeResult=z.strictObject({profile:z.enum(["lexical-v1","hybrid-v1"]),passages:z.array(snippet).max(8),omitted:nonnegative,
   outcome:z.enum(["supported","no_evidence"]).optional(),topScore:z.number().finite().nullable().optional()});
 export const specialistRequestsSchema=z.strictObject({requests:z.array(z.strictObject({bindingId:z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),brief:z.string().trim().min(1).max(8192)})).min(1).max(2)});
@@ -94,6 +95,7 @@ export function builtinContract(name:string,version?:string){
   if(name==="agents.result"&&version!==undefined&&version!=="3")return{...contract,
     input:orchestrationContracts["agents.result"].input.omit({sourceOffset:true,effectOffset:true,artifactOffset:true}).extend({offset:nonnegative.max(1048576).optional()}),
     output:orchestrationContracts["agents.result"].output.omit({metadata:true})};
+  if((name==="knowledge.initial"||name==="knowledge.search")&&version==="1")return{...contract,output:knowledgeResultV1};
   if(name==="memory.propose"&&version==="1")return{...contract,input:contracts["memory.propose"].input.omit({assertion:true})};
   if(name==="memory.read"&&version==="1")return{...contract,output:contracts["memory.read"].output.extend({memory:memoryMetadata.omit({assertion:true})})};
   if(name==="memory.search"&&version==="2")return{...contract,output:z.union([
