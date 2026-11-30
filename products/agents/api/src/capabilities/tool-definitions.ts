@@ -46,8 +46,12 @@ export function publishedToolBindings(config:AgentConfiguration,legacyAdaptive=f
     return {name,version:descriptor.version,digest:requestDigest({descriptor,definition:tool,outputSchema:descriptor.outputSchema})};
   });
   for(const binding of config.productBindings)bindings.push({name:binding.alias,version:binding.definition.product!.revision,digest:binding.digest});
-  if(config.sourceRevisionIds.length) bindings.push({name:"knowledge.initial",version:"1",digest:requestDigest({descriptor:toolDescriptor("knowledge.initial"),
-    inputSchema:{type:"object",properties:{query:{type:"string",maxLength:1024}},required:["query"],additionalProperties:false},outputContract:"knowledge-observation-v1"})});
+  if(config.sourceRevisionIds.length){
+    const descriptor=toolDescriptor("knowledge.initial",legacyAdaptive,toolVersions?.get("knowledge.initial"));
+    if(!descriptor)throw new PlatformError("TOOL_VERSION_UNAVAILABLE",503,"Published tool binding is unavailable on this worker");
+    bindings.push({name:"knowledge.initial",version:descriptor.version,digest:requestDigest({descriptor,
+      inputSchema:{type:"object",properties:{query:{type:"string",maxLength:1024}},required:["query"],additionalProperties:false},outputContract:"knowledge-observation-v1"})});
+  }
   if(config.capabilities.workflows.enabled) bindings.push({name:"report.deliver",version:"1",digest:requestDigest({descriptor:toolDescriptor("report.deliver"),workflow:REPORT_WORKFLOW_BINDING})});
   if(config.executionKind==="business"&&includeProtocol)bindings.push(...protocolToolBindings(toolVersions));
   return bindings;
@@ -62,7 +66,7 @@ export function toolsFor(config: AgentConfiguration, connectedTools: readonly To
   const permitted = new Set(config.tools);
   if (builtinToolEnabled(config,"memory.read")&&!(toolVersions?.get("memory.search")==="1"&&!toolVersions.has("memory.read"))) permitted.add("memory.read");
   const definitions: [string, string, object][] = [
-    ["channel.request_handoff", "Request human support for the bound customer conversation and pause automated replies.", {}],
+    ["channel.request_handoff", "Request human support for the bound customer conversation and pause automation.", {}],
     ["support.request_handoff", "Request human support and provide a factual reason and brief for the support team. Include only details supported by the conversation.", {reason:{type:"string",minLength:1,maxLength:200},brief:{type:"string",minLength:1,maxLength:2000}}],
     ["support.request_handoff_v2", "Request human support and provide a factual reason and brief for the support team. Include only details supported by the conversation.", {reason:{type:"string",minLength:1,maxLength:200},brief:{type:"string",minLength:1,maxLength:2000}}],
     ["support.get_status", "Read the configured support hours and current schedule status. Hours do not establish staff availability or response time.", {}],
