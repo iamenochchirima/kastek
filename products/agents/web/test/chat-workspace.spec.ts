@@ -40,7 +40,7 @@ async function fixture(page: Page, options: { unknown?: boolean; versions?: bool
 test("mock transport: default chat, server history after storage clear, pinned continuation and safe content", async ({ page }) => {
   const { posts } = await fixture(page);
   await page.goto(`/app/agents/${agentId}?section=chat`);
-  await expect(page.getByRole("link", { name: "Conversations", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "Chats", exact: true })).toHaveAttribute("aria-current", "page");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("My project is ORCHID-17.");
   await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
   await expect(page).toHaveURL(/\/conversations\/conversation-1$/);
@@ -50,7 +50,7 @@ test("mock transport: default chat, server history after storage clear, pinned c
   expect(await page.evaluate(() => Object.entries(sessionStorage).some(([k,v]) => k.startsWith("agents.chat") && v.includes("Hello.")))).toBe(false);
   await page.evaluate(() => sessionStorage.clear()); await page.goto("/app/agents");
   await page.getByRole("link", { name: "Open Research assistant", exact: true }).click();
-  await page.getByRole("link", { name: "Conversations", exact: true }).click();
+  await page.getByRole("link", { name: "Chats", exact: true }).click();
   await page.locator(".agent-conversation-row").first().click();
   await expect(page.getByText("Hello.", { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("What is my project?");

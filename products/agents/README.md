@@ -413,6 +413,38 @@ or subscription loss. Setup uncertainty requires explicit native-state reconcili
 time alone never proves success. Quarantined ingress is visible in connection details and can be
 retried deliberately after correcting the displayed failure. Repeated ingress retains its identity.
 
+### Public comments
+
+Facebook Page and Instagram comments are public interaction records, not private conversations.
+Connect a Page or Instagram professional account, then open **Agent → Inbox → Comments**. Each
+agent sees only comments on assets routed to it. Comments are deduplicated by provider comment ID,
+kept current across edits and retained when a comment is deleted. The agent drafts from public post
+and comment context only; it has no knowledge tools, memory, customer records or Growth business
+data in this path. A member with `comments.reply` reviews and sends the reply. Sending is idempotent
+per request key, and an unknown provider outcome is never retried automatically.
+
+Enable the subscriptions in `AGENTS_META_CHANNEL_PROFILES`:
+
+- Facebook Page: add `feed` to `subscribedFields` and grant `pages_manage_engagement`.
+- Instagram: add `comments` to `subscribedFields` and grant the reviewed Instagram comment
+  permission for the selected login mode.
+
+Existing connections created before these fields were added show **Messages only · reconnect to
+enable comments** in Agent → Deploy and must be reconnected. Growth-managed connections forward
+comment events and reviewed replies through Growth's signed grant bridge when the connection has
+comment access. The reply state remains in the agent's comment queue. A Growth admin can create a
+dedicated customer-service agent for a connected Page or Instagram account from Inbox → Connect
+agent; the agent is created in the linked Agents workspace with its own name and instructions.
+Unlinking revokes the route and keeps the agent and its history.
+
+Each agent has a comment reply policy: **Draft only**, **Shadow** or **Automatic**. Automatic
+replies are off by default and require `comments.auto_reply`. The agent sends only comments that
+match the configured intents, contain no link, stay under the length limit and avoid sensitive
+topics such as refunds, complaints, legal, medical, account, payment, order-specific, abuse or
+threats. Everything else becomes a draft for review. Shadow mode records the reply it would send
+without posting it. The policy also sets an hourly automatic reply limit. Ads, mentions, tags and
+hiding remain outside this capability.
+
 ### Business workflows
 
 Behaviour → Tools → Workflows enables versioned playbooks per agent. **After-hours support**

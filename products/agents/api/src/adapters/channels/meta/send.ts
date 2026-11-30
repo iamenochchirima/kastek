@@ -1,4 +1,4 @@
-import { ChannelAdapterError,channelButtonsSchema, channelAttachmentSchema, type ChannelProviderContext, type ChannelSendRequest, type ChannelSendResult } from "../../../contracts/channel-adapters";
+import { ChannelAdapterError,channelButtonsSchema, channelAttachmentSchema, type ChannelCommentSendRequest, type ChannelProviderContext, type ChannelSendRequest, type ChannelSendResult } from "../../../contracts/channel-adapters";
 
 const field = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f\u007f]/.test(value);
 function rejected(code: string): never { throw new ChannelAdapterError(code, "rejected", 400); }
@@ -56,4 +56,39 @@ export async function sendMetaMessage(kind: "facebook" | "instagram", request: C
   }
   if (data.recipient_id !== undefined && data.recipient_id !== request.recipientId) throw new ChannelAdapterError("CHANNEL_RESPONSE_SCOPE_MISMATCH", "unknown", response.status);
   return field(data.message_id) ? { providerMessageId: data.message_id as string, status: "accepted" } : { providerMessageId: null, status: "unknown" };
+}
+
+/** Public comment replies use the comment edge, not the messaging Send API. */
+export async function sendMetaComment(kind: "facebook" | "instagram", request: ChannelCommentSendRequest, context: ChannelProviderContext): Promise<ChannelSendResult> {
+  if (!context.credential?.trim() || /[\r\n]/.test(context.credential) || !context.fetch) rejected("CHANNEL_CREDENTIAL_REQUIRED");
+  if (!context.apiVersion || !/^v\d+\.\d+$/.test(context.apiVersion)) rejected("CHANNEL_API_VERSION_REQUIRED");
+  if (!field(request.assetId) || !field(request.commentId)) rejected("CHANNEL_SEND_INVALID");
+  if (typeof request.text !== "string" || !request.text.trim() || request.text.length > 8000) rejected("CHANNEL_SEND_INVALID");
+  if (context.mode !== "meta" && context.mode !== "instagram_login" || kind === "facebook" && context.mode !== "meta") rejected("CHANNEL_AUTH_MODE_INVALID");
+  const direct = context.mode === "instagram_login";
+  const edge = kind === "facebook" ? "comments" : "replies";
+  const host = direct ? "graph.instagram.com" : "graph.facebook.com";
+  const destination = `https://${host}/${context.apiVersion}/${encodeURIComponent(request.commentId)}/${edge}`;
+  if (context.signal?.aborted) throw new ChannelAdapterError("CHANNEL_CANCELLED_BEFORE_DISPATCH", "rejected", 409);
+  let response: Response;
+  try {
+    response = await context.fetch(destination, { method: "POST", redirect: "error",
+      headers: { authorization: `Bearer ${context.credential}`, "content-type": "application/json" },
+      body: JSON.stringify({ message: request.text }), signal: context.signal });
+  } catch (error) {
+    if (error instanceof ChannelAdapterError) throw error;
+    throw new ChannelAdapterError("CHANNEL_SEND_OUTCOME_UNKNOWN", "unknown");
+  }
+  let payload: unknown;
+  try { payload = await response.json(); } catch { if (response.ok) throw new ChannelAdapterError("CHANNEL_RESPONSE_INVALID", "unknown", response.status); payload = {}; }
+  const data = payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : {};
+  if (!response.ok || data.error) {
+    const error = data.error && typeof data.error === "object" ? data.error as Record<string, unknown> : {};
+    const code = response.status === 401 || error.code === 190 ? "CHANNEL_AUTHENTICATION_FAILED"
+      : response.status === 403 || error.code === 10 || error.code === 200 ? "CHANNEL_PERMISSION_DENIED"
+      : response.status === 429 || [4, 17, 32, 613].includes(Number(error.code)) ? "CHANNEL_RATE_LIMITED"
+      : response.status === 404 ? "CHANNEL_ASSET_UNAVAILABLE" : "CHANNEL_PROVIDER_REJECTED";
+    throw new ChannelAdapterError(code, response.status >= 500 || response.status === 408 || response.status < 400 ? "unknown" : "rejected", response.status, retryAfter(response));
+  }
+  return field(data.id) ? { providerMessageId: data.id as string, status: "accepted" } : { providerMessageId: null, status: "unknown" };
 }

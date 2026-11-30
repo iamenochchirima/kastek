@@ -25,6 +25,19 @@ export const channelWebhookEventSchema = z.strictObject({
   callbackQueryId: externalId.optional(),
 });
 export type ChannelWebhookEvent = z.infer<typeof channelWebhookEventSchema>;
+/** Public post/media comments are not private conversations and never enter the Inbox task path. */
+export const channelCommentEventSchema = z.strictObject({
+  provider: z.enum(["facebook", "instagram"]),
+  assetId: externalId, eventId: externalId,
+  providerCommentId: externalId, providerPostId: externalId,
+  parentProviderCommentId: externalId.optional(),
+  authorProviderId: externalId, authorName: z.string().max(256).optional(),
+  body: z.string().max(32768), permalink: z.string().max(2048).optional(),
+  occurredAt: z.iso.datetime().nullable(),
+  change: z.enum(["created", "edited", "deleted"]).default("created"),
+});
+export type ChannelCommentEvent = z.infer<typeof channelCommentEventSchema>;
+export interface ChannelCommentSendRequest { assetId: string; commentId: string; text: string }
 export interface ChannelWebhookRequest {
   rawBody: Uint8Array;
   headers: Readonly<Record<string, string | undefined>>;
@@ -52,6 +65,9 @@ export interface ChannelProviderAdapter {
   verifyWebhook(request: ChannelWebhookRequest): void;
   verifyChallenge?(query: Readonly<Record<string, string | undefined>>, verifyToken: string): string;
   normalize(payload: unknown, context?: { assetId: string }): ChannelWebhookEvent[];
+  normalizeComments?(payload: unknown): ChannelCommentEvent[];
+  /** Reviewed public comment reply. The caller supplies the exact comment and text. */
+  sendComment?(request: ChannelCommentSendRequest, context: ChannelProviderContext): Promise<ChannelSendResult>;
   send(request: ChannelSendRequest, context: ChannelProviderContext): Promise<ChannelSendResult>;
 }
 export class ChannelAdapterError extends Error {
