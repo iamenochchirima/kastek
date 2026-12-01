@@ -130,8 +130,9 @@ for all process modes, shutdown behavior and remaining migration verification.
 ## Content provider setup
 
 Social credentials are encrypted with `SOCIAL_TOKEN_ENCRYPTION_KEY` (or the existing
-`WHATSAPP_TOKEN_ENCRYPTION_KEY` fallback). Configure the following values in the shared
-vault-backed environment; do not commit provider secrets.
+`WHATSAPP_TOKEN_ENCRYPTION_KEY` fallback). Configure the following values in your service
+environment (`products/growth/api/.env` locally or your deployment secret manager); never commit
+provider secrets.
 
 All social OAuth callback URLs must be reachable at the public API origin. Set
 `KASITEK_CORE_PUBLIC_URL` to the public HTTPS origin whose `/api` routes reach
@@ -142,7 +143,7 @@ configure server-only `CORE_API_BASE_URL` on the web proxy to reach the backend.
 
 ### Meta, Facebook, Instagram, and WhatsApp
 
-Configure the production Meta credentials in the Core vault. The scope value is comma-separated;
+Configure the Meta credentials in your Core environment. The scope value is comma-separated;
 the access center derives a smaller request from product capability keys when a user asks for
 additional access:
 

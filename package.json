@@ -62,7 +62,9 @@
     "migrate:billing": "pnpm --filter @kasitek/billing migrate",
     "seed:billing": "pnpm --filter @kasitek/billing seed",
     "test:billing": "pnpm --filter @kasitek/billing test",
-    "eval:release-gate": "node services/evals/scripts/eval-release-gate.mjs"
+    "eval:release-gate": "node services/evals/scripts/eval-release-gate.mjs",
+    "check:secrets": "node scripts/check-staged-secrets.mjs",
+    "hooks:install": "node scripts/check-staged-secrets.mjs --install"
   },
   "devDependencies": {
     "typescript": "5.9.3",
