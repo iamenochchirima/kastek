@@ -38,6 +38,8 @@ describe("website widget active conversation", () => {
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await browserExpect(page.getByRole("button", { name: "Retry message" })).toBeVisible();
       await page.getByRole("button", { name: "Retry message" }).click();
+      await browserExpect(page.getByRole("button", { name: "Retry message" })).toHaveCount(0);
+      await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       await browserExpect(page.getByRole("log").getByText("First pending").first()).toBeVisible();
       await page.reload();
       await page.addScriptTag({ url: "http://localhost/api/website/fixture/widget.js" });
