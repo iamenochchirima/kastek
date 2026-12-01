@@ -43,8 +43,7 @@ For partner self-service locally, start Labs Keycloak and Mailpit, configure the
 Labs `agency-partner` client with the same client secrets as the Tenant API, then
 open `http://localhost:3010/register`. Email verification links are captured in
 Mailpit at `http://localhost:8025`; messages are not delivered to external inboxes
-in local development. See the [Agency implementation checklist](../../docs/programs/agency-self-service/IMPLEMENTATION.md)
-for the current feature and verification status.
+in local development.
 
 Run the Analytics publisher and backfill in separate native processes using
 `KASITEK_PROCESS=analytics-publisher` or `analytics-backfill-worker`. The publisher
@@ -92,8 +91,6 @@ address; the default is loopback. When hosted behind HTTPS, configure
 URL settings. Deployment itself is outside this UI migration.
 
 Focused proxy verification: `pnpm --dir products/agency/web test:server`.
-The visual migration checklist is in
-[`UI_IMPLEMENTATION.md`](../../docs/programs/agency-self-service/UI_IMPLEMENTATION.md).
 
 ## Shared agent execution
 

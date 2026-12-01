@@ -9,7 +9,7 @@ import { reportDeliveryHandler } from "../src/workflows/report-delivery/handler"
 describe("agent capability registry", () => {
   it("lists available capabilities and keeps deferred ones unconfigurable", () => {
     const available = capabilityRegistry.filter(entry => entry.availability === "available").map(entry => entry.id);
-    expect(available).toEqual(["tools", "knowledge", "memory", "handoff", "delegation", "workflows", "skills"]);
+    expect(available).toEqual(["tools", "knowledge", "memory", "handoff", "delegation", "workflows", "skills", "web"]);
     expect(capabilityRegistry.filter(entry => entry.availability === "deferred").map(entry => entry.id)).toEqual(["schedules", "code", "browser"]);
   });
   it("exposes setup paths for capabilities that have configuration", () => {
@@ -54,9 +54,9 @@ describe("capability operation handlers", () => {
 });
 
 describe("deferred capabilities", () => {
-  it("keeps schedules, code and browser operations out of the published surface", () => {
-    for (const name of ["schedule.run", "code.execute", "browser.navigate"]) expect(operationCapabilityDeferred(name)).toBe(true);
-    for (const name of ["knowledge.search", "skills.run", "agents.delegate"]) expect(operationCapabilityDeferred(name)).toBe(false);
+  it("keeps code and browser operations out of the published surface", () => {
+    for (const name of ["code.execute", "browser.navigate"]) expect(operationCapabilityDeferred(name)).toBe(true);
+    for (const name of ["knowledge.search", "skills.run", "agents.delegate", "schedule.run"]) expect(operationCapabilityDeferred(name)).toBe(false);
   });
 });
 

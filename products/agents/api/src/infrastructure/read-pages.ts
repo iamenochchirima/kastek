@@ -31,7 +31,7 @@ export function createCursorCodec(configuration:CursorKeys,clock:()=>number=Date
  const active=keys.get(configuration.active);if(!active)throw Error("Missing active cursor key");
  return {
  read(cursor:string|undefined,scope:unknown):Position {
-  if(!cursor)return {snapshot:new Date(clock()).toISOString(),position:"",id:""};
+  if(!cursor)return {snapshot:new Date(clock()+1).toISOString(),position:"",id:""};
   if(cursor.length>2048)invalid();
   const[payload,signature,...rest]=cursor.split(".");if(!payload||!signature||rest.length)invalid();
   let parsed:unknown;try{parsed=JSON.parse(Buffer.from(payload,"base64url").toString());}catch{invalid();}
