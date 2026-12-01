@@ -16,9 +16,7 @@ The Tenant API and its API, publisher and backfill processes run from
 workspace have been retired; the complete Rust baseline remains recoverable in
 Agency commit `2c7902170a8f75257c0e47b86ffaf38068dd2227`. Local migration and
 consumer checks passed, but private package-registry authentication and hosted
-deployment have not been verified or performed. See the root
-[TypeScript migration plan](../../../docs/programs/typescript-migration/IMPLEMENTATION.md)
-for current parity status.
+deployment have not been verified or performed.
 
 ## Owned source
 
