@@ -9,9 +9,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError, hasPermission, message, organizationPath, type Session } from "./api";
 import { AppSwitcher, buildKasitekAppLinks } from "@kasitek-labs/ui/app-switcher";
-import { InboxAlertsButton, InboxAlertsDialog, useInboxAlerts } from "./inbox-alerts";
+import { NotificationsButton, NotificationsDialog, useInboxAlerts } from "./inbox-alerts";
 import { AssistantLauncher } from "./assistant-launcher";
-import { NotificationBell } from "./notifications-bell";
+import { useWorkspaceNotifications } from "./notifications-bell";
 
 type Workspace = { organizationId: string; session: Session; plan: string | null; createWorkspace: () => void; selectWorkspace: (id: string) => void; logout: () => Promise<void> };
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -35,6 +35,8 @@ export function WorkspaceShell() {
   const [session, setSession] = useState<Session | null>(null);
   const [organizationId, setOrganizationId] = useState("");
   const alerts = useInboxAlerts(organizationId, session?.account.id ?? "");
+  const workspaceNotifications = useWorkspaceNotifications(organizationId, session?.account.id ?? "");
+  const totalUnreadNotifications = (alerts.data?.unread ?? 0) + workspaceNotifications.openItems.length;
   const [alertsOpen, setAlertsOpen] = useState(false);
   const alertsTrigger = useRef<HTMLElement | null>(null);
   function openAlerts() { alertsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setNavigationOpen(false); setAlertsOpen(true); }
@@ -89,18 +91,18 @@ export function WorkspaceShell() {
       const locked = path === "/app/analytics" && billingFeatures?.["agents.feature.analytics"] === false;
       return <NavLink key={String(path)} to={locked ? "/app/upgrade" : String(path)} aria-label={locked ? `${label} requires an upgrade` : label} title={locked ? `${label} requires an upgrade` : label} onClick={() => setNavigationOpen(false)} className={({ isActive }) => `workspace-nav-link ${isActive && !locked ? "is-active" : ""}`}><HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" /><span>{String(label)}</span>{locked ? <HugeiconsIcon icon={LockKeyholeIcon} size={14} aria-label={`${label} requires an upgrade`} style={{ marginLeft: "auto" }} /> : null}</NavLink>;
     })}</nav>
-    {organizationId ? <div className="flex items-center gap-1"><NotificationBell organizationId={organizationId} isOwner={hasPermission(session?.organizations.find(organization => organization.id === organizationId), "workspace.manage")} /><InboxAlertsButton unread={alerts.data?.unread ?? 0} onClick={openAlerts} /></div> : null}
+    {organizationId ? <NotificationsButton unread={totalUnreadNotifications} onClick={openAlerts} /> : null}
     <div className="workspace-account"><span className="account-avatar">{(session?.account.displayName || session?.account.email || "A").slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{session?.account.displayName || "Account"}</p><p className="truncate text-xs text-muted-foreground">{session?.account.email}</p></div><Button aria-label="Sign out" title="Sign out" size="icon" variant="ghost" onClick={() => void logout()} disabled={!session || busy}><HugeiconsIcon icon={Logout01Icon} size={16} /></Button></div>
   </>;
   return <div className={`dashboard-theme workspace-shell bg-background text-foreground ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
     <a href="#workspace-content" className="skip-link">Skip to content</a>
     <aside className="workspace-sidebar">{renderNavigation(true)}</aside>
-    <header className="workspace-mobile-header"><Button ref={navigationTrigger} aria-label="Open navigation" size="icon" variant="ghost" onClick={() => setNavigationOpen(true)}><HugeiconsIcon icon={Menu01Icon} size={20} /></Button><Link to="/app/overview" className="font-semibold">Agents</Link><AppSwitcher current="agents" apps={appLinks} /><span className="ml-auto truncate text-xs text-muted-foreground">{session?.organizations.find(org => org.id === organizationId)?.name}</span>{organizationId ? <InboxAlertsButton unread={alerts.data?.unread ?? 0} onClick={openAlerts} mobile /> : null}</header>
+    <header className="workspace-mobile-header"><Button ref={navigationTrigger} aria-label="Open navigation" size="icon" variant="ghost" onClick={() => setNavigationOpen(true)}><HugeiconsIcon icon={Menu01Icon} size={20} /></Button><Link to="/app/overview" className="font-semibold">Agents</Link><AppSwitcher current="agents" apps={appLinks} /><span className="ml-auto truncate text-xs text-muted-foreground">{session?.organizations.find(org => org.id === organizationId)?.name}</span>{organizationId ? <NotificationsButton unread={totalUnreadNotifications} onClick={openAlerts} mobile /> : null}</header>
     <Dialog open={navigationOpen} onOpenChange={setNavigationOpen}><DialogContent className="workspace-navigation-drawer" onCloseAutoFocus={event => { event.preventDefault(); navigationTrigger.current?.focus(); }}><DialogHeader><DialogTitle>Workspace navigation</DialogTitle><DialogDescription className="sr-only">Select a workspace page.</DialogDescription></DialogHeader>{renderNavigation(false)}<Button variant="ghost" onClick={() => setNavigationOpen(false)}><HugeiconsIcon icon={SidebarLeft01Icon} size={16} />Close navigation</Button></DialogContent></Dialog>
     <main id="workspace-content" tabIndex={-1} className={`workspace-main ${location.pathname.startsWith("/app/agents") ? "workspace-main-agents" : ""}`}>
       {error ? <div className="workspace-page space-y-3"><ErrorMessage value={error} /><Button variant="outline" onClick={() => void load()}>Try again</Button></div> : !session ? <div className="workspace-page"><Loading /></div> : !organizationId ? <section className="workspace-page space-y-4"><h1 className="text-2xl font-semibold">No workspace access</h1><Button variant="outline" onClick={() => void load()}>Try again</Button></section> : <WorkspaceContext.Provider value={{ organizationId, session, plan, createWorkspace: () => setWorkspaceOpen(true), selectWorkspace, logout }}><div className="workspace-outlet" key={`${session.account.id}.${organizationId}`}><Outlet /></div><AssistantLauncher organizationId={organizationId} accountId={session.account.id} isOwner={hasPermission(session?.organizations.find(organization => organization.id === organizationId), "workspace.manage")} open={assistantOpen} onOpenChange={setAssistantOpen} hidden={navigationOpen || workspaceOpen || alertsOpen || /^\/app\/agents\/[^/]+/.test(location.pathname)} /></WorkspaceContext.Provider>}
     </main>
-    <InboxAlertsDialog key={`${organizationId}.${session?.account.id}`} open={alertsOpen} onOpenChange={setAlertsOpen} controller={alerts} restoreFocus={() => { if (alertsTrigger.current?.isConnected) alertsTrigger.current.focus(); else navigationTrigger.current?.focus(); }} />
+    <NotificationsDialog key={`${organizationId}.${session?.account.id}`} organizationId={organizationId} isOwner={hasPermission(session?.organizations.find(organization => organization.id === organizationId), "workspace.manage")} open={alertsOpen} onOpenChange={setAlertsOpen} alertsController={alerts} notificationsController={workspaceNotifications} restoreFocus={() => { if (alertsTrigger.current?.isConnected) alertsTrigger.current.focus(); else navigationTrigger.current?.focus(); }} />
     <Dialog open={workspaceOpen} onOpenChange={setWorkspaceOpen}><DialogContent><DialogHeader><DialogTitle>Create workspace</DialogTitle><DialogDescription>Name your workspace.</DialogDescription></DialogHeader><form onSubmit={event => void createWorkspace(event)} className="space-y-4"><label className="block space-y-2 text-sm">Workspace name<Input required maxLength={120} value={name} onChange={event => setName(event.target.value)} autoFocus /></label><Button type="submit" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create workspace"}</Button></form></DialogContent></Dialog>
   </div>;
 }
