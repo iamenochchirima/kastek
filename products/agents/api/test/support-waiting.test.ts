@@ -145,7 +145,7 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     try {
       const url = `/api/organizations/${f.scope.organizationId}/inbox-alerts`, result = await app.inject({ url });
       expect(result.json().unread).toBe(1); const alert = result.json().alerts[0];
-      expect(alert.href).toBe(`/app/inbox?conversation=${f.conversation.id}`);
+      expect(alert.href).toBe(`/app/agents/${f.agent.id}?section=inbox&conversation=${f.conversation.id}`);
       scope = other.scope; expect((await app.inject({ method: "POST", url: `${url}/${alert.id}/acknowledge` })).statusCode).toBe(404);
       scope = f.scope; expect((await app.inject({ method: "POST", url: `${url}/${alert.id}/acknowledge` })).statusCode).toBe(200);
       expect((await app.inject({ url })).json().unread).toBe(0);

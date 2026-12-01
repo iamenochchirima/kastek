@@ -34,10 +34,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build Agents source
+  check:
+    name: Typecheck, build & runtime
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared dependencies
+        run: pnpm build:shared
+
+      - name: Type-check Agents source
+        run: pnpm --dir products/agents/api exec tsc -p tsconfig.json --noEmit
+
+      - name: Build platform and interface
+        run: pnpm build:agents
+
+      - name: Verify Restate recovery and cancellation contracts
+        run: bash infra/agents-runtime/verify.sh
+
+  test:
+    name: Agents tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     services:
       postgres:
         image: pgvector/pgvector@sha256:cd4ccfdaf62cbfeb5c6ee19ef0dd663406d4ed740c320b324d016a90e85385b3
@@ -47,7 +84,7 @@ jobs:
           POSTGRES_DB: postgres
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U agents_test"
+          --health-cmd "pg_isready -U agents_test -d postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -74,17 +111,14 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --dir products/agents/web exec playwright install --with-deps chromium
 
-      - name: Type-check Agents source
-        run: pnpm --dir products/agents/api exec tsc -p tsconfig.json --noEmit
-
       - name: Verify platform contracts, fresh database and HTTP boundaries
         env:
           AGENTS_TEST_DATABASE_URL: postgresql://agents_test:local-test-only@127.0.0.1:5432/postgres
         # Full Restate acceptance suites boot their own Docker deployment and run in the
-        # dedicated runtime verification step below; this gate covers the source contracts,
-        # PostgreSQL boundaries and the remaining browser/runtime fixtures.
+        # dedicated runtime verification step in the check job; this gate covers the source
+        # contracts, PostgreSQL boundaries and the remaining browser/runtime fixtures.
         run: >-
-          pnpm --filter @kasitek/agents test --maxWorkers=2
+          pnpm --filter @kasitek/agents test --maxWorkers=3 --shard=${{ matrix.shard }}
           --exclude test/platform-business.test.ts
           --exclude test/model-purpose-acceptance.test.ts
           --exclude test/model-switch-acceptance.test.ts
@@ -92,8 +126,16 @@ jobs:
           --exclude test/platform-grounded-business.test.ts
           --exclude test/product-execution.test.ts
 
-      - name: Build platform and interface
-        run: pnpm build:agents
-
-      - name: Verify Restate recovery and cancellation contracts
-        run: bash infra/agents-runtime/verify.sh
+  build:
+    name: Build Agents source
+    needs: [check, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Agents checks
+        env:
+          CHECK: ${{ needs.check.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          test "$CHECK" = success
+          test "$TEST" = success
