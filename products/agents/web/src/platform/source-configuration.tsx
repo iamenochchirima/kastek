@@ -48,8 +48,8 @@ export function SourceConfiguration({ agentId, sources, configuration, onChange,
     organizationId,
     onRevisionSaved: async ({ previousSource, freshSource, revisionId }) => {
       const sourceRevisionIds = new Set([
-        ...previousSource.revisions.map(item => item.id),
-        ...freshSource.revisions.map(item => item.id),
+        ...(previousSource.revisions ?? []).map(item => item.id),
+        ...(freshSource.revisions ?? []).map(item => item.id),
       ]);
       const base = organizationPath(organizationId);
       const agentPath = `${base}/agents/${encodeURIComponent(agentId)}`;

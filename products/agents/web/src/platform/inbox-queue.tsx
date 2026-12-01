@@ -18,7 +18,7 @@ export function InboxQueue({ items, selected, search, filtered, error, hasMore, 
   onSearch(value: string): void; onSelect(id: string): void; onRetry(): void; onMore(): void;
 }) {
   return <aside aria-label="Customer conversations" className={`${selected ? "hidden md:block" : ""} inbox-list min-w-0`}>
-    <div className="inbox-queue-heading"><h2>Conversations</h2><label className="inbox-queue-search"><HugeiconsIcon icon={Search01Icon} size={17} aria-hidden="true" /><Input aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={event => onSearch(event.target.value)} /></label></div>
+    <div className="inbox-queue-heading"><label className="inbox-queue-search"><HugeiconsIcon icon={Search01Icon} size={17} aria-hidden="true" /><Input aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={event => onSearch(event.target.value)} /></label></div>
     {items && error ? <div className="space-y-2 p-3"><ErrorMessage value={error} /><Button size="sm" variant="outline" onClick={onRetry}>Retry</Button></div> : null}
     {!items ? error ? <div className="space-y-3 p-3"><ErrorMessage value={error} /><Button size="sm" variant="outline" onClick={onRetry}>Retry</Button></div> : <Loading /> : items.length ? <div className="inbox-queue-items">{items.map(item => {
       const customer = item.customerName?.trim();

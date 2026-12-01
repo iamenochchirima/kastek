@@ -23,8 +23,8 @@ for (const theme of ["light", "dark"]) for (const viewport of [{ width: 1440, he
     await page.goto("/app/inbox");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     if (viewport.width > 900) await page.getByRole("button", { name: "Collapse sidebar" }).click();
-    await page.getByRole("button", { name: "Support alerts, 1 unread", exact: true }).filter({ visible: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Support alerts" });
+    await page.getByRole("button", { name: "Notifications, 1 unread", exact: true }).filter({ visible: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Notifications" });
     await expect(dialog.getByText("Human support requested")).toBeVisible();
     await expect(dialog).toHaveCSS("opacity", "1");
     await page.screenshot({ path: `.artifacts/browser/inbox-alerts-${theme}-${viewport.width}.png` });
@@ -49,10 +49,35 @@ test("failed alert acknowledgement preserves the alert and offers retry", async 
     return route.fulfill({ json: { members: [], connections: [], agents: [] } });
   });
   await page.goto("/app/inbox");
-  await page.getByRole("button", { name: "Support alerts, 1 unread", exact: true }).filter({ visible: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Support alerts" });
+  await page.getByRole("button", { name: "Notifications, 1 unread", exact: true }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Notifications" });
   await dialog.getByRole("button", { name: /Open conversation/ }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Try again later");
   await expect(dialog.getByRole("button", { name: "Mark read" })).toBeEnabled();
   await expect(page).not.toHaveURL(/conversation=/);
+});
+
+test("unified notifications combines support alerts and reminders in one trigger and dialog", async ({ page }) => {
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") return route.fulfill({ json: { account: { id: "me", displayName: "Me" }, organizations: [{ id: org, name: "Workspace", role: "owner" }] } });
+    if (path.endsWith("/inbox-alerts")) return route.fulfill({ json: { unread: 1, alerts: [{ id: "alert", conversationId: conversation, kind: "handoff_requested", createdAt: "2026-10-29T12:00:00Z", acknowledgedAt: null, state: "handoff_pending", assigneeAccountId: null, firstHumanReplyAt: null, href: `/app/inbox?conversation=${conversation}` }] } });
+    if (path.endsWith("/notifications")) return route.fulfill({ json: { notifications: [{ id: "notice-1", organizationId: org, audienceKind: "member", recipientAccountId: "me", kind: "schedule_digest", sourceKind: "schedule_occurrence", sourceId: "44444444-4444-4444-8444-444444444444", title: "Daily summary ready", body: "3 conversations updated.", data: {}, channelsRequested: ["in_app"], state: "delivered", acknowledgedAt: null, expiresAt: "2099-01-01T00:00:00Z", createdAt: "2026-10-29T12:05:00Z", acknowledgedByMe: false }] } });
+    if (path.endsWith("/inbox")) return route.fulfill({ json: { conversations: [], nextCursor: null } });
+    if (path.endsWith("/inbox-presence")) return route.fulfill({ json: { state: "available", expiresAt: "2099-01-01T00:00:00Z" } });
+    return route.fulfill({ json: { members: [], connections: [], agents: [] } });
+  });
+  await page.goto("/app/inbox");
+  const trigger = page.getByRole("button", { name: "Notifications, 2 unread", exact: true }).filter({ visible: true });
+  await expect(trigger).toHaveCount(1);
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Notifications" });
+  await expect(dialog.getByText("Human support requested")).toBeVisible();
+  await expect(dialog.getByText("Daily summary ready")).toBeVisible();
+  await dialog.getByRole("tab", { name: "Support (1)" }).click();
+  await expect(dialog.getByText("Human support requested")).toBeVisible();
+  await expect(dialog.getByText("Daily summary ready")).toBeHidden();
+  await dialog.getByRole("tab", { name: "Reminders (1)" }).click();
+  await expect(dialog.getByText("Daily summary ready")).toBeVisible();
+  await expect(dialog.getByText("Human support requested")).toBeHidden();
 });

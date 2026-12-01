@@ -160,9 +160,8 @@
 /* The queue owns its heading and controls, leaving the conversation pane clear. */
 .inbox-layout { grid-template-columns: minmax(350px, 420px) minmax(0, 1fr); }
 .inbox-queue-column { min-width: 0; border-right: 1px solid var(--border); background: var(--card); }
-.inbox-queue-column > header { padding: 20px 16px 0; }
-.inbox-queue-column > header h1 { font-size: 22px; letter-spacing: -.035em; }
-.inbox-queue-column .inbox-filters { padding: 0 16px; }
+.inbox-queue-column > header { padding: 14px 16px 12px; }
+.inbox-queue-column .inbox-filters { padding: 0 16px 12px; }
 .inbox-queue-column .inbox-list { border-right: 0; }
 @media (min-width: 1051px) and (min-height: 700px) {
   .inbox-queue-column { display: flex; min-height: 0; flex-direction: column; }
@@ -182,14 +181,10 @@
   .inbox-back { display: inline-flex; }
 }
 
-/* Keep secondary queue controls behind a compact disclosure. */
-.inbox-queue-column .inbox-filters { margin-block: 16px 12px; }
-.inbox-filter-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; }
-.inbox-filter-toggle::-webkit-details-marker { display: none; }
-.inbox-filter-toggle:hover { background: var(--muted); }
-.inbox-filter-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.inbox-filter-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--muted); font-size: 11px; }
-.inbox-filter-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+/* Keep secondary queue controls behind a compact icon toggle. */
+.inbox-queue-column .inbox-filters { margin-block: 0; }
+.inbox-filter-count { position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 10px; font-weight: 600; line-height: 1; }
+.inbox-filter-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .inbox-filter-controls select { width: 100%; min-width: 0; padding-inline: 8px 4px; font-size: 12px; }
 
 /* Keep the conversation wide; details are available on demand. */

@@ -467,13 +467,22 @@ export function useSourceDocumentModal({
       let freshSource = currentSources.find(item => item.id === source.id) ?? source;
       const newRevision = freshSource.revisions.find(item => item.id === readyJob.revisionId);
       if (newRevision?.state === "candidate") {
-        const updated = await api<{ source: KnowledgeSource }>(`${base}/knowledge/sources/${freshSource.id}/policy`, {
+        const updated = await api<{ source?: Partial<KnowledgeSource> }>(`${base}/knowledge/sources/${freshSource.id}/policy`, {
           operationId: crypto.randomUUID(),
           expectedGeneration: freshSource.generation,
           action: "approve",
           revisionId: readyJob.revisionId,
         });
-        freshSource = updated.source ?? freshSource;
+        const refreshed = ((await api<KnowledgeSources>(`${base}/knowledge/sources`)).sources ?? []).find(item => item.id === source.id);
+        freshSource = refreshed ?? {
+          ...freshSource,
+          ...updated.source,
+          revisions: Array.isArray(updated.source?.revisions)
+            ? updated.source.revisions
+            : freshSource.revisions.map(item =>
+                item.id === readyJob.revisionId ? { ...item, state: "approved" } : item,
+              ),
+        };
       }
       await onRevisionSaved?.({
         previousSource: source,

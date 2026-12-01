@@ -61,7 +61,7 @@ async function fixture(page: Page) {
       const rev = target.revisions.find(item => item.id === body.revisionId);
       if (rev && body.action === "approve") rev.state = "approved";
       target.generation++;
-      data = { source: target };
+      data = { source: { id: target.id, organizationId: target.organizationId, importerAccountId: target.importerAccountId, title: target.title, kind: target.kind, generation: target.generation, state: target.state, createdAt: target.createdAt } };
     } else if (path.endsWith("/preview")) {
       const revId = path.split("/").at(-2)!;
       data = { text: revisionTexts.get(revId) ?? "" };
