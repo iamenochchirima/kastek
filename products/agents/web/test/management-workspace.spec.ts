@@ -215,7 +215,7 @@ test("workspace knowledge uses unified table, filters, inline editing, and versi
       const rev = target.revisions.find(item => item.id === body.revisionId);
       if (rev && body.action === "approve") rev.state = "approved";
       target.generation++;
-      return route.fulfill({ json: { source: target } });
+      return route.fulfill({ json: { source: { id: target.id, organizationId: target.organizationId, importerAccountId: target.importerAccountId, title: target.title, kind: target.kind, generation: target.generation, state: target.state, createdAt: target.createdAt } } });
     }
     if (path.endsWith("/restore") && method === "POST") {
       const sourceId = path.split("/").at(-2);
