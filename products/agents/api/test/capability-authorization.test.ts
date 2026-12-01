@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { defaultBusinessConfiguration, type AgentConfiguration } from "../src/contracts/contracts";
 import { builtinToolEnabled, publishedToolBindings } from "../src/capabilities/tools";
+import { artifactCreateModelToolVisible } from "../src/execution/business/business";
 import { operationsForConfiguration } from "../src/platform/access/grant-operations";
 
 const toolNames = (configuration: AgentConfiguration) => publishedToolBindings(configuration).map(binding => binding.name);
@@ -78,5 +79,21 @@ describe("capability authorization surface", () => {
     expect(toolNames(disabled)).not.toEqual(expect.arrayContaining(["channel.request_handoff", "sandbox.analyze"]));
     expect(operationsForConfiguration(disabled)).not.toEqual(expect.arrayContaining(["channel.handoff", "sandbox.execute"]));
     expect(builtinToolEnabled(disabled, "channel.request_handoff")).toBe(false);
+  });
+
+  it("publishes artifact operations and artifact grants when artifact.create is selected", () => {
+    const enabled = defaultBusinessConfiguration();
+    enabled.program = { id: "tool-directed", version: "3" };
+    enabled.tools = [...enabled.tools, "artifact.create"];
+    expect(toolNames(enabled)).toContain("artifact.create");
+    expect(operationsForConfiguration(enabled)).toEqual(expect.arrayContaining(["artifact.read", "artifact.write"]));
+    expect(artifactCreateModelToolVisible({ hasObjectStore: true, channelBinding: null, principalKind: "human" })).toBe(true);
+    expect(artifactCreateModelToolVisible({ hasObjectStore: true, channelBinding: null, principalKind: "automation" })).toBe(true);
+    expect(artifactCreateModelToolVisible({ hasObjectStore: false, channelBinding: null, principalKind: "human" })).toBe(false);
+    expect(artifactCreateModelToolVisible({ hasObjectStore: true, channelBinding: { id: "ch" }, principalKind: "human" })).toBe(false);
+    expect(artifactCreateModelToolVisible({ hasObjectStore: true, channelBinding: null, principalKind: "customer" })).toBe(false);
+    const disabled = { ...enabled, tools: enabled.tools.filter(name => name !== "artifact.create") };
+    expect(toolNames(disabled)).not.toContain("artifact.create");
+    expect(operationsForConfiguration(disabled)).not.toEqual(expect.arrayContaining(["artifact.read", "artifact.write"]));
   });
 });

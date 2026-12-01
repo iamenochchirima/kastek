@@ -273,6 +273,14 @@ function capKnowledge(observation:KnowledgeObservation,maxTokens:number):Knowled
     ...(passages.length?{}:{outcome:"no_evidence" as const,topScore:null})};
 }
 
+export function artifactCreateModelToolVisible(input: {
+  hasObjectStore: boolean;
+  channelBinding: unknown;
+  principalKind: string;
+}): boolean {
+  return input.hasObjectStore && !input.channelBinding && ["human", "automation"].includes(input.principalKind);
+}
+
 async function buildSnapshot(pool: Pool, taskId: string, step: number, working: ContextGroup[], summary: ContextSource | undefined,
   omitted: string[], options: BusinessOptions, initialKnowledge?: KnowledgeObservation, knownGeneration?: number, knownExpiry?: number, executionObservation?: string, packingOverhead = 0, deliveredInstructionIds: readonly string[] = [], pinnedSections: readonly ContextSource[] = [], turnPlan?: RoutePlan): Promise<{ snapshot?: Snapshot; history: ContextGroup[]; working: ContextGroup[];
     memoryFence?: MemoryFence; invalidated: boolean; needsCompaction: boolean; backgroundCompactionRequested?:boolean }> {
@@ -321,7 +329,7 @@ async function buildSnapshot(pool: Pool, taskId: string, step: number, working: 
     if (!options.connected) throw new PlatformError("CONNECTED_RUNTIME_UNAVAILABLE", 503, "Connected reads are unavailable");
     return options.connected.modelToolsFor(execution.connectedBindings);
   })() : [])],task.harness_release==="product-capabilities-v13",new Map(execution.toolBindings.map(binding=>[binding.name,binding.version]))).filter(tool => (Boolean(task.channel_binding) || !["channel_request_handoff", "support_request_handoff", "support_request_handoff_v2", "support_get_status", "support_get_status_v2", "procedures_discover", "procedures_load", "procedures_start", "procedures_inspect", "procedures_update", "procedures_cancel", "support_request_assistance", "support_update_assistance"].includes(tool.function.name))
-    && tool.function.name!=="artifact_create"
+    && (tool.function.name!=="artifact_create" || artifactCreateModelToolVisible({ hasObjectStore: Boolean(options.artifacts?.objects), channelBinding: task.channel_binding, principalKind: task.principal.kind }))
     && !(config.procedures?.length && ["channel_request_handoff","support_request_handoff","support_request_handoff_v2"].includes(tool.function.name))
     && !(config.tools.includes("support.request_handoff") && tool.function.name === "channel_request_handoff")
     && !(config.tools.includes("support.request_handoff_v2") && tool.function.name === "support_request_handoff"))));
