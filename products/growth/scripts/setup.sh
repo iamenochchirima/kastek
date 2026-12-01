@@ -32,20 +32,22 @@ if ! command -v ngrok >/dev/null 2>&1; then
   echo ""
 fi
 
-# --- dotenv vault login ---
+# --- initialize local env templates if missing ---
 
-if [[ ! -f "$ROOT_DIR/.env.me" ]]; then
-  echo "==> No .env.me found — logging in to dotenv vault..."
-  (cd "$ROOT_DIR" && npx -y dotenv-vault@latest login -y)
-else
-  echo "==> dotenv vault already authenticated"
-fi
+copy_example_if_missing() {
+  local example="$1"
+  local target="$2"
+  if [[ -f "$example" && ! -f "$target" ]]; then
+    cp "$example" "$target"
+    echo "==> Created $(realpath --relative-to="$WORKSPACE_ROOT" "$target") from .env.example"
+  fi
+}
 
-# --- pull envs ---
+copy_example_if_missing "$ROOT_DIR/api/.env.example" "$ROOT_DIR/api/.env"
+copy_example_if_missing "$ROOT_DIR/web/.env.example" "$ROOT_DIR/web/.env.local"
 
 echo ""
-echo "==> Pulling envs from vault..."
-"$ROOT_DIR/scripts/sync_dotenv_vaults.sh" pull
+echo "==> Populate your local-only credentials in products/growth/api/.env and products/growth/web/.env.local before running."
 
 # --- install js dependencies ---
 

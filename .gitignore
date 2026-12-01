@@ -29,6 +29,13 @@ docs/**/build/
 # misc
 .DS_Store
 *.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+*service-account*.json
+*.secret.*
 /target
 **/target
 
@@ -38,15 +45,14 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (only explicit non-secret templates may be committed)
 .env*
-!.env.vault
-!**/.env.vault
 !**/.env.example
-!server/kasitek-core/.env.identity.example
+!**/.env.identity.example
 
 # vercel
 .vercel
+**/.vercel
 
 # typescript
 *.tsbuildinfo
@@ -59,19 +65,18 @@ next-env.d.ts
 
 # local-only working files (prompts, experiments, drafts)
 local-work/
+local-envs/
 outreach-emails/
 /.local/
 /.audit/
 
 .flaskenv*
-!.env.project
 
 # Monorepo runtime and private migration artifacts
 **/.runtime/
 **/coverage/
 **/build/
 **/.audit/
-!**/.env.identity.example
 
 **/.docusaurus/
 
@@ -82,5 +87,3 @@ outreach-emails/
 __pycache__/
 *.pyc
 *.pyo
-
-# Bundled inline MCP App UI

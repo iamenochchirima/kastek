@@ -1,6 +1,16 @@
 .local
 .audit
 .git
+.env
+.env.*
+**/.env
+**/.env.*
+.vercel
+**/.vercel
+*.pem
+*.key
+**/*.pem
+**/*.key
 **/.runtime
 **/.runtime/**
 **/.next

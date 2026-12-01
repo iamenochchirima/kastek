@@ -1,0 +1,53 @@
+title = "Kastek Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public Excalidraw Firebase config bundled in static HTML design export"
+paths = ['''^designs/agent-system/index\.html$''']
+regexes = ['''AIzaSy[A-Za-z0-9_-]{33}''']
+condition = "AND"
+
+[[allowlists]]
+description = "Synthetic test fixtures in test suites"
+paths = [
+  '''(^|/)tests?/''',
+  '''\.(test|spec)\.[cm]?[jt]sx?$''',
+]
+regexes = [
+  '''0123456789abcdef0123456789abcdef''',
+  '''sk_live_1234567890123456''',
+  '''sk-1234567890abcdef''',
+  '''github_pat_(?:fixture|rotated)_[a-z_]+''',
+  '''(?:header|query|bearer|basic)-secret-1234''',
+  '''isolated-trial-signing-secret-32-characters''',
+  '''isolated-diagnostic-secret-at-least-32-bytes''',
+  '''test-admin-secret-32-characters-minimum''',
+  '''(?:synthetic|different)-secret-with-at-least-32-bytes''',
+]
+condition = "AND"
+
+[[allowlists]]
+description = "Non-secret caseKey hashes in eval seed dataset"
+paths = ['''^apps/evals/seed/answer-questions\.json$''']
+regexTarget = "match"
+regexes = ['''caseKey":\s*"[A-Za-z0-9_-]+"''']
+condition = "AND"
+
+[[allowlists]]
+description = "Non-secret prose and header examples in historical docs and LinkedIn enum literals"
+paths = [
+  '''^docs/''',
+  '''^products/[^/]+/docs/''',
+  '''^KASITEK_AGENT_CAPABILITY_MCP_ARCHITECTURE_DRAFT\.md$''',
+  '''^server/kasitek-core/src-ts/integrations/(provider-permissions|social-oauth)\.ts$''',
+]
+regexTarget = "match"
+regexes = [
+  '''Idempotency-Key:\s*approval-decision-123''',
+  '''LinkedInOrganization'\s*:\s*'LinkedInMember''',
+  '''^API,\s+(?:Temporal/MCP|group decision|expiry/invalidation)''',
+  '''^secret once,\s+rotate/revoke/suspend''',
+]
+condition = "AND"

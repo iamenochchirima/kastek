@@ -11,8 +11,6 @@ kasitek_use_node24
 # Production deployments must use per-invocation delegation keys instead.
 LOCAL_CORE_AGENT_TOKEN="${KASITEK_LOCAL_CORE_AGENT_TOKEN:-kasitek-local-agent-boundary-dev-2026}"
 
-# "$ROOT_DIR/scripts/sync_dotenv_vaults.sh" pull
-
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
     echo "Required command not found: $1" >&2

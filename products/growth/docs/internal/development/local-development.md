@@ -48,26 +48,14 @@ The compiler writes `api/dist`. Growth no longer carries a Rust
 Core build directory. The prior Rust source remains recoverable from Git history.
 For standalone Core setup, use [`api/.env.example`](https://github.com/Kasitek-Labs/kastek/blob/main/products/growth/api/.env.example)
 as the non-secret baseline. OIDC client values are listed separately in
-[`api/.env.identity.example`](https://github.com/Kasitek-Labs/kastek/blob/main/products/growth/api/.env.identity.example);
-the root dotenv vault remains the source for local credentials.
+[`api/.env.identity.example`](https://github.com/iamenochchirima/kastek/blob/main/products/growth/api/.env.identity.example).
 
 ## Environment files
 
-The local stack uses the root dotenv-vault as the merged source of truth. The working copies are
-generated into service-specific dotenv files and must not be committed with secrets.
-
-```bash
-./scripts/sync_dotenv_vaults.sh login   # one-time bootstrap
-./scripts/sync_dotenv_vaults.sh pull
-./scripts/sync_dotenv_vaults.sh status
-```
-
-After changing a local environment file, push the intended change to the vault only when that is
-part of the task:
-
-```bash
-./scripts/sync_dotenv_vaults.sh push
-```
+Create local-only `.env` / `.env.local` files from each package's `.env.example` template
+(`products/growth/api/.env.example`, `products/growth/api/.env.identity.example`, and
+`products/growth/web/.env.example`). Never commit `.env*` files with secrets, and never copy
+production environment files into local development or tests.
 
 Never paste credentials into a plan, issue, log, test fixture, or documentation page.
 
