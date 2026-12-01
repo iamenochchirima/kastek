@@ -171,11 +171,12 @@ export function KnowledgePage() {
             ? "warning"
             : "ready";
       const canOpen = Boolean(latest && !deleted && !withdrawn);
-      return [{ source, latest, job, running, deleted, withdrawn, statusLabel, statusTone, canOpen }];
+      const updatedAt = latest?.acquiredAt ?? job?.createdAt ?? revisions[0]?.acquiredAt ?? source.createdAt;
+      return [{ source, latest, job, running, deleted, withdrawn, statusLabel, statusTone, canOpen, updatedAt }];
     });
   }, [data, searchQuery, statusFilter, agentFilter]);
 
-  const rows: KnowledgeSourceTableRow[] = filteredEntries.map(({ source, latest, job, running, deleted, withdrawn, statusLabel, statusTone, canOpen }) => ({
+  const rows: KnowledgeSourceTableRow[] = filteredEntries.map(({ source, latest, job, running, deleted, withdrawn, statusLabel, statusTone, canOpen, updatedAt }) => ({
     id: source.id,
     title: source.title,
     kind: source.kind,
@@ -185,6 +186,7 @@ export function KnowledgePage() {
     statusLabel,
     statusTone,
     revisionCell: latest ? <span>Revision {latest.revision}</span> : <span className="text-muted-foreground">—</span>,
+    updatedAt,
     actionsLabel: `Actions for ${source.title}`,
     menuContent: deleted ? (
       source.canApprove ? (

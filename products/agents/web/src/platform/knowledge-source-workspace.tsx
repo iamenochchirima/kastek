@@ -59,6 +59,12 @@ function formatVersionTimestamp(iso: string): string {
   });
 }
 
+function formatFullTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 function versionDateGroup(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Earlier";
@@ -95,6 +101,7 @@ export type KnowledgeSourceTableRow = {
   statusLabel: string;
   statusTone: KnowledgeStatusTone;
   revisionCell: ReactNode;
+  updatedAt?: string | null;
   actionsLabel: string;
   menuContent: ReactNode;
 };
@@ -108,6 +115,7 @@ export function KnowledgeSourceTable({ rows }: { rows: KnowledgeSourceTableRow[]
             <th scope="col">Source</th>
             <th scope="col">Status</th>
             <th scope="col">Revision</th>
+            <th scope="col">Last updated</th>
             <th scope="col" className="agent-knowledge-actions-col">
               <span className="sr-only">Actions</span>
             </th>
@@ -157,6 +165,15 @@ export function KnowledgeSourceTable({ rows }: { rows: KnowledgeSourceTableRow[]
                   <span className={statusClass}>{row.statusLabel}</span>
                 </td>
                 <td>{row.revisionCell}</td>
+                <td className="agent-knowledge-updated">
+                  {row.updatedAt ? (
+                    <time dateTime={row.updatedAt} title={formatFullTimestamp(row.updatedAt)}>
+                      {formatVersionTimestamp(row.updatedAt)}
+                    </time>
+                  ) : (
+                    <span>—</span>
+                  )}
+                </td>
                 <td className="agent-knowledge-actions">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

@@ -240,6 +240,8 @@ test("workspace knowledge uses unified table, filters, inline editing, and versi
   await page.goto("/app/knowledge");
   const rows = page.locator(".agent-knowledge-table tbody tr");
   await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("columnheader", { name: "Last updated", exact: true })).toBeVisible();
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", "2026-10-18T12:00:00Z");
   await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Withdraw", exact: true })).toHaveCount(0);
   await expect(rows.first()).toContainText("1 agent");
@@ -288,6 +290,7 @@ test("workspace knowledge uses unified table, filters, inline editing, and versi
   await dialog.getByRole("button", { name: "Version history", exact: true }).click();
   await expect(dialog.getByRole("complementary", { name: "Version history", exact: true })).toContainText("Current version · Revision 2");
   await page.keyboard.press("Escape");
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", "2026-10-19T10:00:00Z");
   await expect(rows.filter({ hasText: "Sandwich Baron - Menu" })).toContainText("Revision 2");
 });
 
