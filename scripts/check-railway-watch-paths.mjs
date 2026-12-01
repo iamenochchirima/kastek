@@ -30,7 +30,7 @@ expect('.dockerignore', ['agents-api', 'agents-worker']);
 expect('infra/identity/email-provider/src/main/java/Example.java', ['identity']);
 expect('infra/agents-runtime/production/restate.toml', ['restate']);
 expect('infra/observability/otel-collector/config.production.template.yaml', ['otel-collector']);
-for (const file of ['VERSION', 'AGENTS.md', 'docs/operations/platform-0.3.0-release.md',
+for (const file of ['VERSION', 'AGENTS.md', 'docs/operations/hosting-cutover.md',
   'products/growth/docs/features/README.md', 'products/growth/web/src/app/page.tsx',
   'products/growth/api/tests/growth-mcp-2026.test.ts', 'products/agents/api/test/product-capabilities.test.ts',
   'infra/identity/README.md', 'infra/observability/otel-collector/compose.yaml', 'infra/railway/watch-paths.json']) expect(file, []);

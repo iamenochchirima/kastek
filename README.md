@@ -56,7 +56,7 @@ and build commands still apply. Use `pnpm --ignore-workspace install --frozen-lo
 application workspace. Railway IaC under `.railway/` retains its npm lockfile and separate
 install. These are deliberate exceptions to the application workspace.
 
-Read [the current architecture](ARCHITECTURE.md), [the migration plan](MONOREPO_MIGRATION_PLAN.md),
+Read [the current architecture](ARCHITECTURE.md),
 [Growth setup](products/growth/docs/internal/development/local-development.md),
 [Agents setup](products/agents/README.md), [Agency setup](products/agency/README.md), and
 [the hosting cutover record](docs/operations/hosting-cutover.md).

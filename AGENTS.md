@@ -479,9 +479,7 @@ Spec findings separately. If no issue or spec exists, say the Spec review was sk
 
 ## Monorepo ownership
 
-Read root `ARCHITECTURE.md` for the current source layout. `MONOREPO_MIGRATION_PLAN.md`
-records the completed source consolidation; its former preservation rules do not constrain the
-separately approved fresh Agents implementation.
+Read root `ARCHITECTURE.md` for the current source layout.
 Products use `web/` and `api/`; Growth also owns `database/`, and Agency owns
 `api-client/`. Agents backend source, tests and fresh schema are inside `products/agents/api/`.
 Agents business execution uses Restate. Its obsolete MCP gateway, Temporal implementation,
