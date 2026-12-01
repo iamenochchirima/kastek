@@ -161,6 +161,8 @@ test("training data previews on item click and keeps row actions in a three-dot 
   await expect(page.getByRole("heading", { name: "Training data", exact: true })).toBeVisible();
 
   const row = page.locator(".agent-knowledge-table tbody tr").first();
+  await expect(page.getByRole("columnheader", { name: "Last updated", exact: true })).toBeVisible();
+  await expect(row.locator("time")).toHaveAttribute("datetime", "2026-10-20T10:00:00Z");
   await expect(row.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Original", exact: true })).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Verify", exact: true })).toHaveCount(0);
@@ -201,6 +203,7 @@ test("training data previews on item click and keeps row actions in a three-dot 
   await expect(preview).toHaveCount(0);
 
   await expect(row.getByRole("combobox", { name: "Menu and prices revision", exact: true })).toHaveValue("revision-2");
+  await expect(row.locator("time")).toHaveAttribute("datetime", "2026-10-22T11:00:00Z");
   await row.getByRole("button", { name: "Menu and prices", exact: true }).click();
   await expect(preview).toContainText("Revision 2");
   await expect(editor).toHaveValue("Chicken Mayo — R52");

@@ -4,10 +4,11 @@
 .agent-knowledge-empty { color: var(--muted-foreground); font-size: 13px; }
 .agent-knowledge-table-wrap { overflow-x: auto; border-block: 1px solid var(--border); }
 .agent-knowledge-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
-.agent-knowledge-table th { padding: 9px 14px; color: var(--muted-foreground); font-weight: 400; background: var(--muted); }
+.agent-knowledge-table th { padding: 9px 14px; color: var(--muted-foreground); font-weight: 400; background: var(--muted); white-space: nowrap; }
 .agent-knowledge-table td { padding: 10px 14px; border-top: 1px solid var(--border); vertical-align: middle; }
 .agent-knowledge-table th.agent-knowledge-actions-col,
 .agent-knowledge-table td.agent-knowledge-actions { width: 1%; white-space: nowrap; text-align: right; }
+.agent-knowledge-updated { white-space: nowrap; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .agent-knowledge-source { display: flex; align-items: center; gap: 8px; min-width: 180px; }
 .agent-knowledge-source svg { flex-shrink: 0; color: var(--muted-foreground); }
 .agent-knowledge-trigger { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

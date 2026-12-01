@@ -143,6 +143,7 @@ export function SourceConfiguration({ agentId, sources, configuration, onChange,
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
+        updatedAt: pinned?.acquiredAt ?? revisions[0]?.acquiredAt ?? source.createdAt,
         actionsLabel: `Actions for ${source.title}`,
         menuContent: (
           <>
@@ -167,6 +168,7 @@ export function SourceConfiguration({ agentId, sources, configuration, onChange,
       statusLabel: "Unavailable",
       statusTone: "unavailable",
       revisionCell: "—",
+      updatedAt: null,
       actionsLabel: "Actions for unavailable source",
       menuContent: (
         <DropdownMenuItem variant="destructive" onSelect={() => update(ids.filter(value => value !== id))}>
