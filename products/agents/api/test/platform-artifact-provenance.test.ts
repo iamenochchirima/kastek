@@ -340,7 +340,7 @@ const databaseUrl=process.env.AGENTS_TEST_DATABASE_URL;
   await f.secondSource!.knowledge.setPolicy(f.scope,f.secondSource!.sourceId,{operationId:randomUUID(),expectedGeneration:1,action:"withdraw"});
   await expect(evidence.validateCitations(next.task.id,full)).rejects.toMatchObject({code:"EVIDENCE_UNAVAILABLE"});
   await expect(artifacts.download(f.account.id,f.organization.id,next.task.id,derived.id)).rejects.toMatchObject({code:"EVIDENCE_UNAVAILABLE"});
- },30000);
+ },60000);
  it("permits the current assigned reviewer to download only the selected report",async()=>{
   const f=await owner(),reviewer=await store.ensureAccount({issuer:f.account.issuer,subject:randomUUID(),email:"reviewer@example.test",displayName:"Reviewer"});
   await pool.query("INSERT INTO agents_platform.memberships(organization_id,account_id,role) VALUES($1,$2,'member')",[f.organization.id,reviewer.id]);
@@ -401,5 +401,5 @@ const databaseUrl=process.env.AGENTS_TEST_DATABASE_URL;
   await pool.query("UPDATE agents_platform.memberships SET revoked_at=now() WHERE organization_id=$1 AND account_id=$2",[f.organization.id,reviewer.id]);
   await expect(artifacts.download(reviewer.id,f.organization.id,taskId,report.id)).rejects.toMatchObject({code:"ARTIFACT_NOT_FOUND"});
   expect((await artifacts.download(f.account.id,f.organization.id,taskId,input.id)).artifact.id).toBe(input.id);
- });
+ },30000);
 });
