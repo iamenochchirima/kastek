@@ -118,7 +118,7 @@ jobs:
         # dedicated runtime verification step in the check job; this gate covers the source
         # contracts, PostgreSQL boundaries and the remaining browser/runtime fixtures.
         run: >-
-          pnpm --filter @kasitek/agents test --maxWorkers=3 --shard=${{ matrix.shard }}
+          pnpm --filter @kasitek/agents test --maxWorkers=2 --shard=${{ matrix.shard }}
           --exclude test/platform-business.test.ts
           --exclude test/model-purpose-acceptance.test.ts
           --exclude test/model-switch-acceptance.test.ts
