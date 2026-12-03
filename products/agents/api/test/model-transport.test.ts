@@ -137,6 +137,22 @@ describe("native model transport", () => {
     expect(calls).toBe(1);
   });
 
+  it("classifies an HTTP 200 upstream 429 stream error as rate limited without replaying the request", async () => {
+    let calls = 0;
+    const deltas: string[] = [];
+    const partial = sse({ id: "response-1", model: "fixture-model",
+      choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] });
+    const upstreamRateLimit = sse({ error: { code: 429, message: "PRIVATE_PROVIDER_RATE_LIMIT" } });
+    const error = await callProviderModel(request, { apiKey: "fixture-key", onText: text => deltas.push(text), fetch: fetcher(() => {
+      calls++; return new Response(partial + upstreamRateLimit, { headers: { "Content-Type": "text/event-stream" } });
+    }) }).catch(error => error);
+    expect(deltas.join("")).toBe("Partial");
+    expect(error).toMatchObject({ code: "MODEL_RATE_LIMITED", status: 429, outcome: "rejected",
+      diagnostics: { httpStatus: 200, stage: "provider_stream", dispatched: true, streamErrorKind: "upstream_sse_error", providerErrorCode: 429 } });
+    expect(String(error) + JSON.stringify(error)).not.toMatch(/PRIVATE_PROVIDER_RATE_LIMIT|fixture-key/);
+    expect(calls).toBe(1);
+  });
+
   it("keeps an unterminated HTTP 200 SSE 503 frame uncertain", async () => {
     let calls = 0;
     const truncated = `event: error\ndata: ${JSON.stringify({ error: { code: 503, message: "PRIVATE_TRUNCATED_PROVIDER_DETAIL" } })}\n`;
@@ -148,22 +164,24 @@ describe("native model transport", () => {
     expect(calls).toBe(1);
   });
 
-  it("preserves a stream 503 when response consumption exits before the SDK error event", async () => {
-    let calls = 0;
-    const partial = sse({ id: "response-1", model: "fixture-model",
-      choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] });
-    const unavailable = sse({ error: { status: 503, message: "PRIVATE_PROVIDER_DETAIL" } });
-    const body = new ReadableStream<Uint8Array>({ start(controller) {
-      controller.enqueue(new TextEncoder().encode(partial + unavailable));
-      controller.close();
-    } });
-    const error = await callProviderModel(request, { apiKey: "fixture-key", onText: () => { throw new Error("consumer stopped"); },
-      fetch: fetcher(() => { calls++; return new Response(body, { headers: { "Content-Type": "text/event-stream" } }); }),
-    }).catch(error => error);
-    expect(error).toMatchObject({ code: "MODEL_PROVIDER_UNAVAILABLE", status: 503, outcome: "rejected",
-      diagnostics: { httpStatus: 200, stage: "provider_stream", dispatched: true, streamErrorKind: "upstream_sse_error", providerErrorCode: 503 } });
-    expect(String(error) + JSON.stringify(error)).not.toMatch(/PRIVATE_PROVIDER_DETAIL|fixture-key/);
-    expect(calls).toBe(1);
+  it("preserves a stream 503 or 429 when response consumption exits before the SDK error event", async () => {
+    for (const [providerCode, expectedCode] of [[503, "MODEL_PROVIDER_UNAVAILABLE"], [429, "MODEL_RATE_LIMITED"]] as const) {
+      let calls = 0;
+      const partial = sse({ id: "response-1", model: "fixture-model",
+        choices: [{ index: 0, delta: { role: "assistant", content: "Partial" }, finish_reason: null }] });
+      const rejected = sse({ error: { status: providerCode, message: "PRIVATE_PROVIDER_DETAIL" } });
+      const body = new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new TextEncoder().encode(partial + rejected));
+        controller.close();
+      } });
+      const error = await callProviderModel(request, { apiKey: "fixture-key", onText: () => { throw new Error("consumer stopped"); },
+        fetch: fetcher(() => { calls++; return new Response(body, { headers: { "Content-Type": "text/event-stream" } }); }),
+      }).catch(error => error);
+      expect(error).toMatchObject({ code: expectedCode, status: providerCode, outcome: "rejected",
+        diagnostics: { httpStatus: 200, stage: "provider_stream", dispatched: true, streamErrorKind: "upstream_sse_error", providerErrorCode: providerCode } });
+      expect(String(error) + JSON.stringify(error)).not.toMatch(/PRIVATE_PROVIDER_DETAIL|fixture-key/);
+      expect(calls).toBe(1);
+    }
   });
 
   it.each(["provider_error", "incomplete"])("classifies HTTP 200 %s after partial output as uncertain stream failure without exposing provider details", async kind => {
@@ -197,9 +215,11 @@ describe("native model transport", () => {
       for(const scenario of cases){
         let calls=0;
         const error=await callProviderModel(request,{apiKey:"fixture-key",fetch:fetcher(()=>{calls++;return fragmented(scenario.wire);})}).catch(error=>error);
-        const explicitUnavailable=scenario.streamErrorKind==="upstream_sse_error"&&scenario.providerErrorCode===503;
-        expect(error).toMatchObject({code:explicitUnavailable?"MODEL_PROVIDER_UNAVAILABLE":"MODEL_STREAM_FAILED",outcome:explicitUnavailable?"rejected":"uncertain",
-          ...(explicitUnavailable?{status:503}:{}),diagnostics:{httpStatus:200,stage:"provider_stream",dispatched:true,streamErrorKind:scenario.streamErrorKind}});
+        const expectedRejection=scenario.streamErrorKind==="upstream_sse_error"
+          ?(scenario.providerErrorCode===503?{code:"MODEL_PROVIDER_UNAVAILABLE",status:503}
+            :scenario.providerErrorCode===429?{code:"MODEL_RATE_LIMITED",status:429}:null):null;
+        expect(error).toMatchObject({code:expectedRejection?.code??"MODEL_STREAM_FAILED",outcome:expectedRejection?"rejected":"uncertain",
+          ...(expectedRejection?{status:expectedRejection.status}:{}),diagnostics:{httpStatus:200,stage:"provider_stream",dispatched:true,streamErrorKind:scenario.streamErrorKind}});
         expect(error.diagnostics.providerErrorCode).toBe(scenario.providerErrorCode);
         expect(String(error)+JSON.stringify(error)).not.toMatch(/PRIVATE|fixture-key|Ω|🙂/);expect(calls).toBe(1);
       }

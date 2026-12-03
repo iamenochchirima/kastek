@@ -918,16 +918,20 @@ const databaseUrl = process.env.AGENTS_TEST_DATABASE_URL;
     const charged = (await pool.query("SELECT accounted_tokens FROM agents_platform.usage_ledger WHERE task_id=$1", [f.task.id])).rows[0].accounted_tokens;
     expect(status === 500 ? charged > 0 : charged === 0).toBe(true);
   }, 30_000);
-  it("settles an HTTP 200 SSE provider 503 as failed without retrying the model request", async () => {
+  it.each([
+    [503, "MODEL_PROVIDER_UNAVAILABLE"],
+    [429, "MODEL_RATE_LIMITED"],
+  ] as const)("settles an HTTP 200 SSE provider %i as failed (%s) without retrying the model request", async (providerCode, expectedCode) => {
     const f = await fixture();
-    provider = async () => new Response(`data: ${JSON.stringify({ error: { code: 503, message: "PRIVATE_PROVIDER_DETAIL" } })}\n\n`, {
+    provider = async () => new Response(`data: ${JSON.stringify({ error: { code: providerCode, message: "PRIVATE_PROVIDER_DETAIL" } })}\n\n`, {
       status: 200, headers: { "content-type": "text/event-stream" },
     });
     const outcome = await execute(f.task.id);
-    expect(outcome).toMatchObject({ state: "failed", error_code: "MODEL_PROVIDER_UNAVAILABLE", output: null });
+    expect(outcome).toMatchObject({ state: "failed", error_code: expectedCode, output: null });
     expect(calls).toHaveLength(1);
     expect((await pool.query("SELECT state,error_code FROM agents_platform.operations WHERE task_id=$1 AND kind='model'", [f.task.id])).rows[0])
-      .toEqual({ state: "failed", error_code: "MODEL_PROVIDER_UNAVAILABLE" });
+      .toEqual({ state: "failed", error_code: expectedCode });
+    expect((await pool.query("SELECT accounted_tokens FROM agents_platform.usage_ledger WHERE task_id=$1", [f.task.id])).rows[0].accounted_tokens).toBe(0);
     await dispatchTasksOnce(pool, { ingressUrl, adminUrl, runtimeRoutes: runtimeRoutes() });
     expect(calls).toHaveLength(1);
   }, 30_000);

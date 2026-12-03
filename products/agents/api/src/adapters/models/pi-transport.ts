@@ -43,15 +43,23 @@ export async function getBundledProviderModels(providerId: string): Promise<Bund
     cost: { input: model.cost.input, output: model.cost.output, cacheRead: model.cost.cacheRead, cacheWrite: model.cost.cacheWrite } }));
 }
 
+function explicitSseRejection(diagnostic?: Pick<ModelFailureDiagnostics, "streamErrorKind" | "providerErrorCode">) {
+  if (diagnostic?.streamErrorKind !== "upstream_sse_error") return null;
+  if (diagnostic.providerErrorCode === 503) return { code: "MODEL_PROVIDER_UNAVAILABLE", status: 503 } as const;
+  if (diagnostic.providerErrorCode === 429) return { code: "MODEL_RATE_LIMITED", status: 429 } as const;
+  return null;
+}
+
 function failure(status: number | undefined, dispatched: boolean, cancelled: boolean,
   streamDiagnostic?: Pick<ModelFailureDiagnostics, "streamErrorKind" | "providerErrorCode">, responseCompleted = false,
   diagnosticStage: ModelFailureDiagnostics["stage"] = "provider_stream"): ProviderTransportError {
   if (cancelled) return new ProviderTransportError("MODEL_CANCELLED", dispatched ? "uncertain" : "rejected", 409);
-  // An upstream SSE error explicitly reporting 503 rejects the generation, even when the
+  // An upstream SSE error explicitly reporting 503 or 429 rejects the generation, even when the
   // provider uses HTTP 200 for the event stream, provided no complete response was accepted.
   // Other post-200 failures remain uncertain.
-  if (!responseCompleted && streamDiagnostic?.streamErrorKind === "upstream_sse_error" && streamDiagnostic.providerErrorCode === 503) {
-    return new ProviderTransportError("MODEL_PROVIDER_UNAVAILABLE", "rejected", 503, {
+  const sseRejection = !responseCompleted ? explicitSseRejection(streamDiagnostic) : null;
+  if (sseRejection) {
+    return new ProviderTransportError(sseRejection.code, "rejected", sseRejection.status, {
       ...(status === undefined ? {} : { httpStatus: status }), stage: "provider_stream", dispatched,
       ...streamDiagnostic,
     });
@@ -272,7 +280,7 @@ export async function callProviderModel(request: ProviderTransportRequest, optio
         if (preparationFailure) throw preparationFailure;
         if(streamFailure)throw streamFailure;
         const diagnostic=streamObserver?.diagnostic();
-        const explicitUnavailable=httpStatus===503||!responseCompleted&&diagnostic?.streamErrorKind==="upstream_sse_error"&&diagnostic.providerErrorCode===503;
+        const explicitUnavailable=httpStatus===503||!responseCompleted&&explicitSseRejection(diagnostic)!==null;
         if (physicalFailure&&!explicitUnavailable) throw new ProviderTransportError(`MODEL_NETWORK_${physicalFailure.code}`, physicalFailure.dispatched ? "uncertain" : "rejected");
         throw failure(httpStatus, dispatched,options.signal?.aborted===true,diagnostic,responseCompleted,
           physicalFailure&&httpStatus===503?"response_body":"provider_stream");
@@ -304,7 +312,7 @@ export async function callProviderModel(request: ProviderTransportRequest, optio
         baseUrl: request.baseUrl, credentialRevision: request.credentialRevision, assistant: structuredClone(result) } };
   } catch (error) {
     const streamDiagnostic=streamObserver?.diagnostic();
-    const explicitStreamUnavailable=!options.signal?.aborted&&!responseCompleted&&streamDiagnostic?.streamErrorKind==="upstream_sse_error"&&streamDiagnostic.providerErrorCode===503;
+    const explicitStreamUnavailable=!options.signal?.aborted&&!responseCompleted&&explicitSseRejection(streamDiagnostic)!==null;
     const interruptedUnavailable=physicalFailure&&(httpStatus===503||explicitStreamUnavailable);
     const initiating=interruptedUnavailable?failure(httpStatus,dispatched,options.signal?.aborted===true,streamDiagnostic,responseCompleted,
       httpStatus===503?"response_body":"provider_stream"):

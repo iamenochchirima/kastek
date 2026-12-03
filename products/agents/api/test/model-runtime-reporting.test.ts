@@ -22,12 +22,15 @@ it("keeps failed model uncertainty and unavailable timing when the reporting dat
   await expect(invokeObservedTaskModel(input())).rejects.toBe(failure);
   const payload=vi.mocked(recordEvent).mock.calls.at(-1)![4];expect(payload).not.toHaveProperty("firstTokenMs");expect(payload).not.toHaveProperty("outputTokens");
 });
-it("reports an explicit upstream SSE 503 as a rejected provider failure",async()=>{
+it.each([
+  [503, "MODEL_PROVIDER_UNAVAILABLE", "provider"],
+  [429, "MODEL_RATE_LIMITED", "rate_limit"],
+] as const)("reports an explicit upstream SSE %i as a rejected %s failure",async(providerCode,failureCode,failureClass)=>{
   const output=vi.spyOn(console,"info").mockImplementation(()=>{});vi.mocked(recordEvent).mockResolvedValue(undefined);
-  const error=new ModelOperationError("MODEL_PROVIDER_UNAVAILABLE","rejected",503,{httpStatus:200,stage:"provider_stream",dispatched:true,streamErrorKind:"upstream_sse_error",providerErrorCode:503});
+  const error=new ModelOperationError(failureCode,"rejected",providerCode,{httpStatus:200,stage:"provider_stream",dispatched:true,streamErrorKind:"upstream_sse_error",providerErrorCode:providerCode});
   vi.mocked(invokeTaskModel).mockRejectedValue(error);
   await expect(invokeObservedTaskModel(input())).rejects.toBe(error);
-  expect(vi.mocked(recordEvent).mock.calls.at(-1)![4]).toMatchObject({failureCode:"MODEL_PROVIDER_UNAVAILABLE",failureClass:"provider",httpStatus:200,failureStage:"provider_stream",requestDispatched:true,outcome:"rejected",streamErrorKind:"upstream_sse_error",providerErrorCode:503});
-  expect(JSON.parse(output.mock.calls.at(-1)![0] as string)).toMatchObject({failureCode:"MODEL_PROVIDER_UNAVAILABLE",failureClass:"provider",httpStatus:200,failureStage:"provider_stream",requestDispatched:true,outcome:"rejected",streamErrorKind:"upstream_sse_error",providerErrorCode:503});
+  expect(vi.mocked(recordEvent).mock.calls.at(-1)![4]).toMatchObject({failureCode,failureClass,httpStatus:200,failureStage:"provider_stream",requestDispatched:true,outcome:"rejected",streamErrorKind:"upstream_sse_error",providerErrorCode:providerCode});
+  expect(JSON.parse(output.mock.calls.at(-1)![0] as string)).toMatchObject({failureCode,failureClass,httpStatus:200,failureStage:"provider_stream",requestDispatched:true,outcome:"rejected",streamErrorKind:"upstream_sse_error",providerErrorCode:providerCode});
   expect(JSON.stringify(vi.mocked(recordEvent).mock.calls)).not.toMatch(/PRIVATE|messages|credential|headers|errorMessage/);
 });
