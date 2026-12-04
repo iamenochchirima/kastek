@@ -60,6 +60,7 @@ export async function registerAuthRoutes(app: FastifyInstance, context: CoreCont
     try {
       const browser = request.cookies.kasitek_login;
       const state = query.state;
+      request.log.info({ event: 'auth.callback.received', hasLoginCookie: Boolean(browser), hasState: Boolean(state), hasCode: Boolean(query.code) }, 'Shared login callback received');
       if (!browser || !state) throw unauthorized();
       const transactions = await context.pool.query<{ nonce: string; verifier: string; returnTo: string }>('DELETE FROM "OidcTransaction" WHERE state=$1 AND "browserHash"=$2 AND expires>NOW() RETURNING nonce,verifier,"returnTo"', [sha256(state), sha256(browser)]);
       const tx = transactions.rows[0];
@@ -98,7 +99,9 @@ export async function registerAuthRoutes(app: FastifyInstance, context: CoreCont
       return reply.redirect(`${context.config.frontendUrl.replace(/\/$/, '')}${tx.returnTo}`);
     } catch (error) {
       const code = error instanceof ApiError && error.status === 503 ? 'IDENTITY_UNAVAILABLE' : 'LOGIN_FAILED';
-      request.log.warn({ event: 'auth.callback.failed', errorCode: code }, 'Shared login callback failed');
+      const failure = error as { code?: unknown; cause?: { code?: unknown } };
+      const failureCode = typeof failure.code === 'string' ? failure.code : typeof failure.cause?.code === 'string' ? failure.cause.code : undefined;
+      request.log.warn({ event: 'auth.callback.failed', errorCode: code, ...(failureCode ? { failureCode } : {}) }, 'Shared login callback failed');
       clearLogin(reply, context);
       return reply.redirect(`${context.config.frontendUrl.replace(/\/$/, '')}/auth-error?code=${code}`);
     }
