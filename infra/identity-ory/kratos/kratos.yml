@@ -10,14 +10,14 @@ serve:
     cors:
       enabled: true
       allowed_origins:
-        - http://127.0.0.1:3000
+        - https://127.0.0.1:3000
   admin:
     base_url: http://127.0.0.1:4434/
 
 selfservice:
-  default_browser_return_url: http://127.0.0.1:3000/
+  default_browser_return_url: https://127.0.0.1:3000/
   allowed_return_urls:
-    - http://127.0.0.1:3000
+    - https://127.0.0.1:3000
   methods:
     password:
       enabled: true
@@ -29,19 +29,20 @@ selfservice:
       enabled: true
   flows:
     error:
-      ui_url: http://127.0.0.1:3000/error
+      ui_url: https://127.0.0.1:3000/error
     login:
-      ui_url: http://127.0.0.1:3000/login
+      ui_url: https://127.0.0.1:3000/login
     registration:
-      ui_url: http://127.0.0.1:3000/registration
+      style: unified
+      ui_url: https://127.0.0.1:3000/registration
     recovery:
       enabled: true
-      ui_url: http://127.0.0.1:3000/recovery
+      ui_url: https://127.0.0.1:3000/recovery
     settings:
-      ui_url: http://127.0.0.1:3000/settings
+      ui_url: https://127.0.0.1:3000/settings
     verification:
       enabled: true
-      ui_url: http://127.0.0.1:3000/verification
+      ui_url: https://127.0.0.1:3000/verification
 
 identity:
   default_schema_id: default

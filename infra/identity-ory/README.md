@@ -127,3 +127,25 @@ rendered it, and the mock Resend endpoint received the recipient, subject, text 
 
 Production sets `COURIER_HTTP_REQUEST_CONFIG_URL` to the public Core endpoint and
 `COURIER_HTTP_REQUEST_CONFIG_AUTH_CONFIG_VALUE` to `IDENTITY_EMAIL_SECRET`.
+
+## Shared auth UI
+
+`ui/` is a dependency-free static app against the Kratos flow API.
+
+- `/login` — email and password, inline errors, loading state.
+- `/registration` — unified password registration; success shows "Check your email".
+- `/signed-in` — verifies the Kratos session and shows the account.
+
+```sh
+TLS_CERT_PATH=/path/cert.pem TLS_KEY_PATH=/path/key.pem \
+KRATOS_PUBLIC_URL=https://auth.kasitek.co.za \
+DEFAULT_RETURN_URL=/signed-in PORT=3000 node ui/server.mjs
+```
+
+Design: paper surfaces, 1px rules, one accent, no gradients or decoration; light and
+dark from the same tokens; 16px inputs; 380px content width.
+
+Verified with Playwright: correct login, wrong password, registration, mobile
+390×844, desktop 1280×800, and dark mode.
+
+Not yet implemented: recovery screens, account settings, MFA, passkeys, consent.
