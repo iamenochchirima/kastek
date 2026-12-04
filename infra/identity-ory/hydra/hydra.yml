@@ -1,0 +1,25 @@
+version: v2.3.0
+
+dsn: postgres://ory:ory@postgres:5432/hydra?sslmode=disable
+
+serve:
+  public:
+    port: 4444
+  admin:
+    port: 4445
+
+urls:
+  self:
+    issuer: http://127.0.0.1:4444/
+  login: http://127.0.0.1:3000/login
+  consent: http://127.0.0.1:3000/consent
+  logout: http://127.0.0.1:3000/logout
+
+secrets:
+  system:
+    - development-hydra-system-secret-32
+
+oidc:
+  subject_identifiers:
+    supported_types:
+      - public

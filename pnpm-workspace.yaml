@@ -1,4 +1,5 @@
 packages:
+  - infra/identity-ory
   - products/growth/web
   - products/growth/database
   - products/growth/api

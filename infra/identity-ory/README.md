@@ -1,0 +1,82 @@
+# Ory identity stack
+
+Local and deployable configuration for the Keycloak → Ory migration.
+
+## Components
+
+| Service | Port | Purpose |
+|---|---|---|
+| Kratos | 4433 public, 4434 admin | identities, login, registration, recovery, MFA, sessions |
+| Hydra | 4444 public, 4445 admin | OAuth2 / OIDC provider for product clients |
+| Postgres | 55434 | `kratos` and `hydra` databases |
+
+```sh
+docker compose up -d
+```
+
+Kratos health: `curl http://127.0.0.1:4434/health/ready`.
+Hydra health: `curl http://127.0.0.1:4445/health/ready`.
+
+The local configuration uses development secrets and HTTP. Production sets
+`DSN`, `SECRETS_COOKIE`, `SECRETS_CIPHER`, `SERVE_PUBLIC_BASE_URL`,
+`SERVE_ADMIN_BASE_URL` and TLS through environment variables.
+
+## Verified migration finding
+
+Keycloak 26 hashes passwords with **Argon2id** by default. Kratos imports it as a
+PHC string, and the base64 must be **unpadded**:
+
+```
+$argon2id$v=19$m=7168,t=5,p=1$<salt-base64-no-padding>$<hash-base64-no-padding>
+```
+
+A padded variant imports but every login fails with invalid credentials. The
+migration script strips padding from both values. PBKDF2 and BCrypt are handled
+the same way.
+
+Verified on 2026-12-04 with Keycloak 26.6.0 and Kratos 26.2.0: a migrated
+Argon2id user signed in with the original password, and a wrong password was
+rejected.
+
+## Migrating identities
+
+Keycloak's admin API never returns password secrets, so the script reads the
+Keycloak database directly.
+
+```sh
+KEYCLOAK_DATABASE_URL=postgres://user:pass@host:5432/keycloak \
+KEYCLOAK_REALM=kasitek \
+KRATOS_ADMIN_URL=https://auth.kasitek.co.za-admin \
+node migrate-keycloak.mjs --dry-run
+
+node migrate-keycloak.mjs --report=./migration-report.json
+```
+
+The script is additive and idempotent: existing identities return `409` and are
+counted as `existing`. It never updates or deletes. TOTP secrets and federated
+identities are reported as manual work; passwords are imported.
+
+## Railway mapping
+
+Create three services from pinned Ory images plus one database:
+
+- `kratos` — `serve`, public and admin ports, health check `/health/ready`
+- `hydra` — `serve all`, public and admin ports, health check `/health/ready`
+- `ory-courier` — `kratos courier watch` singleton when running more than one Kratos replica
+- `identity-db` — Postgres with separate `kratos` and `hydra` databases
+
+Run `kratos migrate sql` and `hydra migrate sql` as one-shot jobs, not on every replica.
+Set the issuer to `https://auth.kasitek.co.za` and keep the Hydra admin port private.
+
+## No live fallback
+
+There is no dual-issuer period. Keep an encrypted cold backup of the Keycloak
+export and database dump, then remove Keycloak the same day. Recovery means
+restoring that backup into a temporary instance, never pointing production back.
+
+## Not implemented here
+
+- Hydra login/consent bridge
+- Shared auth UI
+- HTTP email delivery
+- Railway service definitions

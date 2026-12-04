@@ -1,0 +1,59 @@
+version: v1.0.0
+
+# Local development configuration for Kratos.
+# Production overrides DSN, secrets and base URLs with environment variables.
+dsn: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
+
+serve:
+  public:
+    base_url: http://127.0.0.1:4433/
+    cors:
+      enabled: true
+      allowed_origins:
+        - http://127.0.0.1:3000
+  admin:
+    base_url: http://127.0.0.1:4434/
+
+selfservice:
+  default_browser_return_url: http://127.0.0.1:3000/
+  allowed_return_urls:
+    - http://127.0.0.1:3000
+  methods:
+    password:
+      enabled: true
+    totp:
+      enabled: true
+    webauthn:
+      enabled: true
+  flows:
+    error:
+      ui_url: http://127.0.0.1:3000/error
+    login:
+      ui_url: http://127.0.0.1:3000/login
+    registration:
+      ui_url: http://127.0.0.1:3000/registration
+    recovery:
+      ui_url: http://127.0.0.1:3000/recovery
+    settings:
+      ui_url: http://127.0.0.1:3000/settings
+    verification:
+      ui_url: http://127.0.0.1:3000/verification
+
+identity:
+  default_schema_id: default
+  schemas:
+    - id: default
+      url: file:///etc/config/kratos/identity.schema.json
+
+courier:
+  smtp:
+    connection_uri: smtp://127.0.0.1:1025
+
+secrets:
+  cookie:
+    - development-cookie-secret-32-chars
+  cipher:
+    - development-cipher-secret-32-char
+
+log:
+  level: info

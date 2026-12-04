@@ -1,0 +1,12 @@
+{
+  "name": "@kasitek/identity-ory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node migrate-keycloak.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  }
+}

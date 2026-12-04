@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ory
+      POSTGRES_PASSWORD: ory
+    volumes:
+      - ory-postgres:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:55434:5432"
+
+  kratos-migrate:
+    image: oryd/kratos:latest
+    depends_on:
+      - postgres
+    environment:
+      DSN: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
+    volumes:
+      - ./kratos:/etc/config/kratos
+    command: migrate sql -e --yes -c /etc/config/kratos/kratos.yml
+
+  kratos:
+    image: oryd/kratos:latest
+    depends_on:
+      - kratos-migrate
+    environment:
+      DSN: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
+      SERVE_PUBLIC_BASE_URL: http://127.0.0.1:4433/
+      SERVE_ADMIN_BASE_URL: http://127.0.0.1:4434/
+    volumes:
+      - ./kratos:/etc/config/kratos
+    ports:
+      - "127.0.0.1:4433:4433"
+      - "127.0.0.1:4434:4434"
+    command: serve -c /etc/config/kratos/kratos.yml
+
+  hydra-migrate:
+    image: oryd/hydra:latest
+    depends_on:
+      - postgres
+    environment:
+      DSN: postgres://ory:ory@postgres:5432/hydra?sslmode=disable
+    volumes:
+      - ./hydra:/etc/config/hydra
+    command: migrate sql -e --yes -c /etc/config/hydra/hydra.yml
+
+  hydra:
+    image: oryd/hydra:latest
+    depends_on:
+      - hydra-migrate
+    environment:
+      DSN: postgres://ory:ory@postgres:5432/hydra?sslmode=disable
+      URLS_SELF_ISSUER: http://127.0.0.1:4444/
+      URLS_LOGIN: http://127.0.0.1:3000/login
+      URLS_CONSENT: http://127.0.0.1:3000/consent
+      URLS_LOGOUT: http://127.0.0.1:3000/logout
+    volumes:
+      - ./hydra:/etc/config/hydra
+    ports:
+      - "127.0.0.1:4444:4444"
+      - "127.0.0.1:4445:4445"
+    command: serve all --dev -c /etc/config/hydra/hydra.yml
+
+volumes:
+  ory-postgres:
