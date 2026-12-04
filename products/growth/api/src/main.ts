@@ -25,6 +25,7 @@ import { registerAssistantChannelRoutes } from "./routes/assistant-channels.js";
 import { registerWhatsappMarketingRoutes } from "./routes/whatsapp.js";
 import { registerSocialRoutes } from "./routes/social.js";
 import { registerEmailRoutes } from "./routes/email.js";
+import { registerIdentityEmailRoutes } from "./routes/identity-email.js";
 import { registerInboxRoutes } from "./routes/inbox.js";
 import { registerLeadRoutes } from "./routes/leads.js";
 import { createWhatsappInboxPorts } from "./services/whatsapp/inbox.js";
@@ -199,6 +200,7 @@ export const CORE_REGISTRARS = [
   registerWhatsappMarketingRoutes,
   registerSocialRoutes,
   registerEmailRoutes,
+  registerIdentityEmailRoutes,
   registerUnifiedInboxRoutes,
   registerLeadRoutes,
   registerAdminOperationsRoutes,

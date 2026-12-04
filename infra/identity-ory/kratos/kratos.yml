@@ -21,6 +21,8 @@ selfservice:
   methods:
     password:
       enabled: true
+    code:
+      enabled: true
     totp:
       enabled: true
     webauthn:
@@ -33,10 +35,12 @@ selfservice:
     registration:
       ui_url: http://127.0.0.1:3000/registration
     recovery:
+      enabled: true
       ui_url: http://127.0.0.1:3000/recovery
     settings:
       ui_url: http://127.0.0.1:3000/settings
     verification:
+      enabled: true
       ui_url: http://127.0.0.1:3000/verification
 
 identity:
@@ -46,8 +50,20 @@ identity:
       url: file:///etc/config/kratos/identity.schema.json
 
 courier:
-  smtp:
-    connection_uri: smtp://127.0.0.1:1025
+  delivery_strategy: http
+  http:
+    request_config:
+      url: http://127.0.0.1:4500/internal/identity/email
+      method: POST
+      body: file:///etc/config/kratos/email.jsonnet
+      headers:
+        Content-Type: application/json
+      auth:
+        type: api_key
+        config:
+          name: x-identity-email-secret
+          value: development-identity-email-secret
+          in: header
 
 secrets:
   cookie:

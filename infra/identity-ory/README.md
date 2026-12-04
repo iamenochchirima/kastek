@@ -112,3 +112,18 @@ HYDRA_ADMIN_URL=https://auth-admin.kasitek.co.za node register-clients.mjs
 Secrets are never committed. Set `HYDRA_CLIENT_SECRET_<CLIENT_ID>` per client, or let the
 script generate one on creation and print it once. The script updates existing clients
 idempotently.
+
+## Email delivery
+
+Kratos uses HTTP courier delivery; Railway blocks SMTP.
+
+- `kratos/email.jsonnet` maps `ctx` to the Core payload.
+- Core exposes `POST /internal/identity/email`, guarded by `x-identity-email-secret`.
+- The route renders a clean text and HTML shell and sends through Resend
+  (`AUTH_RESEND_KEY`, `RESEND_FROM_EMAIL`, optional `RESEND_API_URL`).
+
+Verified on 2026-12-04: a verification flow produced a courier request, the Core route
+rendered it, and the mock Resend endpoint received the recipient, subject, text and HTML.
+
+Production sets `COURIER_HTTP_REQUEST_CONFIG_URL` to the public Core endpoint and
+`COURIER_HTTP_REQUEST_CONFIG_AUTH_CONFIG_VALUE` to `IDENTITY_EMAIL_SECRET`.
