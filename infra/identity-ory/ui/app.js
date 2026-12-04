@@ -340,6 +340,11 @@ function renderFlow(next, error) {
     if (attributes.name === "provider") continue;
     if (attributes.type === "submit") continue;
     if (!attributes.name || attributes.name === "method") continue;
+    if (mode === "registration" && (attributes.name.startsWith("webauthn_") || node.type === "script")) continue;
+    if (attributes.type === "hidden") {
+      form.append(el("input", { type: "hidden", name: attributes.name, value: attributes.value ?? "" }));
+      continue;
+    }
 
     const id = `field-${attributes.name.replaceAll(".", "-")}`;
     const field = el("div", { class: "field" });
@@ -365,7 +370,7 @@ function renderFlow(next, error) {
   const button = el("button", { type: "submit", text: submitLabel() });
   form.append(button);
 
-  for (const method of methodValues.filter(value => value !== submitValue && value === "webauthn")) {
+  for (const method of mode === "login" ? methodValues.filter(value => value !== submitValue && value === "webauthn") : []) {
     const passkey = el("button", { type: "button", class: "secondary", text: "Sign in with passkey" });
     passkey.addEventListener("click", async () => {
       const identifierInput = form.querySelector('input[name="identifier"]');
@@ -962,7 +967,7 @@ async function renderSignedIn() {
   });
   if (!response.ok) { location.replace("/login"); return; }
   const session = await response.json();
-  const signOut = el("button", { type: "button", text: "Sign out" });
+  const signOut = el("button", { type: "button", class: "link-button", text: "Sign out" });
   signOut.addEventListener("click", async () => {
     const logout = await fetch(`${config.kratosPublicUrl}/self-service/logout/browser`, {
       credentials: "include",
@@ -975,8 +980,9 @@ async function renderSignedIn() {
   app.replaceChildren(
     el("h1", { text: "Signed in" }),
     el("p", { class: "success" }, "You are signed in as ", el("strong", { text: session.identity?.traits?.email ?? "your account" }), "."),
-    el("p", { class: "footer" }, el("a", { href: "/settings" }, "Account settings")),
-    signOut,
+    el("div", { class: "account-footer" },
+      el("a", { class: "link", href: "/settings" }, "Account settings"),
+      signOut),
   );
 }
 
