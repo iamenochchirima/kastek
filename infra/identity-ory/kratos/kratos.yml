@@ -27,6 +27,31 @@ selfservice:
       enabled: true
     webauthn:
       enabled: true
+      config:
+        rp:
+          id: 127.0.0.1
+          display_name: KasiTek
+          origins:
+            - https://127.0.0.1:3000
+    lookup_secret:
+      enabled: true
+    oidc:
+      enabled: true
+      config:
+        providers:
+          - id: google
+            provider: google
+            client_id: development-google-client-id
+            client_secret: development-google-client-secret
+            mapper_url: file:///etc/config/kratos/oidc.google.jsonnet
+            scope:
+              - openid
+              - email
+              - profile
+    totp:
+      enabled: true
+    webauthn:
+      enabled: true
   flows:
     error:
       ui_url: https://127.0.0.1:3000/error
