@@ -95,7 +95,7 @@ export async function registerOperationsAuth(app: FastifyInstance, pool: Pool, e
       const configuration = await provider(), loginToken=token(), state=oidc.randomState(), nonce=oidc.randomNonce(), verifier=oidc.randomPKCECodeVerifier();
       await pool.query('DELETE FROM operations.login_transactions WHERE expires_at<=now()');
       await pool.query('INSERT INTO operations.login_transactions(token_hash,state,nonce,verifier) VALUES($1,$2,$3,$4)',[hash(loginToken),state,nonce,verifier]);
-      const url=oidc.buildAuthorizationUrl(configuration,{redirect_uri:config.callback,scope:'openid profile email',state,nonce,code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',max_age:'28800'});
+      const url=oidc.buildAuthorizationUrl(configuration,{redirect_uri:config.callback,scope:'openid profile email offline_access',state,nonce,code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',max_age:'28800'});
       return reply.header('set-cookie',cookie(TRANSACTION_COOKIE,loginToken,600)).redirect(url.href);
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
   });

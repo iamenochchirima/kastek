@@ -45,7 +45,7 @@ export class PlatformIdentity {
     return {
       token,
       redirectTo: oidc.buildAuthorizationUrl(configuration, {
-        redirect_uri: this.callbackUrl, scope: "openid profile email", state, nonce,
+        redirect_uri: this.callbackUrl, scope: "openid profile email offline_access", state, nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: "S256", max_age: "2592000",
         ...(options.signup ? { prompt: "create" } : {}),
       }).href,
