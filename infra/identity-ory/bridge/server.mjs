@@ -108,4 +108,4 @@ const server = https.createServer({ cert, key }, async (request, response) => {
   }
 });
 
-server.listen(port, "127.0.0.1", () => console.log(JSON.stringify({ event: "bridge.ready", port })));
+server.listen(port, process.env.HOST ?? "0.0.0.0", () => console.log(JSON.stringify({ event: "bridge.ready", port })));

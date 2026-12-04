@@ -10,10 +10,10 @@ serve:
 
 urls:
   self:
-    issuer: http://127.0.0.1:4444/
-  login: http://127.0.0.1:3000/login
-  consent: http://127.0.0.1:3000/consent
-  logout: http://127.0.0.1:3000/logout
+    issuer: http://localhost:4444/
+  login: https://localhost:4455/login
+  consent: https://localhost:4455/consent
+  logout: https://localhost:4455/logout
 
 secrets:
   system:

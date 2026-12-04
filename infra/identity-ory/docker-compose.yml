@@ -9,36 +9,49 @@ services:
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     ports:
       - "127.0.0.1:55434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ory"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   kratos-migrate:
-    image: oryd/kratos:latest
+    image: oryd/kratos:v26.2.0
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     environment:
       DSN: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
     volumes:
       - ./kratos:/etc/config/kratos
+      - ./dev/certs:/etc/config/certs:ro
     command: migrate sql -e --yes -c /etc/config/kratos/kratos.yml
 
   kratos:
-    image: oryd/kratos:latest
+    image: oryd/kratos:v26.2.0
     depends_on:
-      - kratos-migrate
+      kratos-migrate:
+        condition: service_completed_successfully
     environment:
       DSN: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
-      SERVE_PUBLIC_BASE_URL: http://127.0.0.1:4433/
+      SERVE_PUBLIC_BASE_URL: https://localhost:4433/
       SERVE_ADMIN_BASE_URL: http://127.0.0.1:4434/
+      COURIER_HTTP_REQUEST_CONFIG_URL: http://host.docker.internal:4500/internal/identity/email
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./kratos:/etc/config/kratos
+      - ./dev/certs:/etc/config/certs:ro
     ports:
       - "127.0.0.1:4433:4433"
       - "127.0.0.1:4434:4434"
-    command: serve -c /etc/config/kratos/kratos.yml
+    command: serve --watch-courier -c /etc/config/kratos/kratos.yml
 
   hydra-migrate:
-    image: oryd/hydra:latest
+    image: oryd/hydra:v26.2.0
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     environment:
       DSN: postgres://ory:ory@postgres:5432/hydra?sslmode=disable
     volumes:
@@ -46,21 +59,64 @@ services:
     command: migrate sql -e --yes -c /etc/config/hydra/hydra.yml
 
   hydra:
-    image: oryd/hydra:latest
+    image: oryd/hydra:v26.2.0
     depends_on:
-      - hydra-migrate
+      hydra-migrate:
+        condition: service_completed_successfully
     environment:
       DSN: postgres://ory:ory@postgres:5432/hydra?sslmode=disable
-      URLS_SELF_ISSUER: http://127.0.0.1:4444/
-      URLS_LOGIN: http://127.0.0.1:3000/login
-      URLS_CONSENT: http://127.0.0.1:3000/consent
-      URLS_LOGOUT: http://127.0.0.1:3000/logout
+      URLS_SELF_ISSUER: http://localhost:4444/
+      URLS_LOGIN: https://localhost:4455/login
+      URLS_CONSENT: https://localhost:4455/consent
+      URLS_LOGOUT: https://localhost:4455/logout
     volumes:
       - ./hydra:/etc/config/hydra
     ports:
       - "127.0.0.1:4444:4444"
       - "127.0.0.1:4445:4445"
     command: serve all --dev -c /etc/config/hydra/hydra.yml
+
+  bridge:
+    image: node:24-alpine
+    depends_on:
+      - hydra
+      - kratos
+    working_dir: /app
+    environment:
+      HYDRA_ADMIN_URL: http://hydra:4445
+      KRATOS_PUBLIC_URL: https://kratos:4433
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+      LOGIN_UI_URL: https://localhost:3000/login
+      PUBLIC_HOST: localhost:4455
+      PORT: "4455"
+      HOST: 0.0.0.0
+      TLS_CERT_PATH: /etc/config/certs/cert.pem
+      TLS_KEY_PATH: /etc/config/certs/key.pem
+    volumes:
+      - ./bridge:/app:ro
+      - ./dev/certs:/etc/config/certs:ro
+    ports:
+      - "127.0.0.1:4455:4455"
+    command: node server.mjs
+
+  auth-ui:
+    image: node:24-alpine
+    depends_on:
+      - kratos
+    working_dir: /app
+    environment:
+      KRATOS_PUBLIC_URL: https://localhost:4433
+      DEFAULT_RETURN_URL: /signed-in
+      PORT: "3000"
+      HOST: 0.0.0.0
+      TLS_CERT_PATH: /etc/config/certs/cert.pem
+      TLS_KEY_PATH: /etc/config/certs/key.pem
+    volumes:
+      - ./ui:/app:ro
+      - ./dev/certs:/etc/config/certs:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    command: node server.mjs
 
 volumes:
   ory-postgres:

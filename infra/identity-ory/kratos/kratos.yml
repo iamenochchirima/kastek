@@ -6,7 +6,12 @@ dsn: postgres://ory:ory@postgres:5432/kratos?sslmode=disable
 
 serve:
   public:
-    base_url: http://127.0.0.1:4433/
+    base_url: https://localhost:4433/
+    tls:
+      cert:
+        path: /etc/config/certs/cert.pem
+      key:
+        path: /etc/config/certs/key.pem
     cors:
       enabled: true
       allowed_origins:
@@ -18,6 +23,7 @@ selfservice:
   default_browser_return_url: https://localhost:3000/
   allowed_return_urls:
     - https://localhost:3000
+    - https://localhost:4455
   methods:
     password:
       enabled: true
@@ -48,10 +54,6 @@ selfservice:
               - openid
               - email
               - profile
-    totp:
-      enabled: true
-    webauthn:
-      enabled: true
   flows:
     error:
       ui_url: https://localhost:3000/error
@@ -95,9 +97,9 @@ courier:
 
 secrets:
   cookie:
-    - development-cookie-secret-32-chars
+    - "0123456789abcdef0123456789abcdef"
   cipher:
-    - development-cipher-secret-32-char
+    - "fedcba9876543210fedcba9876543210"
 
 log:
   level: info

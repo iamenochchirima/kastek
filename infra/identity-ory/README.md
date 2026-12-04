@@ -8,14 +8,31 @@ Local and deployable configuration for the Keycloak → Ory migration.
 |---|---|---|
 | Kratos | 4433 public, 4434 admin | identities, login, registration, recovery, MFA, sessions |
 | Hydra | 4444 public, 4445 admin | OAuth2 / OIDC provider for product clients |
+| bridge | 4455 | Hydra login/consent bridge |
+| auth-ui | 3000 | shared auth UI |
 | Postgres | 55434 | `kratos` and `hydra` databases |
 
 ```sh
+./dev/generate-certs.sh
 docker compose up -d
 ```
 
-Kratos health: `curl http://127.0.0.1:4434/health/ready`.
-Hydra health: `curl http://127.0.0.1:4445/health/ready`.
+Open `https://localhost:3000`. Kratos health:
+`curl -k https://localhost:4433/health/alive`; Hydra admin health:
+`curl http://127.0.0.1:4445/health/ready`; bridge health:
+`curl -k https://localhost:4455/health`.
+
+The compose file pins Ory `v26.2.0`. The Kratos courier posts to
+`http://host.docker.internal:4500/internal/identity/email`, so the Growth Core
+email route must run on the host (or override
+`COURIER_HTTP_REQUEST_CONFIG_URL`). The bridge sets
+`NODE_TLS_REJECT_UNAUTHORIZED=0` only to accept the local self-signed
+certificate; production must not set it.
+
+Local Hydra serves HTTP because this image does not apply `serve.tls`. The
+bridge and UI are HTTPS, and the Kratos cookies are host-scoped to `localhost`,
+so the browser sends them across ports. Production puts TLS at Railway and sets
+the issuer to `https://auth.kasitek.co.za`.
 
 The local configuration uses development secrets and self-signed HTTPS on
 `localhost`. Production sets `DSN`, `SECRETS_COOKIE`, `SECRETS_CIPHER`,
