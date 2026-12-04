@@ -228,7 +228,7 @@ export function registerPartnerAuthRoutes(
       const authorize = new URL(oidc.metadata.authorization_endpoint);
       authorize.searchParams.set('client_id', context.config.partner_oidc_client_id);
       authorize.searchParams.set('response_type', 'code');
-      authorize.searchParams.set('scope', 'openid profile email');
+      authorize.searchParams.set('scope', 'openid profile email offline_access');
       authorize.searchParams.set('redirect_uri', context.config.partner_oidc_redirect_uri);
       authorize.searchParams.set('state', state);
       authorize.searchParams.set('nonce', nonce);

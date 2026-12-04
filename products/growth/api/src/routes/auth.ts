@@ -35,7 +35,7 @@ export async function registerAuthRoutes(app: FastifyInstance, context: CoreCont
     const state = oidc.randomState();
     const nonce = oidc.randomNonce();
     const browser = randomBytes(32).toString('base64url');
-    const parameters: Record<string, string> = { redirect_uri: setting(context, 'OIDC_REDIRECT_URI'), scope: 'openid email profile', code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256', state, nonce, max_age: '2592000' };
+    const parameters: Record<string, string> = { redirect_uri: setting(context, 'OIDC_REDIRECT_URI'), scope: 'openid email profile offline_access', code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256', state, nonce, max_age: '2592000' };
     const existing = request.cookies[USER_SESSION_COOKIE];
     if (existing) {
       const valid = await context.pool.query<{ exists: boolean }>('SELECT EXISTS(SELECT 1 FROM "Session" WHERE "sessionToken"=$1 AND expires>NOW() AND "lastActivityAt">NOW()-INTERVAL \'7 days\')', [sha256(existing)]);
