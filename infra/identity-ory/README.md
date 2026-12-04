@@ -39,6 +39,10 @@ The local configuration uses development secrets and self-signed HTTPS on
 `SERVE_PUBLIC_BASE_URL`, `SERVE_ADMIN_BASE_URL` and TLS through environment
 variables. The public origin must be `https://auth.kasitek.co.za`.
 
+Sessions last seven days idle (`session.lifespan: 168h`) and can be extended
+only in the last 24 hours. Passwords require 12 characters, are checked for
+identifier similarity, and are rejected if HaveIBeenPwned reports a breach.
+
 ## Verified migration finding
 
 Keycloak 26 hashes passwords with **Argon2id** by default. Kratos imports it as a
@@ -71,8 +75,11 @@ node migrate-keycloak.mjs --report=./migration-report.json
 ```
 
 The script is additive and idempotent: existing identities return `409` and are
-counted as `existing`. It never updates or deletes. TOTP secrets and federated
-identities are reported as manual work; passwords are imported.
+counted as `existing`. It never updates or deletes. Passwords, verified email
+state, attributes and recovery addresses are imported. TOTP secrets and
+federated identities are reported as manual work: Kratos v26.2.0 rejects `totp`
+on create and ignores it on update, so TOTP must be re-enrolled. Passkeys are
+re-enrolled as well. The single-user cutover makes both acceptable.
 
 It also carries over `email_verified` as a verified Kratos address and creates a
 recovery address, so imported users can reset a password without re-verifying.
@@ -97,6 +104,21 @@ Set the issuer to `https://auth.kasitek.co.za` and keep the Hydra admin port pri
 There is no dual-issuer period. Keep an encrypted cold backup of the Keycloak
 export and database dump, then remove Keycloak the same day. Recovery means
 restoring that backup into a temporary instance, never pointing production back.
+
+## Known gaps
+
+- **Absolute session cap.** Kratos v26.2.0 has a sliding lifespan, not a 30-day
+  total cap. Seven days idle is enforced. A 30-day cap needs a scheduled admin
+  session revoker, which is not implemented.
+- **TOTP re-enrolment.** Kratos v26.2.0 has no supported TOTP import endpoint.
+  The migration reports TOTP users for re-enrolment; passkeys are re-enrolled too.
+- **Session list and sign-out-all.** Kratos has no self-service session list;
+  adding one needs a backend that calls the admin API. The static auth UI does
+  not expose the admin API. Current sign-out revokes the active session.
+- **Google end to end.** The button, link flow and redirect are wired; a real
+  Google client ID and secret are still needed.
+- **Production.** Railway provisioning, staging issuer switches, cutover and
+  Keycloak decommission need credentials, the auth domain and production secrets.
 
 ## Still pending
 

@@ -27,6 +27,12 @@ selfservice:
   methods:
     password:
       enabled: true
+      config:
+        min_password_length: 12
+        identifier_similarity_check_enabled: true
+        haveibeenpwned_enabled: true
+        max_breaches: 0
+        ignore_network_errors: true
     code:
       enabled: true
     totp:
@@ -74,6 +80,14 @@ selfservice:
       ui_url: https://localhost:3000/verification
       after:
         default_browser_return_url: https://localhost:3000/verification
+
+session:
+  # Seven days idle. Kratos has no absolute session cap; the 30-day total
+  # requires a scheduled session revoker and is recorded as a known gap.
+  lifespan: 168h
+  earliest_possible_extend: 24h
+  cookie:
+    persistent: true
 
 identity:
   default_schema_id: default
