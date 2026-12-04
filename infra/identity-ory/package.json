@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "migrate": "node migrate-keycloak.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "register-clients": "node register-clients.mjs"
   },
   "dependencies": {
     "pg": "^8.16.3"

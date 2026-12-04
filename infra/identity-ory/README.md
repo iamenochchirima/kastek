@@ -92,3 +92,23 @@ restoring that backup into a temporary instance, never pointing production back.
 Verified on 2026-12-04: authorization code flow through Hydra, bridge login, consent, callback, token exchange. The ID token contained `sub`, `email`, `email_verified: true`, `name`, `aud` and `iss`.
 
 Local Hydra in this image ignores `serve.tls`, so `dev/tls-proxy.mjs` terminates TLS for verification only. Production relies on Railway TLS.
+
+## OAuth2 clients
+
+`hydra/clients.json` mirrors the five Keycloak clients:
+
+| Client | Grant | Type |
+|---|---|---|
+| `growth` | authorization code + refresh | browser |
+| `agents` | authorization code + refresh | browser |
+| `labs-admin` | authorization code + refresh | browser |
+| `growth-session-admin` | client credentials | service |
+| `agents-execution` | client credentials | service |
+
+```sh
+HYDRA_ADMIN_URL=https://auth-admin.kasitek.co.za node register-clients.mjs
+```
+
+Secrets are never committed. Set `HYDRA_CLIENT_SECRET_<CLIENT_ID>` per client, or let the
+script generate one on creation and print it once. The script updates existing clients
+idempotently.
