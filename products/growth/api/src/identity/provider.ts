@@ -25,9 +25,16 @@ export async function provider(context: CoreContext): Promise<oidc.Configuration
   } catch { throw unavailable(); }
 }
 export async function providerRequest(context: CoreContext, endpoint: string, fields: Record<string, string>): Promise<Record<string, unknown>> {
+  const issuer = setting(context, 'OIDC_ISSUER_URL').replace(/\/$/, '');
+  // Keycloak paths remain the default for existing local fixtures. Ory sets
+  // OIDC_TOKEN_PATH=/oauth2/token and OIDC_INTROSPECT_URL to Hydra's admin endpoint.
+  const path = endpoint === 'token'
+    ? context.config.env.OIDC_TOKEN_PATH ?? '/protocol/openid-connect/token'
+    : context.config.env.OIDC_INTROSPECT_URL ?? '/protocol/openid-connect/token/introspect';
+  const url = path.startsWith('http') ? path : `${issuer}${path.startsWith('/') ? path : `/${path}`}`;
   let response: Response;
   try {
-    response = await fetch(`${setting(context, 'OIDC_ISSUER_URL').replace(/\/$/, '')}/protocol/openid-connect/${endpoint}`, {
+    response = await fetch(url, {
       method: 'POST', body: new URLSearchParams(fields), redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
   } catch { throw unavailable(); }

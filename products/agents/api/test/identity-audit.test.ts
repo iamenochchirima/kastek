@@ -43,7 +43,7 @@ describe.skipIf(!parent)("verified identity audit", () => {
       [account.id],
     )).rows[0]!;
     expect(row.email_verified_at).toBeInstanceOf(Date);
-    expect(row.email_verified_source).toBe("keycloak");
+    expect(row.email_verified_source).toBe("ory");
   });
 
   it("does not invent verification for an unverified caller", async () => {

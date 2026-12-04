@@ -51,3 +51,37 @@ test("Verified subject-wide revocation ends OAuth grants while sid logout preser
     server.close();await once(server,"close");await pool.end();await admin.query(`DROP SCHEMA "${schema}" CASCADE`);await admin.end();
   }
 });
+
+test("Ory logout-all revokes Kratos and Hydra sessions before local grants",{skip:!database,timeout:30000},async()=>{
+  const admin=new pg.Pool({connectionString:database}),schema=`ory_revoke_${randomBytes(12).toString("hex")}`;
+  await admin.query(`CREATE SCHEMA "${schema}"`);
+  const pool=new pg.Pool({connectionString:database,options:`-c search_path=${schema} -c timezone=UTC`});
+  const calls:string[]=[];
+  const server=createServer((req,res)=>{
+    calls.push(`${req.method} ${req.url}`);
+    if(req.method==="DELETE"&&req.url?.startsWith("/kratos/admin/identities/alice-subject/sessions")){res.writeHead(204);return res.end();}
+    if(req.method==="DELETE"&&req.url?.startsWith("/hydra/admin/oauth2/auth/sessions/login?subject=alice-subject")){res.writeHead(204);return res.end();}
+    if(req.method==="DELETE"&&req.url?.startsWith("/hydra/admin/oauth2/auth/sessions/consent?subject=alice-subject")){res.writeHead(204);return res.end();}
+    res.writeHead(404);res.end("{}");
+  });
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const base=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  const config=readConfig({DATABASE_URL:database,OIDC_ISSUER_URL:base,OIDC_CLIENT_ID:"growth",OIDC_CLIENT_SECRET:"fixture",KRATOS_ADMIN_URL:`${base}/kratos`,HYDRA_ADMIN_URL:`${base}/hydra`}),core={pool,config};
+  try {
+    await pool.query(`CREATE TABLE "Session"("userId" text,"providerSid" text);CREATE TABLE "ExternalIdentity"(issuer text,subject text,"userId" text);INSERT INTO "Session" VALUES('alice','alice-device');`);
+    await pool.query(`INSERT INTO "ExternalIdentity" VALUES($1,'alice-subject','alice')`,[base]);
+    await pool.query(await readFile(new URL("../sql/20261101130000_growth_oauth.sql",import.meta.url),"utf8"));
+    await pool.query(`INSERT INTO "GrowthOAuthClient"(id,name,"redirectUris") VALUES('client','Fixture',ARRAY['https://client.example/cb']);
+      INSERT INTO "GrowthOAuthConnection"(id,"clientId","userId","orgId",resource,scopes,"accessHash","accessExpiresAt") VALUES('alice-grant','client','alice','org','resource',ARRAY['growth:read'],'alice-access',NOW()+INTERVAL '1 hour');`);
+    await logoutAll(core,"alice");
+    assert.deepEqual(calls,[
+      "DELETE /kratos/admin/identities/alice-subject/sessions",
+      "DELETE /hydra/admin/oauth2/auth/sessions/login?subject=alice-subject",
+      "DELETE /hydra/admin/oauth2/auth/sessions/consent?subject=alice-subject",
+    ]);
+    assert.equal((await pool.query(`SELECT "revokedAt" IS NOT NULL AS revoked FROM "GrowthOAuthConnection" WHERE id='alice-grant'`)).rows[0].revoked,true);
+    assert.equal((await pool.query(`SELECT COUNT(*)::integer AS count FROM "Session" WHERE "userId"='alice'`)).rows[0].count,0);
+  } finally {
+    server.close();await once(server,"close");await pool.end();await admin.query(`DROP SCHEMA "${schema}" CASCADE`);await admin.end();
+  }
+});

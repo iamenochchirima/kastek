@@ -11,8 +11,9 @@
  *   KRATOS_PUBLIC_URL default https://127.0.0.1:4433
  *   LOGIN_UI_URL      where to send users without a Kratos session
  *   PORT              default 4455
- *   TLS_CERT_PATH, TLS_KEY_PATH  required to serve HTTPS
+ *   TLS_CERT_PATH, TLS_KEY_PATH  optional; HTTPS when both are set, HTTP otherwise
  */
+import http from "node:http";
 import https from "node:https";
 import { readFileSync } from "node:fs";
 
@@ -20,8 +21,11 @@ const hydra = (process.env.HYDRA_ADMIN_URL ?? "http://127.0.0.1:14445").replace(
 const kratos = (process.env.KRATOS_PUBLIC_URL ?? "https://127.0.0.1:4433").replace(/\/$/, "");
 const loginUi = process.env.LOGIN_UI_URL ?? "https://auth.kasitek.co.za/login";
 const port = Number(process.env.PORT ?? 4455);
-const cert = readFileSync(process.env.TLS_CERT_PATH ?? "/etc/config/bridge/cert.pem");
-const key = readFileSync(process.env.TLS_KEY_PATH ?? "/etc/config/bridge/key.pem");
+const certPath = process.env.TLS_CERT_PATH;
+const keyPath = process.env.TLS_KEY_PATH;
+const tls = certPath && keyPath
+  ? { cert: readFileSync(certPath), key: readFileSync(keyPath) }
+  : null;
 
 const send = (response, status, body, headers = {}) => {
   response.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
@@ -81,6 +85,7 @@ async function consent(response, url, cookie) {
         email: identity.traits?.email,
         email_verified: true,
         name: identity.traits?.name,
+        preferred_username: identity.traits?.email,
       },
     } : undefined,
   });
@@ -94,7 +99,7 @@ async function logout(response, url) {
   return redirect(response, accepted.redirect_to);
 }
 
-const server = https.createServer({ cert, key }, async (request, response) => {
+const handler = async (request, response) => {
   const url = new URL(request.url ?? "/", `https://${request.headers.host ?? "127.0.0.1"}`);
   try {
     if (url.pathname === "/login") return await login(response, url, request.headers.cookie);
@@ -106,6 +111,7 @@ const server = https.createServer({ cert, key }, async (request, response) => {
     console.error(JSON.stringify({ event: "bridge.error", path: url.pathname, message: error instanceof Error ? error.message : "unknown" }));
     return send(response, 502, "identity bridge unavailable");
   }
-});
+};
 
-server.listen(port, process.env.HOST ?? "0.0.0.0", () => console.log(JSON.stringify({ event: "bridge.ready", port })));
+const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
+server.listen(port, process.env.HOST ?? "0.0.0.0", () => console.log(JSON.stringify({ event: "bridge.ready", port, tls: Boolean(tls) })));

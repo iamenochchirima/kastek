@@ -1,0 +1,82 @@
+:8080 {
+	@hydra_login {
+		path /login
+		query login_challenge=*
+	}
+
+	handle @hydra_login {
+		reverse_proxy ory-bridge.railway.internal:4455 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /consent* {
+		reverse_proxy ory-bridge.railway.internal:4455 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /logout* {
+		reverse_proxy ory-bridge.railway.internal:4455 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /self-service/* {
+		reverse_proxy ory-kratos.railway.internal:4433 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /sessions/* {
+		reverse_proxy ory-kratos.railway.internal:4433 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /schemas/* {
+		reverse_proxy ory-kratos.railway.internal:4433 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /health/* {
+		reverse_proxy ory-kratos.railway.internal:4433 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /.well-known/ory/* {
+		reverse_proxy ory-kratos.railway.internal:4433 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /.well-known/openid-configuration {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /.well-known/jwks.json {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /oauth2/* {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /userinfo {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /revoke {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle /introspect {
+		reverse_proxy ory-hydra.railway.internal:4444 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		reverse_proxy ory-ui.railway.internal:3000 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}

@@ -18,7 +18,8 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const admin = (process.env.HYDRA_ADMIN_URL ?? "http://127.0.0.1:14445").replace(/\/$/, "");
 const dryRun = process.argv.includes("--dry-run");
-const clients = JSON.parse(await readFile(join(here, "hydra", "clients.json"), "utf8"));
+const clientsFile = process.env.HYDRA_CLIENTS_FILE ?? join(here, "hydra", "clients.json");
+const clients = JSON.parse(await readFile(clientsFile, "utf8"));
 
 const envKey = clientId => `HYDRA_CLIENT_SECRET_${clientId.toUpperCase().replaceAll("-", "_")}`;
 
