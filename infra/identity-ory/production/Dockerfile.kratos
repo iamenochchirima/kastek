@@ -4,3 +4,6 @@ COPY kratos.yml /etc/config/kratos/kratos.yml
 COPY identity.schema.json /etc/config/kratos/identity.schema.json
 COPY email.jsonnet /etc/config/kratos/email.jsonnet
 COPY oidc.google.jsonnet /etc/config/kratos/oidc.google.jsonnet
+
+EXPOSE 4433 4434
+CMD ["serve", "--watch-courier", "-c", "/etc/config/kratos/kratos.yml"]

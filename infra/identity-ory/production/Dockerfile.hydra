@@ -1,3 +1,6 @@
 FROM oryd/hydra:v26.2.0
 
 COPY hydra.yml /etc/config/hydra/hydra.yml
+
+EXPOSE 4444 4445
+CMD ["serve", "all", "-c", "/etc/config/hydra/hydra.yml"]
