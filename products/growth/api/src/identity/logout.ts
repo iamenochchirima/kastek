@@ -113,10 +113,11 @@ export async function backchannelLogout(
     throw unauthorized();
   let jwks: { keys: Record<string, unknown>[] };
   try {
-    const response = await fetch(
-      `${issuer.replace(/\/$/, '')}/protocol/openid-connect/certs`,
-      { redirect: 'error', signal: AbortSignal.timeout(10_000) },
-    );
+    const jwksUrl = context.config.env.OIDC_JWKS_URL ??
+      `${issuer.replace(/\/$/, '')}/protocol/openid-connect/certs`;
+    const response = await fetch(jwksUrl, {
+      redirect: 'error', signal: AbortSignal.timeout(10_000),
+    });
     if (!response.ok) throw unavailable();
     jwks = (await response.json()) as typeof jwks;
     if (
@@ -188,30 +189,54 @@ export async function logoutAll(
     [issuer, userId],
   );
   if (!identity.rows[0]) throw unauthorized();
-  let tokens: Record<string, unknown>;
-  try {
-    tokens = await providerRequest(context, 'token', {
-      grant_type: 'client_credentials',
-      client_id: setting(context, 'OIDC_ADMIN_CLIENT_ID'),
-      client_secret: setting(context, 'OIDC_ADMIN_CLIENT_SECRET'),
-    });
-  } catch {
-    throw unavailable();
-  }
-  if (typeof tokens.access_token !== 'string') throw unavailable();
-  try {
-    const response = await fetch(
-      `${issuer.replace('/realms/', '/admin/realms/')}/users/${encodeURIComponent(identity.rows[0].subject)}/logout`,
-      {
-        method: 'POST',
-        headers: { authorization: `Bearer ${tokens.access_token}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!response.ok) throw unavailable();
-  } catch {
-    throw unavailable();
+  const subject = identity.rows[0].subject;
+  const kratosAdmin = context.config.env.KRATOS_ADMIN_URL?.replace(/\/$/, '');
+  const hydraAdmin = context.config.env.HYDRA_ADMIN_URL?.replace(/\/$/, '');
+  if (kratosAdmin && hydraAdmin) {
+    const calls = [
+      `${kratosAdmin}/admin/identities/${encodeURIComponent(subject)}/sessions`,
+      `${hydraAdmin}/admin/oauth2/auth/sessions/login?subject=${encodeURIComponent(subject)}`,
+      `${hydraAdmin}/admin/oauth2/auth/sessions/consent?subject=${encodeURIComponent(subject)}`,
+    ];
+    for (const url of calls) {
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'DELETE',
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch {
+        throw unavailable();
+      }
+      if (!response.ok && response.status !== 404) throw unavailable();
+    }
+  } else {
+    let tokens: Record<string, unknown>;
+    try {
+      tokens = await providerRequest(context, 'token', {
+        grant_type: 'client_credentials',
+        client_id: setting(context, 'OIDC_ADMIN_CLIENT_ID'),
+        client_secret: setting(context, 'OIDC_ADMIN_CLIENT_SECRET'),
+      });
+    } catch {
+      throw unavailable();
+    }
+    if (typeof tokens.access_token !== 'string') throw unavailable();
+    try {
+      const response = await fetch(
+        `${issuer.replace('/realms/', '/admin/realms/')}/users/${encodeURIComponent(subject)}/logout`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${tokens.access_token}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!response.ok) throw unavailable();
+    } catch {
+      throw unavailable();
+    }
   }
   await transaction(context.pool,async db => {
     await db.query('DELETE FROM "Session" WHERE "userId"=$1', [userId]);

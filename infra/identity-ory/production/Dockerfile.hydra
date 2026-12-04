@@ -1,0 +1,3 @@
+FROM oryd/hydra:v26.2.0
+
+COPY hydra.yml /etc/config/hydra/hydra.yml

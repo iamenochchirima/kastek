@@ -1,0 +1,6 @@
+FROM oryd/kratos:v26.2.0
+
+COPY kratos.yml /etc/config/kratos/kratos.yml
+COPY identity.schema.json /etc/config/kratos/identity.schema.json
+COPY email.jsonnet /etc/config/kratos/email.jsonnet
+COPY oidc.google.jsonnet /etc/config/kratos/oidc.google.jsonnet

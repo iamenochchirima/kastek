@@ -40,7 +40,7 @@ export class IdentityStore extends AuthorityStore {
     // Verification is keyed by the identity provider claim, never by a separate product-level gate.
     return (await this.pool.query<Account>(`INSERT INTO agents_platform.accounts(
         id,issuer,subject,email,display_name,email_verified_at,email_verified_source)
-      VALUES($1,$2,$3,$4,$5,CASE WHEN $6::boolean THEN now() END,CASE WHEN $6::boolean THEN 'keycloak' END)
+      VALUES($1,$2,$3,$4,$5,CASE WHEN $6::boolean THEN now() END,CASE WHEN $6::boolean THEN 'ory' END)
       ON CONFLICT(issuer,subject) DO UPDATE SET email=excluded.email,display_name=excluded.display_name,
         email_verified_at=COALESCE(agents_platform.accounts.email_verified_at,excluded.email_verified_at),
         email_verified_source=COALESCE(agents_platform.accounts.email_verified_source,excluded.email_verified_source)
