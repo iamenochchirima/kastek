@@ -149,3 +149,12 @@ Verified with Playwright: correct login, wrong password, registration, mobile
 390×844, desktop 1280×800, and dark mode.
 
 Not yet implemented: recovery screens, account settings, MFA, passkeys, consent.
+
+## Recovery
+
+- `/recovery` requests a code, shows the code step, and supports resend and a different email.
+- `/settings?flow=...` sets the new password after the code is accepted.
+- Expired or invalid links show a clear expired state.
+- The email trait must declare `recovery.via: email`, as `kratos/identity.schema.json` does.
+  Verify imported identities have `recovery_addresses`; Kratos creates them on identity update
+  when the schema declares recovery.

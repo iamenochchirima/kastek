@@ -185,3 +185,27 @@ button:disabled {
     padding: 24px 16px;
   }
 }
+
+.code-input {
+  font-size: 18px;
+  letter-spacing: 0.28em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.link-button {
+  width: auto;
+  height: auto;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link-button:disabled {
+  opacity: 0.6;
+}
