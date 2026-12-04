@@ -17,9 +17,10 @@ docker compose up -d
 Kratos health: `curl http://127.0.0.1:4434/health/ready`.
 Hydra health: `curl http://127.0.0.1:4445/health/ready`.
 
-The local configuration uses development secrets and HTTP. Production sets
-`DSN`, `SECRETS_COOKIE`, `SECRETS_CIPHER`, `SERVE_PUBLIC_BASE_URL`,
-`SERVE_ADMIN_BASE_URL` and TLS through environment variables.
+The local configuration uses development secrets and self-signed HTTPS on
+`localhost`. Production sets `DSN`, `SECRETS_COOKIE`, `SECRETS_CIPHER`,
+`SERVE_PUBLIC_BASE_URL`, `SERVE_ADMIN_BASE_URL` and TLS through environment
+variables. The public origin must be `https://auth.kasitek.co.za`.
 
 ## Verified migration finding
 
@@ -56,6 +57,12 @@ The script is additive and idempotent: existing identities return `409` and are
 counted as `existing`. It never updates or deletes. TOTP secrets and federated
 identities are reported as manual work; passwords are imported.
 
+It also carries over `email_verified` as a verified Kratos address and creates a
+recovery address, so imported users can reset a password without re-verifying.
+Both are accepted only on identity creation. Verified on 2026-12-04: a fresh
+Keycloak user imported with `verified: true`, `status: completed`, a recovery
+address, and signed in with the original password.
+
 ## Railway mapping
 
 Create three services from pinned Ory images plus one database:
@@ -74,12 +81,12 @@ There is no dual-issuer period. Keep an encrypted cold backup of the Keycloak
 export and database dump, then remove Keycloak the same day. Recovery means
 restoring that backup into a temporary instance, never pointing production back.
 
-## Not implemented here
+## Still pending
 
-- Hydra login/consent bridge
-- Shared auth UI
-- HTTP email delivery
-- Railway service definitions
+- Railway service definitions and production secrets
+- Real Google OAuth client credentials (the button and redirect are wired)
+- Staging redirect URIs and switching each product to the Ory issuer
+- Keycloak decommission after the cold backup
 
 ## Hydra login/consent bridge
 
@@ -132,9 +139,42 @@ Production sets `COURIER_HTTP_REQUEST_CONFIG_URL` to the public Core endpoint an
 
 `ui/` is a dependency-free static app against the Kratos flow API.
 
-- `/login` — email and password, inline errors, loading state.
-- `/registration` — unified password registration; success shows "Check your email".
-- `/signed-in` — verifies the Kratos session and shows the account.
+| Route | Purpose |
+|---|---|
+| `/login` | password sign-in, Google button, AAL2 challenge, inline errors |
+| `/registration` | unified password registration, "Check your email" |
+| `/recovery` | request a code, resend, enter code, then set a new password |
+| `/settings` | account, profile, password, TOTP, recovery codes, passkeys, Google |
+| `/verification` | request a code, resend, verify an email |
+| `/signed-in` | session check and account link |
+
+Account settings supports profile and email changes, password changes, TOTP
+enrolment and removal, recovery-code generation/reveal/disable, passkey
+registration and removal, and Google linking. After a second factor is
+enabled, the settings flow and sign-in may require AAL2; the UI follows
+Kratos's AAL2 redirect and accepts a recovery code when no authenticator is
+available.
+
+```sh
+# The local stack uses localhost, not 127.0.0.1, because WebAuthn rejects IP RP IDs.
+TLS_CERT_PATH=/path/cert.pem TLS_KEY_PATH=/path/key.pem \
+KRATOS_PUBLIC_URL=https://localhost:4433 \
+DEFAULT_RETURN_URL=/signed-in PORT=3000 node ui/server.mjs
+```
+
+The certificate must cover `localhost`. The Kratos WebAuthn relying party is
+`localhost` locally and `auth.kasitek.co.za` in production, with the matching
+origin. Override with `SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ID` and
+`SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ORIGINS`.
+
+Design: paper surfaces, 1px rules, one accent, no gradients or decoration; light and
+dark from the same tokens; 16px inputs.
+
+Verified with Playwright on 2026-12-04: login, wrong password, registration,
+recovery request/resend/reset, verification request/resend/code, profile save,
+password change, TOTP enrol/disable, recovery-code generate/reveal/disable,
+passkey add/remove with a virtual authenticator, Google redirect, AAL2 login
+with a recovery code, mobile 390×844, desktop 1280×800, and dark mode.
 
 ```sh
 TLS_CERT_PATH=/path/cert.pem TLS_KEY_PATH=/path/key.pem \
@@ -145,16 +185,12 @@ DEFAULT_RETURN_URL=/signed-in PORT=3000 node ui/server.mjs
 Design: paper surfaces, 1px rules, one accent, no gradients or decoration; light and
 dark from the same tokens; 16px inputs; 380px content width.
 
-Verified with Playwright: correct login, wrong password, registration, mobile
-390×844, desktop 1280×800, and dark mode.
-
-Not yet implemented: recovery screens, account settings, MFA, passkeys, consent.
-
-## Recovery
+## Recovery and verification
 
 - `/recovery` requests a code, shows the code step, and supports resend and a different email.
-- `/settings?flow=...` sets the new password after the code is accepted.
+- `/settings?flow=...&reset=1` sets the new password after the code is accepted.
+- `/verification` requests a code, supports resend, and marks the address verified.
 - Expired or invalid links show a clear expired state.
-- The email trait must declare `recovery.via: email`, as `kratos/identity.schema.json` does.
-  Verify imported identities have `recovery_addresses`; Kratos creates them on identity update
-  when the schema declares recovery.
+- The email trait must declare `verification.via: email` and `recovery.via: email`, as
+  `kratos/identity.schema.json` does. Do not declare `code` as a credential identifier:
+  Kratos then treats registration as profile-only and hides the password field.

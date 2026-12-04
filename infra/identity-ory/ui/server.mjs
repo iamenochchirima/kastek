@@ -33,7 +33,7 @@ async function handler(request, response) {
     response.end(JSON.stringify({ kratosPublicUrl, defaultReturnUrl }));
     return;
   }
-  const appRoutes = new Set(["/", "/login", "/registration", "/recovery", "/settings", "/signed-in"]);
+  const appRoutes = new Set(["/", "/login", "/registration", "/recovery", "/settings", "/verification", "/signed-in"]);
   const requested = appRoutes.has(url.pathname) ? "index.html" : url.pathname.slice(1);
   const target = resolve(join(root, normalize(requested)));
   if (!target.startsWith(resolve(root) + "/") && target !== resolve(root)) {

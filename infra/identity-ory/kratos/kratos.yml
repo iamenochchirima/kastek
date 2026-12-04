@@ -10,14 +10,14 @@ serve:
     cors:
       enabled: true
       allowed_origins:
-        - https://127.0.0.1:3000
+        - https://localhost:3000
   admin:
     base_url: http://127.0.0.1:4434/
 
 selfservice:
-  default_browser_return_url: https://127.0.0.1:3000/
+  default_browser_return_url: https://localhost:3000/
   allowed_return_urls:
-    - https://127.0.0.1:3000
+    - https://localhost:3000
   methods:
     password:
       enabled: true
@@ -29,10 +29,10 @@ selfservice:
       enabled: true
       config:
         rp:
-          id: 127.0.0.1
+          id: localhost
           display_name: KasiTek
           origins:
-            - https://127.0.0.1:3000
+            - https://localhost:3000
     lookup_secret:
       enabled: true
     oidc:
@@ -54,20 +54,22 @@ selfservice:
       enabled: true
   flows:
     error:
-      ui_url: https://127.0.0.1:3000/error
+      ui_url: https://localhost:3000/error
     login:
-      ui_url: https://127.0.0.1:3000/login
+      ui_url: https://localhost:3000/login
     registration:
       style: unified
-      ui_url: https://127.0.0.1:3000/registration
+      ui_url: https://localhost:3000/registration
     recovery:
       enabled: true
-      ui_url: https://127.0.0.1:3000/recovery
+      ui_url: https://localhost:3000/recovery
     settings:
-      ui_url: https://127.0.0.1:3000/settings
+      ui_url: https://localhost:3000/settings
     verification:
       enabled: true
-      ui_url: https://127.0.0.1:3000/verification
+      ui_url: https://localhost:3000/verification
+      after:
+        default_browser_return_url: https://localhost:3000/verification
 
 identity:
   default_schema_id: default

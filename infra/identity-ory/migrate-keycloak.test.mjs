@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toKratosHash } from "./migrate-keycloak.mjs";
+import { identityPayload, toKratosHash } from "./migrate-keycloak.mjs";
 
 const credential = (algorithm, data, secret) => ({
   type: "password",
@@ -36,4 +36,27 @@ test("passes BCrypt through", () => {
 
 test("reports unsupported algorithms", () => {
   assert.equal(toKratosHash(credential("sha1", {}, { value: "x", salt: "y" })), null);
+});
+
+test("preserves verified email and creates a recovery address", () => {
+  const payload = identityPayload({
+    username: "verified@example.com", email: "verified@example.com",
+    email_verified: true, first_name: "Verified", last_name: "User", enabled: true,
+  }, []);
+  assert.deepEqual(payload.verifiable_addresses, [{
+    value: "verified@example.com", verified: true, via: "email", status: "completed",
+  }]);
+  assert.deepEqual(payload.recovery_addresses, [{ value: "verified@example.com", via: "email" }]);
+  assert.equal(payload.state, "active");
+});
+
+test("marks unverified email as pending", () => {
+  const payload = identityPayload({
+    username: "pending@example.com", email: "pending@example.com",
+    email_verified: false, first_name: "Pending", last_name: "User", enabled: false,
+  }, []);
+  assert.deepEqual(payload.verifiable_addresses, [{
+    value: "pending@example.com", verified: false, via: "email", status: "pending",
+  }]);
+  assert.equal(payload.state, "inactive");
 });

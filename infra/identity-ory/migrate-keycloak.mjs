@@ -64,12 +64,22 @@ export function toKratosHash(credential) {
   return null;
 }
 
-function identityPayload(user, credentials) {
+export function identityPayload(user, credentials) {
   const name = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.username;
+  const verified = Boolean(user.email_verified);
   const payload = {
     schema_id: "default",
     state: user.enabled ? "active" : "inactive",
     traits: { email: user.email, name },
+    // Preserve the email's verified state and create a recovery address. Kratos only
+    // accepts these on create; the update endpoint ignores them.
+    verifiable_addresses: [{
+      value: user.email,
+      verified,
+      via: "email",
+      status: verified ? "completed" : "pending",
+    }],
+    recovery_addresses: [{ value: user.email, via: "email" }],
   };
   const password = credentials.find(credential => credential.type === "password");
   if (password) {

@@ -13,12 +13,19 @@
           "title": "Email",
           "ory.sh/kratos": {
             "credentials": {
-              "password": { "identifier": true },
-              "code": { "identifier": true, "via": "email" },
-              "webauthn": { "identifier": true }
+              "password": {
+                "identifier": true
+              },
+              "webauthn": {
+                "identifier": true
+              }
             },
-            "verification": { "via": "email" },
-            "recovery": { "via": "email" }
+            "verification": {
+              "via": "email"
+            },
+            "recovery": {
+              "via": "email"
+            }
           }
         },
         "name": {
@@ -26,7 +33,9 @@
           "title": "Name"
         }
       },
-      "required": ["email"],
+      "required": [
+        "email"
+      ],
       "additionalProperties": false
     }
   }
