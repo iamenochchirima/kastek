@@ -62,6 +62,11 @@ function message(text, error = false) {
   return el("p", { class: error ? "field-error" : "status", role: error ? "alert" : "status", text });
 }
 
+function appendMessage(parent, text, error = false) {
+  if (!text) return;
+  parent.append(message(text, error));
+}
+
 function renderCheckEmail(email) {
   app.replaceChildren(
     el("h1", { text: "Check your email" }),
@@ -118,6 +123,22 @@ async function startFlow(kind) {
   return result.ok ? result.body : null;
 }
 
+async function followUiFlowRedirect(redirectUrl) {
+  try {
+    const target = new URL(redirectUrl, location.origin);
+    if (target.origin !== location.origin || target.pathname !== "/login") return false;
+    const id = target.searchParams.get("flow");
+    if (!id) return false;
+    const next = await fetchFlow("login", id);
+    if (!next) return false;
+    history.replaceState(null, "", `${target.pathname}${target.search}`);
+    renderFlow(next);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function followLoginChallenge(redirectUrl, destination) {
   try {
     const target = new URL(redirectUrl, config.kratosPublicUrl);
@@ -146,7 +167,11 @@ async function fetchFlow(kind, id) {
 }
 
 function friendly(text) {
-  return text?.includes("provided credentials are invalid") ? "Email or password is incorrect." : text;
+  if (!text) return text;
+  if (text.includes("provided credentials are invalid")) return "Email or password is incorrect.";
+  if (text.toLowerCase().includes("rate limit")) return "Too many attempts. Try again in a few minutes.";
+  if (text.includes("Cross-Site-Request-Forgery") || text.includes("csrf")) return "This form expired. Reload and try again.";
+  return text;
 }
 
 function nodesOf(flowValue) {
@@ -216,9 +241,83 @@ function providerButtons(flowValue, field) {
   });
 }
 
+async function getPasskey(options) {
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error("This browser does not support passkeys.");
+  }
+  const publicKey = { ...options.publicKey };
+  publicKey.challenge = decodeBase64Url(publicKey.challenge);
+  if (publicKey.allowCredentials) {
+    publicKey.allowCredentials = publicKey.allowCredentials.map(credential => ({
+      ...credential, id: decodeBase64Url(credential.id),
+    }));
+  }
+  const credential = await navigator.credentials.get({ publicKey });
+  return {
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    type: credential.type,
+    response: {
+      authenticatorData: encodeBase64Url(credential.response.authenticatorData),
+      clientDataJSON: encodeBase64Url(credential.response.clientDataJSON),
+      signature: encodeBase64Url(credential.response.signature),
+      userHandle: credential.response.userHandle ? encodeBase64Url(credential.response.userHandle) : null,
+    },
+  };
+}
+
+function renderPasskeyLogin(flowValue, error) {
+  const trigger = nodeByName(flowValue, "webauthn_login_trigger");
+  const identifier = nodeByName(flowValue, "identifier")?.attributes?.value ?? "";
+  app.replaceChildren(el("h1", { text: "Sign in" }));
+  if (identifier) app.append(el("p", { class: "lede", text: identifier }));
+  appendMessage(app, error, true);
+  const button = el("button", { type: "button", text: "Continue with passkey" });
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Waiting for passkey…";
+    try {
+      const options = JSON.parse(trigger.attributes.value);
+      const credential = await getPasskey(options);
+      const { status, body } = await post(flowValue.ui.action, {
+        method: "webauthn",
+        identifier,
+        webauthn_login: JSON.stringify(credential),
+        csrf_token: csrfOf(flowValue),
+      });
+      if (status >= 200 && status < 300 && body.session) {
+        location.assign(flowValue.return_to || returnTo);
+        return;
+      }
+      const redirect = body.redirect_browser_to ?? body.error?.details?.redirect_browser_to;
+      if (redirect) { location.assign(redirect); return; }
+      renderPasskeyLogin(body.ui ? body : flowValue, firstError(body) ?? "The passkey was not accepted.");
+    } catch (passkeyError) {
+      renderPasskeyLogin(flowValue, passkeyError?.name === "NotAllowedError"
+        ? "Passkey sign-in was cancelled."
+        : "The passkey was not accepted.");
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = "Continue with passkey";
+      }
+    }
+  });
+  app.append(button, el("p", { class: "footer" }, el("a", { href: "/login" }, "Use password instead")));
+}
+
 function renderFlow(next, error) {
   flow = next;
+  if (nodesOf(flow).some(node => node.attributes?.name === "webauthn_login_trigger")) {
+    return renderPasskeyLogin(flow);
+  }
   app.replaceChildren(el("h1", { text: title() }));
+
+  const methodValues = nodesOf(flow)
+    .filter(node => node.attributes?.name === "method" && node.attributes?.type === "submit")
+    .map(node => node.attributes.value);
+  submitValue = methodValues.includes("password") ? "password" : methodValues.at(-1) ?? "password";
 
   const providers = providerButtons(flow, "provider");
   if (providers.length) {
@@ -239,10 +338,7 @@ function renderFlow(next, error) {
       continue;
     }
     if (attributes.name === "provider") continue;
-    if (attributes.type === "submit") {
-      if (attributes.name === "method") submitValue = attributes.value ?? "password";
-      continue;
-    }
+    if (attributes.type === "submit") continue;
     if (!attributes.name || attributes.name === "method") continue;
 
     const id = `field-${attributes.name.replaceAll(".", "-")}`;
@@ -269,12 +365,41 @@ function renderFlow(next, error) {
   const button = el("button", { type: "submit", text: submitLabel() });
   form.append(button);
 
+  for (const method of methodValues.filter(value => value !== submitValue && value === "webauthn")) {
+    const passkey = el("button", { type: "button", class: "secondary", text: "Sign in with passkey" });
+    passkey.addEventListener("click", async () => {
+      const identifierInput = form.querySelector('input[name="identifier"]');
+      const identifier = identifierInput?.value?.trim() ?? "";
+      if (!identifier) {
+        if (!form.querySelector(".passkey-error")) {
+          form.prepend(el("p", { class: "field-error passkey-error", text: "Enter your email first." }));
+          identifierInput?.addEventListener("input", () => form.querySelector(".passkey-error")?.remove(), { once: true });
+        }
+        identifierInput?.focus();
+        return;
+      }
+      passkey.disabled = true;
+      const { body } = await post(flow.ui.action, { method, identifier, csrf_token: csrfOf(flow) });
+      passkey.disabled = false;
+      const redirect = body.redirect_browser_to ?? body.error?.details?.redirect_browser_to;
+      if (redirect) {
+        if (await followUiFlowRedirect(redirect)) return;
+        location.assign(redirect);
+        return;
+      }
+      if (body.session) { location.assign(returnTo); return; }
+      renderFlow(body.ui ? body : flow, firstError(body) ?? "That did not work. Try again.");
+    });
+    form.append(passkey);
+  }
+
   wire(form, button, submitLabel(), busyLabel(), async () => {
     const payload = { method: submitValue };
     for (const [key, value] of new FormData(form).entries()) payload[key] = value;
     try {
       const { status, body } = await post(flow.ui.action, payload);
       if (body.redirect_browser_to) {
+        if (await followUiFlowRedirect(body.redirect_browser_to)) return;
         if (await followLoginChallenge(body.redirect_browser_to, returnTo)) return;
         location.assign(body.redirect_browser_to);
         return;
@@ -301,8 +426,8 @@ function recoveryForm(flowValue, email, error, status) {
   app.replaceChildren(el("h1", { text: "Reset password" }));
   app.append(el("p", { class: "lede", text: "We will email you a code to set a new password." }));
   const form = makeForm(flowValue);
-  form.append(message(error, true));
-  form.append(message(status));
+  appendMessage(form, error, true);
+  appendMessage(form, status);
   form.append(textField({ id: "recovery-email", name: "email", label: "Email", type: "email", value: email ?? "", autocomplete: "username", required: true }));
   const button = el("button", { type: "submit", text: "Send code" });
   form.append(button);
@@ -327,8 +452,8 @@ function renderRecoveryCode(flowValue, email, status, error) {
   app.replaceChildren(el("h1", { text: "Enter code" }));
   app.append(el("p", { class: "lede" }, "We sent a code to ", el("strong", { text: email || "your email" }), "."));
   const form = makeForm(flowValue);
-  form.append(message(error, true));
-  form.append(message(status));
+  appendMessage(form, error, true);
+  appendMessage(form, status);
   form.append(textField({ id: "recovery-code", name: "code", label: "Code", value: "", autocomplete: "one-time-code", required: true, className: "code-input" }));
   const button = el("button", { type: "submit", text: "Continue" });
   form.append(button);
@@ -396,7 +521,7 @@ async function initPasswordReset() {
 function renderPasswordReset(flowValue, error) {
   app.replaceChildren(el("h1", { text: "Set a new password" }));
   const form = makeForm(flowValue);
-  form.append(message(error, true));
+  appendMessage(form, error, true);
   form.append(textField({ id: "new-password", name: "password", label: "New password", type: "password", autocomplete: "new-password", required: true }));
   const button = el("button", { type: "submit", text: "Save password" });
   form.append(button);
@@ -754,7 +879,7 @@ function verificationRequest(flowValue, email, error) {
   app.replaceChildren(el("h1", { text: "Verify email" }));
   app.append(el("p", { class: "lede", text: "Enter your email to receive a verification code." }));
   const form = makeForm(flowValue);
-  form.append(message(error, true));
+  appendMessage(form, error, true);
   form.append(textField({ id: "verify-email", name: "email", label: "Email", type: "email", value: email ?? "", autocomplete: "email", required: true }));
   const button = el("button", { type: "submit", text: "Send code" });
   form.append(button);
@@ -780,8 +905,8 @@ function renderVerificationCode(flowValue, email, status, error) {
   app.replaceChildren(el("h1", { text: "Enter code" }));
   app.append(el("p", { class: "lede" }, "We sent a code to ", el("strong", { text: email || "your email" }), "."));
   const form = makeForm(flowValue);
-  form.append(message(error, true));
-  form.append(message(status));
+  appendMessage(form, error, true);
+  appendMessage(form, status);
   form.append(textField({ id: "verify-code", name: "code", label: "Code", autocomplete: "one-time-code", required: true, className: "code-input" }));
   const button = el("button", { type: "submit", text: "Verify" });
   form.append(button);

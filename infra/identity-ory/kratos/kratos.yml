@@ -34,6 +34,8 @@ selfservice:
     webauthn:
       enabled: true
       config:
+        # Passkeys are a first factor. TOTP remains the second factor.
+        passwordless: true
         rp:
           id: localhost
           display_name: KasiTek
