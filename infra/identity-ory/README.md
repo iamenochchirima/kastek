@@ -99,6 +99,36 @@ Create three services from pinned Ory images plus one database:
 Run `kratos migrate sql` and `hydra migrate sql` as one-shot jobs, not on every replica.
 Set the issuer to `https://auth.kasitek.co.za` and keep the Hydra admin port private.
 
+## Cutover and cold backup
+
+1. Freeze registrations and password changes on Keycloak.
+2. Run the final delta import with `migrate-keycloak.mjs --report=...`.
+3. Switch every product issuer and client configuration to
+   `https://auth.kasitek.co.za`; Hydra clients come from `hydra/clients.json`.
+4. Smoke-test login, refresh, logout, recovery and MFA on each product.
+5. Keep Ory as the only live issuer for 24 hours, then decommission Keycloak
+   the same day.
+
+The cold backup is data preservation, not a fallback. Take it before deleting
+anything and store it outside the repository:
+
+```sh
+# Full Keycloak database, including credentials and realm configuration.
+pg_dump "$KEYCLOAK_DATABASE_URL" --format=custom \
+  --file="keycloak-$(date +%F).dump"
+
+# Belt and braces: a realm export for readable configuration.
+kcadm.sh get realms/kasitek > "kasitek-realm-$(date +%F).json"
+
+# Encrypt both and record the recipient, location, owner and deletion date.
+age -r "$AGE_RECIPIENT" -o "keycloak-$(date +%F).dump.age" "keycloak-$(date +%F).dump"
+```
+
+Recovery is a restore into a temporary Keycloak, never a production switch
+back. Restore the dump into a throwaway Postgres, start Keycloak against it,
+and verify the owner account and TOTP metadata are present. Delete the restored
+instance after the check.
+
 ## No live fallback
 
 There is no dual-issuer period. Keep an encrypted cold backup of the Keycloak
