@@ -2,39 +2,67 @@
   {
     "client_id": "growth",
     "client_name": "KasiTek Growth",
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "redirect_uris": ["https://app.kasitek.co.za/api/auth/callback"],
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "redirect_uris": [
+      "https://app.kasitek.co.za/api/auth/callback"
+    ],
     "scope": "openid profile email offline_access",
-    "token_endpoint_auth_method": "client_secret_basic",
+    "token_endpoint_auth_method": "client_secret_post",
     "skip_consent": true
   },
   {
     "client_id": "agents",
     "client_name": "KasiTek Agents",
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "redirect_uris": ["https://agents.kasitek.co.za/api/auth/callback"],
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "redirect_uris": [
+      "https://agents.kasitek.co.za/api/auth/callback"
+    ],
     "scope": "openid profile email offline_access",
-    "token_endpoint_auth_method": "client_secret_basic",
+    "token_endpoint_auth_method": "client_secret_post",
     "skip_consent": true
   },
   {
     "client_id": "labs-admin",
     "client_name": "KasiTek Labs Admin",
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "redirect_uris": ["https://admin.kasitek.co.za/api/operations-auth/callback"],
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "redirect_uris": [
+      "https://admin.kasitek.co.za/api/operations-auth/callback"
+    ],
     "scope": "openid profile email offline_access",
-    "token_endpoint_auth_method": "client_secret_basic",
+    "token_endpoint_auth_method": "client_secret_post",
     "skip_consent": true
   },
   {
     "client_id": "agency-partner",
     "client_name": "KasiTek Agency Portal",
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "redirect_uris": ["https://portal.kasitek.co.za/api/tenant/api/partner/auth/callback"],
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "redirect_uris": [
+      "https://portal.kasitek.co.za/api/tenant/api/partner/auth/callback"
+    ],
     "scope": "openid profile email offline_access",
     "token_endpoint_auth_method": "client_secret_basic",
     "skip_consent": true
@@ -42,7 +70,9 @@
   {
     "client_id": "growth-session-admin",
     "client_name": "Growth session administration",
-    "grant_types": ["client_credentials"],
+    "grant_types": [
+      "client_credentials"
+    ],
     "response_types": [],
     "redirect_uris": [],
     "scope": "sessions:admin",
@@ -51,7 +81,9 @@
   {
     "client_id": "agents-execution",
     "client_name": "Agents execution",
-    "grant_types": ["client_credentials"],
+    "grant_types": [
+      "client_credentials"
+    ],
     "response_types": [],
     "redirect_uris": [],
     "scope": "execution",
@@ -60,7 +92,9 @@
   {
     "client_id": "agency-partner-session-admin",
     "client_name": "Agency partner session administration",
-    "grant_types": ["client_credentials"],
+    "grant_types": [
+      "client_credentials"
+    ],
     "response_types": [],
     "redirect_uris": [],
     "scope": "sessions:admin",
